@@ -1,0 +1,734 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Net;
+using System.Net.Http;
+using System.Threading.Tasks;
+using Newtonsoft.Json.Linq;
+using GateHelper.StockAdvisor.Models;
+
+namespace GateHelper.StockAdvisor.Services
+{
+    public class UnifiedScoreResult
+    {
+        public int ChartScore { get; set; } = 5;          // 가중치 30%
+        public int SupplyFinanceScore { get; set; } = 5;  // 가중치 25%
+        public int NewsScore { get; set; } = 5;           // 가중치 25%
+        public int RiskScore { get; set; } = 5;           // 가중치 20%
+        public int FinalScore { get; set; } = 5;
+        public PositionGrade Grade { get; set; } = PositionGrade.B;
+    }
+
+    public class SupplyAndLandmineDto
+    {
+        public string StockCode { get; set; } = string.Empty;
+
+        // 수급 지표
+        public string SupplyBadge { get; set; } = "수급대기";
+        public string SupplyDetail { get; set; } = string.Empty;
+        public long ForeignNetQuantity { get; set; } = 0;
+        public long OrganNetQuantity { get; set; } = 0;
+        public long IndividualNetQuantity { get; set; } = 0;
+
+        // 지뢰 탐지 지표
+        public string LandmineBadge { get; set; } = "클린안전";
+        public string LandmineDetail { get; set; } = "재무·공시 지뢰 없음";
+        public bool HasCriticalLandmine { get; set; } = false;
+        public decimal DebtRatio { get; set; } = 0m;
+        public int ConsecutiveLossYears { get; set; } = 0;
+        public string RecentDisclosuresSummary { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// 네이버 증권 오픈 API 기반 실시간 외인/기관 수급 분석 및 재무·공시 지뢰 탐지기
+    /// (Zero-Resource: 정적 클라이언트, 0-GC, 3개 엔드포인트 병렬 수집)
+    /// </summary>
+    public static class StockIntelligenceService
+    {
+        private static readonly HttpClient _httpClient = new HttpClient
+        {
+            Timeout = TimeSpan.FromSeconds(5)
+        };
+
+        static StockIntelligenceService()
+        {
+            try
+            {
+                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            }
+            catch { }
+            _httpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        }
+
+        public static async Task<SupplyAndLandmineDto> AnalyzeAsync(string stockCode)
+        {
+            var result = new SupplyAndLandmineDto { StockCode = stockCode };
+            if (string.IsNullOrWhiteSpace(stockCode)) return result;
+
+            try
+            {
+                // 3개 엔드포인트 병렬 비동기 조회
+                var trendTask = FetchTrendAsync(stockCode);
+                var financeTask = FetchFinanceAsync(stockCode);
+                var disclosureTask = FetchDisclosureAsync(stockCode);
+
+                await Task.WhenAll(trendTask, financeTask, disclosureTask);
+
+                // 1. 수급 분석 결과 반영
+                var trendData = trendTask.Result;
+                if (trendData != null)
+                {
+                    result.SupplyBadge = trendData.Badge;
+                    result.SupplyDetail = trendData.Detail;
+                    result.ForeignNetQuantity = trendData.ForeignNet;
+                    result.OrganNetQuantity = trendData.OrganNet;
+                    result.IndividualNetQuantity = trendData.IndividualNet;
+                }
+
+                // 2. 재무/공시 지뢰 결과 통합 분석
+                var finData = financeTask.Result;
+                var discData = disclosureTask.Result;
+
+                result.DebtRatio = finData.DebtRatio;
+                result.ConsecutiveLossYears = finData.ConsecutiveLossYears;
+                result.RecentDisclosuresSummary = discData.RecentSummary;
+
+                // 지뢰 판정
+                if (discData.HasCriticalLandmine)
+                {
+                    result.HasCriticalLandmine = true;
+                    result.LandmineBadge = discData.CriticalBadge;
+                    result.LandmineDetail = $"[공시지뢰] {discData.CriticalDetail}";
+                }
+                else if (finData.ConsecutiveLossYears >= 3)
+                {
+                    result.HasCriticalLandmine = true;
+                    result.LandmineBadge = "3년연속적자";
+                    result.LandmineDetail = $"[재무지뢰] 3개년 연속 영업손실 (관리종목/상폐 위험)";
+                }
+                else if (finData.DebtRatio >= 250m)
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "부채주의";
+                    result.LandmineDetail = $"[재무주의] 부채비율 {finData.DebtRatio:F1}% 과다 (재무 건전성 점검 필요)";
+                }
+                else if (discData.HasShareholderFriendly)
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "주주환원";
+                    result.LandmineDetail = $"[호재공시] {discData.ShareholderDetail}";
+                }
+                else
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "클린안전";
+                    result.LandmineDetail = $"부채비율 {finData.DebtRatio:F0}% 건전 | 최근 CB/유증 지뢰 0건";
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, $"StockIntelligenceService.AnalyzeAsync({stockCode})");
+            }
+
+            return result;
+        }
+
+        #region Internal Fetchers
+
+        private class TrendResult
+        {
+            public string Badge { get; set; } = "수급대기";
+            public string Detail { get; set; } = string.Empty;
+            public long ForeignNet { get; set; }
+            public long OrganNet { get; set; }
+            public long IndividualNet { get; set; }
+        }
+
+        private static async Task<TrendResult> FetchTrendAsync(string stockCode)
+        {
+            var res = new TrendResult();
+            try
+            {
+                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/trend";
+                string json = await _httpClient.GetStringAsync(url);
+                var arr = JArray.Parse(json);
+                if (arr.Count == 0) return res;
+
+                // 가장 최근 일자 및 최근 3일간 누적 계산
+                long latestFor = 0;
+                long latestOrg = 0;
+                long latestInd = 0;
+
+                int forBuyDays = 0;
+                int orgBuyDays = 0;
+                int checkDays = Math.Min(3, arr.Count);
+
+                for (int i = 0; i < checkDays; i++)
+                {
+                    var item = arr[i];
+                    long f = ParseQuantity(item["foreignerPureBuyQuant"]?.ToString());
+                    long o = ParseQuantity(item["organPureBuyQuant"]?.ToString());
+                    long ind = ParseQuantity(item["individualPureBuyQuant"]?.ToString());
+
+                    if (i == 0)
+                    {
+                        latestFor = f;
+                        latestOrg = o;
+                        latestInd = ind;
+                    }
+
+                    if (f > 0) forBuyDays++;
+                    if (o > 0) orgBuyDays++;
+                }
+
+                res.ForeignNet = latestFor;
+                res.OrganNet = latestOrg;
+                res.IndividualNet = latestInd;
+
+                // 수급 뱃지 판정
+                if (latestFor > 0 && latestOrg > 0)
+                {
+                    res.Badge = "메이저 매수";
+                    res.Detail = $"외인(+{latestFor:N0}) & 기관(+{latestOrg:N0}) 동시 순매수 유입";
+                }
+                else if (forBuyDays >= 2 && orgBuyDays >= 2)
+                {
+                    res.Badge = "메이저 매수";
+                    res.Detail = $"최근 3일 중 2일 이상 외인·기관 연속 매집";
+                }
+                else if (latestFor > 0 && latestOrg <= 0)
+                {
+                    res.Badge = forBuyDays >= 2 ? "외인연속매수" : "외인매수";
+                    res.Detail = $"외국인 순매수(+{latestFor:N0}주) 주도";
+                }
+                else if (latestOrg > 0 && latestFor <= 0)
+                {
+                    res.Badge = orgBuyDays >= 2 ? "기관연속매수" : "기관매수";
+                    res.Detail = $"기관 순매수(+{latestOrg:N0}주) 주도";
+                }
+                else if (latestFor < 0 && latestOrg < 0 && latestInd > 0)
+                {
+                    res.Badge = "개미홀로매수";
+                    res.Detail = $"외인({latestFor:N0})/기관({latestOrg:N0}) 쌍끌이 매도, 개인만 매수 중 (주의)";
+                }
+                else if (latestFor < 0 && latestOrg < 0)
+                {
+                    res.Badge = "메이저 매도";
+                    res.Detail = $"외인과 기관이 동시 이탈 중 (리스크 관리 필요)";
+                }
+                else
+                {
+                    res.Badge = "수급공방";
+                    res.Detail = $"외인 {latestFor:+0;-0;0} / 기관 {latestOrg:+0;-0;0}";
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        private class FinanceResult
+        {
+            public decimal DebtRatio { get; set; } = 0m;
+            public int ConsecutiveLossYears { get; set; } = 0;
+        }
+
+        private static async Task<FinanceResult> FetchFinanceAsync(string stockCode)
+        {
+            var res = new FinanceResult();
+            try
+            {
+                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/finance/annual";
+                string json = await _httpClient.GetStringAsync(url);
+                var root = JObject.Parse(json);
+                var rowList = root["financeInfo"]?["rowList"] as JArray;
+                if (rowList == null) return res;
+
+                foreach (var row in rowList)
+                {
+                    string title = row["title"]?.ToString() ?? string.Empty;
+                    var cols = row["columns"] as JObject;
+                    if (cols == null) continue;
+
+                    if (title == "영업이익")
+                    {
+                        // 최근 연도별 적자(cx == "minus") 카운트
+                        int minusCount = 0;
+                        foreach (var prop in cols.Properties())
+                        {
+                            if (prop.Value["cx"]?.ToString() == "minus")
+                            {
+                                minusCount++;
+                            }
+                        }
+                        res.ConsecutiveLossYears = minusCount;
+                    }
+                    else if (title == "부채비율")
+                    {
+                        // 가장 최근 결산 연도의 부채비율 추출
+                        foreach (var prop in cols.Properties())
+                        {
+                            string valStr = prop.Value["value"]?.ToString();
+                            if (!string.IsNullOrEmpty(valStr) && valStr != "-")
+                            {
+                                if (decimal.TryParse(valStr.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal d))
+                                {
+                                    res.DebtRatio = d; // 가장 최근 값으로 갱신
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        private class DisclosureResult
+        {
+            public bool HasCriticalLandmine { get; set; } = false;
+            public string CriticalBadge { get; set; } = string.Empty;
+            public string CriticalDetail { get; set; } = string.Empty;
+
+            public bool HasShareholderFriendly { get; set; } = false;
+            public string ShareholderDetail { get; set; } = string.Empty;
+
+            public string RecentSummary { get; set; } = string.Empty;
+        }
+
+        private static async Task<DisclosureResult> FetchDisclosureAsync(string stockCode)
+        {
+            var res = new DisclosureResult();
+            try
+            {
+                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/disclosure";
+                string json = await _httpClient.GetStringAsync(url);
+                var arr = JArray.Parse(json);
+                if (arr == null || arr.Count == 0) return res;
+
+                int checkCount = Math.Min(20, arr.Count);
+                for (int i = 0; i < checkCount; i++)
+                {
+                    string title = arr[i]["title"]?.ToString() ?? string.Empty;
+
+                    // 1. 치명적 지뢰 공시 키워드 필터
+                    if (title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "CB/BW발행";
+                        res.CriticalDetail = title;
+                        break;
+                    }
+                    if (title.Contains("유상증자 결정"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "유상증자";
+                        res.CriticalDetail = title;
+                        break;
+                    }
+                    if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정")))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "감사의견거절";
+                        res.CriticalDetail = title;
+                        break;
+                    }
+                    if (title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "관리종목위기";
+                        res.CriticalDetail = title;
+                        break;
+                    }
+                    if (title.Contains("횡령") || title.Contains("배임"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "횡령배임발생";
+                        res.CriticalDetail = title;
+                        break;
+                    }
+
+                    // 2. 주주 친화 호재 공시
+                    if (!res.HasShareholderFriendly)
+                    {
+                        if (title.Contains("자기주식 취득") || title.Contains("주식 소각") || title.Contains("배당 결정"))
+                        {
+                            res.HasShareholderFriendly = true;
+                            res.ShareholderDetail = title;
+                        }
+                    }
+                }
+
+                if (arr.Count > 0)
+                {
+                    res.RecentSummary = arr[0]["title"]?.ToString() ?? string.Empty;
+                }
+            }
+            catch { }
+            return res;
+        }
+
+        private static long ParseQuantity(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return 0;
+            string clean = raw.Replace("+", "").Replace(",", "").Trim();
+            if (long.TryParse(clean, out long val)) return val;
+            return 0;
+        }
+
+        #endregion
+
+        #region Quant 8 Golden Filter Analysis
+
+        /// <summary>
+        /// 정통 퀀트 8대 황금 필터 실시간 검증 (시총, ROE, 영업이익률, 부채비율, PER, PBR, 배당, 14일 RSI)
+        /// </summary>
+        public static async Task<GateHelper.StockAdvisor.Models.QuantAnalysisResult> AnalyzeQuantAsync(string stockCode, decimal currentRsi = 0m)
+        {
+            var result = new GateHelper.StockAdvisor.Models.QuantAnalysisResult
+            {
+                StockCode = stockCode,
+                Rsi = currentRsi
+            };
+
+            if (string.IsNullOrWhiteSpace(stockCode)) return result;
+
+            try
+            {
+                // integration 및 finance/annual 병렬 조회
+                var integrationTask = FetchIntegrationAsync(stockCode);
+                var financeTask = FetchFinanceRowListAsync(stockCode);
+
+                await Task.WhenAll(integrationTask, financeTask);
+
+                var integ = integrationTask.Result;
+                var finDict = financeTask.Result;
+
+                // 1. 시가총액 (10,000억원 = 1조원 이상)
+                string capRaw = integ.ContainsKey("시총") ? integ["시총"] : "-";
+                result.MarketCapText = capRaw;
+                bool capPassed = false;
+                if (capRaw.Contains("조"))
+                {
+                    capPassed = true; // 1조 이상 무조건 통과
+                }
+                else if (capRaw.Contains("억"))
+                {
+                    string numPart = capRaw.Replace("억", "").Replace(",", "").Trim();
+                    if (decimal.TryParse(numPart, out decimal capEok))
+                    {
+                        capPassed = (capEok >= 10000m);
+                    }
+                }
+
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "E",
+                    Name = "시가총액",
+                    Criteria = "1조원 이상",
+                    ActualValue = capRaw,
+                    IsPassed = capPassed,
+                    Description = "클수록 안전하다. 상장폐지나 세력 작전을 원천 차단하는 중견·대기업 체급 필터"
+                });
+
+                // 2. ROE (자기자본이익률 8% 이상 - 한국 시장 턴어라운드 및 사이클 적정화)
+                decimal roe = finDict.ContainsKey("ROE") ? finDict["ROE"] : 0m;
+                result.Roe = roe;
+                bool roePassed = (roe >= 8.0m);
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "C",
+                    Name = "ROE",
+                    Criteria = "8.0% 이상",
+                    ActualValue = roe > 0 ? $"{roe:F2}%" : (finDict.ContainsKey("ROE") ? $"{roe:F2}%" : "-"),
+                    IsPassed = roePassed,
+                    Description = "높을수록 알짜 우량 기업이다. 자본 대비 순이익 창출 능력 (연 8% 이상 우량)"
+                });
+
+                // 3. 영업이익률 (5% 이상)
+                decimal opMargin = finDict.ContainsKey("영업이익률") ? finDict["영업이익률"] : 0m;
+                result.OperatingMargin = opMargin;
+                bool opPassed = (opMargin >= 5.0m);
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "D",
+                    Name = "영업이익률",
+                    Criteria = "5.0% 이상",
+                    ActualValue = opMargin != 0m ? $"{opMargin:F2}%" : (finDict.ContainsKey("영업이익률") ? $"{opMargin:F2}%" : "-"),
+                    IsPassed = opPassed,
+                    Description = "높을수록 마진이 좋다. 가격 결정력과 제품 경쟁력이 높은 비즈니스 (연 5% 이상)"
+                });
+
+                // 4. 부채비율 (200% 이하 - 제조업/설비투자 현실 반영 안전선)
+                decimal debt = finDict.ContainsKey("부채비율") ? finDict["부채비율"] : 0m;
+                result.DebtRatio = debt;
+                bool debtPassed = (debt > 0m && debt <= 200.0m);
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "F",
+                    Name = "부채비율",
+                    Criteria = "200.0% 이하",
+                    ActualValue = debt > 0 ? $"{debt:F2}%" : (finDict.ContainsKey("부채비율") ? $"{debt:F2}%" : "-"),
+                    IsPassed = debtPassed,
+                    Description = "낮을수록 빚이 적어 안전하다. 고금리/불황에도 부도 위험 없는 탄탄한 재무 구조 (200% 이하)"
+                });
+
+                // 5. PER (25.0배 이하 적정 밸류 / 고마진 성장주는 35배 이하 허용)
+                decimal per = 0m;
+                if (integ.ContainsKey("PER"))
+                {
+                    string pRaw = integ["PER"].Replace("배", "").Trim();
+                    decimal.TryParse(pRaw, out per);
+                }
+                else if (finDict.ContainsKey("PER"))
+                {
+                    per = finDict["PER"];
+                }
+                result.Per = per;
+                bool isGrowthPer = (opMargin >= 12.0m || roe >= 12.0m);
+                bool perPassed = (per > 0m && (per <= 25.0m || (isGrowthPer && per <= 35.0m)));
+                string perCriteria = isGrowthPer ? "35.0배 이하 (성장)" : "25.0배 이하";
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "G",
+                    Name = "PER",
+                    Criteria = perCriteria,
+                    ActualValue = per > 0 ? $"{per:F2}배" : "-",
+                    IsPassed = perPassed,
+                    Description = "낮을수록 저평가되어 좋다. 번 돈 대비 주가가 싼 상태 (고마진 성장주는 35배 이하)"
+                });
+
+                // 6. PBR (3.0배 이하 / 고ROE 알짜주는 4.0배 이하 허용)
+                decimal pbr = 0m;
+                if (integ.ContainsKey("PBR"))
+                {
+                    string pbRaw = integ["PBR"].Replace("배", "").Trim();
+                    decimal.TryParse(pbRaw, out pbr);
+                }
+                else if (finDict.ContainsKey("PBR"))
+                {
+                    pbr = finDict["PBR"];
+                }
+                result.Pbr = pbr;
+                bool isHighRoePbr = (roe >= 12.0m);
+                bool pbrPassed = (pbr > 0m && (pbr <= 3.0m || (isHighRoePbr && pbr <= 4.0m)));
+                string pbrCriteria = isHighRoePbr ? "4.0배 이하 (고ROE)" : "3.0배 이하";
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "H",
+                    Name = "PBR",
+                    Criteria = pbrCriteria,
+                    ActualValue = pbr > 0 ? $"{pbr:F2}배" : "-",
+                    IsPassed = pbrPassed,
+                    Description = "낮을수록 자산가치 대비 싸다. 청산가치에 가까워 하방 단단 (고ROE주는 4배 이하)"
+                });
+
+                // 7. 배당수익률 (2.0% ~ 20.0% 또는 고성장 ROE 재투자)
+                decimal divYield = 0m;
+                if (integ.ContainsKey("배당수익률"))
+                {
+                    string dRaw = integ["배당수익률"].Replace("%", "").Trim();
+                    decimal.TryParse(dRaw, out divYield);
+                }
+                result.DividendYield = divYield;
+                bool isHighGrowth = (roe >= 15.0m && opMargin >= 10.0m);
+                bool divPassed = (divYield >= 2.0m && divYield <= 20.0m) || isHighGrowth;
+                string divCriteria = isHighGrowth ? "2.0% 이상 (성장재투자)" : "2.0% 이상";
+                string divActual = divYield > 0 ? (isHighGrowth && divYield < 2.0m ? $"{divYield:F2}% (성장주)" : $"{divYield:F2}%") : (isHighGrowth ? "성장재투자" : "-");
+                string divDesc = isHighGrowth && divYield < 2.0m
+                    ? "높을수록 배당 방어력이 좋다. (ROE 15% & 영업이익률 10% 이상 고성장주는 이익을 배당 대신 사업에 재투자하므로 정상 통과 처리)"
+                    : "높을수록 배당 방어력이 좋다. 주가 하락 시 배당금이 쏠쏠한 안전판 (성장주는 재투자 ROE 평가)";
+
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "I",
+                    Name = "배당수익률",
+                    Criteria = divCriteria,
+                    ActualValue = divActual,
+                    IsPassed = divPassed,
+                    Description = divDesc
+                });
+
+                // 8. 14일 RSI (미과열 및 눌림목/과매도 매수 유효 구간)
+                bool rsiPassed = (currentRsi > 0m && currentRsi <= 60.0m);
+                result.Items.Add(new GateHelper.StockAdvisor.Models.QuantFilterItem
+                {
+                    Id = "B",
+                    Name = "14일 RSI",
+                    Criteria = "60.0 이하",
+                    ActualValue = currentRsi > 0 ? $"{currentRsi:F1}" : "-",
+                    IsPassed = rsiPassed,
+                    Description = "낮을수록 바닥권이라 좋다. 단기 과열 슈팅을 피하고 눌림목/과매도 구간에서 안전 진입"
+                });
+
+                // 통과 개수 계산
+                int passCount = 0;
+                foreach (var itm in result.Items)
+                {
+                    if (itm.IsPassed) passCount++;
+                }
+                result.PassCount = passCount;
+                result.TotalCount = result.Items.Count;
+
+                // 퀀트 뱃지 등급 부여 (군더더기 수식어 배제)
+                if (passCount == 8) result.QuantGradeBadge = "8/8 전항목 통과";
+                else if (passCount >= 6) result.QuantGradeBadge = $"{passCount}/8 우량 통과";
+                else if (passCount >= 4) result.QuantGradeBadge = $"{passCount}/8 부분 통과";
+                else result.QuantGradeBadge = $"{passCount}/8 기준 미달";
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, $"StockIntelligenceService.AnalyzeQuantAsync({stockCode})");
+            }
+
+            return result;
+        }
+
+        private static async Task<Dictionary<string, string>> FetchIntegrationAsync(string stockCode)
+        {
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/integration";
+                string json = await _httpClient.GetStringAsync(url);
+                var root = JObject.Parse(json);
+                var totalInfos = root["totalInfos"] as JArray;
+                if (totalInfos != null)
+                {
+                    foreach (var item in totalInfos)
+                    {
+                        string k = item["key"]?.ToString() ?? string.Empty;
+                        string v = item["value"]?.ToString() ?? string.Empty;
+                        if (!string.IsNullOrEmpty(k)) dict[k] = v;
+                    }
+                }
+            }
+            catch { }
+            return dict;
+        }
+
+        private static async Task<Dictionary<string, decimal>> FetchFinanceRowListAsync(string stockCode)
+        {
+            var dict = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/finance/annual";
+                string json = await _httpClient.GetStringAsync(url);
+                var root = JObject.Parse(json);
+                var rowList = root["financeInfo"]?["rowList"] as JArray;
+                if (rowList == null) return dict;
+
+                foreach (var row in rowList)
+                {
+                    string title = row["title"]?.ToString() ?? string.Empty;
+                    var cols = row["columns"] as JObject;
+                    if (cols == null) continue;
+
+                    // 가장 최신 연도 컬럼의 값 파싱
+                    decimal latestVal = 0m;
+                    foreach (var prop in cols.Properties())
+                    {
+                        string valStr = prop.Value["value"]?.ToString()?.Replace(",", "").Trim();
+                        if (decimal.TryParse(valStr, out decimal parsed))
+                        {
+                            latestVal = parsed;
+                        }
+                    }
+                    dict[title] = latestVal;
+                }
+            }
+            catch { }
+            return dict;
+        }
+
+        #endregion
+
+        #region [Unified 4-Factor Score Engine]
+
+        /// <summary>
+        /// 4대 정통 퀀트 팩터(차트 30%, 수급·재무 25%, 뉴스·공시 25%, 손익비 20%) 기반 종합 점수 및 등급 단일 산출기
+        /// (보유 여부 및 개인 계좌 정보와 100% 독립된 순수 객관적 시장 가치 산출)
+        /// </summary>
+        public static UnifiedScoreResult CalculateUnifiedScores(
+            TechnicalIndicatorService.IndicatorAnalysisResult tech,
+            SupplyAndLandmineDto intel,
+            int customNewsScore = 0)
+        {
+            var res = new UnifiedScoreResult();
+
+            // 1. 차트 점수 (30%): 20일선 이격도, RSI, 거래량 기반 (1~10점)
+            res.ChartScore = tech != null ? Math.Max(1, Math.Min(10, tech.ChartScore)) : 5;
+
+            // 2. 수급·재무 점수 (25%): 외인/기관 순매수 수급 + 부채비율 + 배당/주주환원 건전성 (1~10점)
+            int sfScore = 5;
+            if (intel != null)
+            {
+                // 수급 반영
+                if (!string.IsNullOrEmpty(intel.SupplyBadge))
+                {
+                    if (intel.SupplyBadge.Contains("쌍끌이매수") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매수"))) sfScore += 2;
+                    else if (intel.SupplyBadge.Contains("외인") || intel.SupplyBadge.Contains("기관")) sfScore += 1;
+                    else if (intel.SupplyBadge.Contains("쌍끌이매도") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매도"))) sfScore -= 2;
+                    else if (intel.SupplyBadge.Contains("개미")) sfScore -= 1;
+                }
+
+                // 재무/지뢰 반영
+                if (!string.IsNullOrEmpty(intel.LandmineBadge) && intel.LandmineBadge.Contains("주주환원")) sfScore += 2;
+                if (intel.DebtRatio > 0 && intel.DebtRatio <= 100m) sfScore += 1;
+                else if (intel.DebtRatio >= 250m) sfScore -= 1;
+                if (intel.ConsecutiveLossYears >= 2) sfScore -= 2;
+
+                // 치명적 지뢰(3년 연속 적자, CB/BW 발행 등) 탐지 시 강제 1점
+                if (intel.HasCriticalLandmine) sfScore = 1;
+            }
+            res.SupplyFinanceScore = Math.Max(1, Math.Min(10, sfScore));
+
+            // 3. 뉴스·공시 점수 (25%): DART 공시 모니터링 + Gemini AI 팩트 진단 (1~10점)
+            int nScore = 5;
+            if (customNewsScore > 0)
+            {
+                nScore = customNewsScore;
+            }
+            else if (intel != null && !string.IsNullOrEmpty(intel.RecentDisclosuresSummary))
+            {
+                string disc = intel.RecentDisclosuresSummary;
+                if (disc.Contains("배당") || disc.Contains("취득") || disc.Contains("공급계약") || disc.Contains("호실적")) nScore += 1;
+                if (disc.Contains("적자") || disc.Contains("소송") || disc.Contains("손실") || disc.Contains("감자")) nScore -= 2;
+            }
+            res.NewsScore = Math.Max(1, Math.Min(10, nScore));
+
+            // 4. 손익비 점수 (20%): 20일 지지선 하방 리스크(Downside Risk) 대비 목표가 매력도 (1~10점)
+            res.RiskScore = tech != null ? Math.Max(1, Math.Min(10, tech.RiskScore)) : 5;
+
+            // 5. 최종 종합 점수 산출
+            // AI 뉴스 진단이 있거나 유의미한 공시 시그널(5점 외)이 있으면 4대 팩터(30/25/25/20) 적용.
+            // 레이더 스캔 등 AI 뉴스 미진단 & 중립 공시(5점) 상태에서는 25%가 5점에 묶여 우량주 점수가 깎이는 왜곡을 방지하기 위해
+            // 3대 객관 정량 팩터(차트 40% + 수급·재무 33% + 손익비 27%)로 공정 재정규화.
+            double rawFinal;
+            if (customNewsScore > 0 || res.NewsScore != 5)
+            {
+                rawFinal = (res.ChartScore * 0.30) + (res.SupplyFinanceScore * 0.25) + (res.NewsScore * 0.25) + (res.RiskScore * 0.20);
+            }
+            else
+            {
+                rawFinal = (res.ChartScore * 0.40) + (res.SupplyFinanceScore * 0.33) + (res.RiskScore * 0.27);
+            }
+            int finalScore = (int)Math.Round(rawFinal, MidpointRounding.AwayFromZero);
+
+            // 치명적 지뢰 감지 시 F등급 강제 강등 (최대 2점 캡)
+            if (intel != null && intel.HasCriticalLandmine)
+            {
+                finalScore = Math.Min(finalScore, 2);
+            }
+            res.FinalScore = Math.Max(1, Math.Min(10, finalScore));
+
+            // 6. 등급 산정 (보유 수익률과 독립적으로 순수 종합 점수 및 RSI 과열 여부만으로 객관 산정)
+            decimal rsi = tech != null ? tech.Rsi : 50m;
+            res.Grade = GradeHelper.CalculateGrade(res.FinalScore, rsi, 0m);
+
+            return res;
+        }
+
+        #endregion
+    }
+}
+

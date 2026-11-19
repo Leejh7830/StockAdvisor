@@ -1,0 +1,120 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- SandBox.csproj와 StockAdvisor.csproj가 100% 동일하게 공유하는 StockAdvisor 소스 목록 (단일 관리점) -->
+  <ItemGroup>
+    <Compile Include="Modules\StockAdvisor\Security\DpapiHelper.cs" />
+    <Compile Include="Modules\StockAdvisor\Models\StockModels.cs" />
+    <Compile Include="Modules\StockAdvisor\Models\StockVerdictHelper.cs" />
+    <Compile Include="Modules\StockAdvisor\Models\TradeJournalModels.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\NaverStockPriceService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\GlobalMarketPollerService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\GeminiRiskAdvisorService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\TechnicalIndicatorService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\StockIntelligenceService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\MarketThermometerService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\MobilePushAlertService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\EarningsRadarService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\MarketLeaderRadarService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\StockMasterService.cs" />
+    <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
+    <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
+    <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\SmartPortfolioImportDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\SmartPortfolioImportDialog.Layout.cs">
+      <DependentUpon>SmartPortfolioImportDialog.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\PortfolioImportPreviewDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\KeyStockSummaryDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\PanicExitDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\BrokerOrderComparisonDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\AccountAllocationChartDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\TradeJournalDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\MarketIntelNewsDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\KbSecSettingDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockScoreHelpDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorOptionDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockEvaluatorDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockEvaluatorDialog.Layout.cs">
+      <DependentUpon>StockEvaluatorDialog.cs</DependentUpon>
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\MarketThermometerDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\MarketCloseReportDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\MiniCandleChartControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\EarningsRadarDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\MarketLeaderRadarDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAlertHistoryDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockSearchPopup.cs">
+      <SubType>Component</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockToastNotification.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.Designer.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.Layout.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.Detail.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.Sync.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.Telegram.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.TopPickBanner.cs">
+      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
+      <SubType>UserControl</SubType>
+    </Compile>
+    <EmbeddedResource Include="Modules\StockAdvisor\Resources\stock_master.json" />
+  </ItemGroup>
+</Project>
