@@ -61,16 +61,19 @@ namespace GateHelper.StockAdvisor.Standalone
 
         private void InitializeWindow()
         {
+            this.SuspendLayout();
+            this.AutoScaleDimensions = new SizeF(7F, 12F);
+            this.AutoScaleMode = AutoScaleMode.Font;
+            this.ClientSize = new Size(1280, 820);
+            this.MinimumSize = new Size(1080, 680);
+            this.StartPosition = FormStartPosition.CenterScreen;
+            this.Text = "StockAdvisor — AI 주식 리스크 참모";
+            this.DoubleBuffered = true;
+            this.ResumeLayout(false);
+
             var skinManager = MaterialSkinManager.Instance;
             skinManager.AddFormToManage(this);
             skinManager.Theme = MaterialSkinManager.Themes.DARK;
-
-            this.Text = "StockAdvisor — AI 주식 리스크 참모";
-            this.Size = new Size(1280, 820);
-            this.MinimumSize = new Size(1080, 680);
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.Padding = new Padding(3, 64, 3, 3);
-            this.DoubleBuffered = true;
 
             try
             {
@@ -85,13 +88,24 @@ namespace GateHelper.StockAdvisor.Standalone
 
         private void InitializeBody()
         {
+            // MaterialForm의 Roboto 폰트 상속을 차단하고 기존 SandBox TabPage와 동일한 기본 폰트/배경 유지
+            var hostPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(18, 20, 26),
+                Font = Control.DefaultFont,
+                Padding = new Padding(0)
+            };
+
             _stockAdvisorControl = new StockAdvisorControl
             {
                 Dock = DockStyle.Fill,
+                Font = Control.DefaultFont,
                 RequestHostActivate = ShowMainWindow
             };
 
-            this.Controls.Add(_stockAdvisorControl);
+            hostPanel.Controls.Add(_stockAdvisorControl);
+            this.Controls.Add(hostPanel);
         }
 
         private void InitializeTrayButton()
