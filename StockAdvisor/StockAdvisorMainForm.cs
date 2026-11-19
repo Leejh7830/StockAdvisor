@@ -29,6 +29,8 @@ namespace GateHelper.StockAdvisor.Standalone
         private bool _hasShownTrayNotice = false;
         private bool _isExplicitExit = false;
 
+        private Panel _hostPanel;
+
         public StockAdvisorMainForm()
         {
             InitializeWindow();
@@ -69,11 +71,26 @@ namespace GateHelper.StockAdvisor.Standalone
             this.StartPosition = FormStartPosition.CenterScreen;
             this.Text = "StockAdvisor — AI 주식 리스크 참모";
             this.DoubleBuffered = true;
+
+            // 빈 호스트 패널을 AddFormToManage 이전에 먼저 추가하여
+            // 이후 _stockAdvisorControl 삽입 시 MaterialForm.ControlAdded가 내부 폰트/색상을 덮어쓰지 못하도록 완전 격리
+            _hostPanel = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Color.FromArgb(18, 20, 26),
+                Font = Control.DefaultFont,
+                Padding = new Padding(0)
+            };
+            this.Controls.Add(_hostPanel);
             this.ResumeLayout(false);
 
             var skinManager = MaterialSkinManager.Instance;
             skinManager.AddFormToManage(this);
             skinManager.Theme = MaterialSkinManager.Themes.DARK;
+
+            // MaterialSkin이 호스트 패널에 적용한 기본 배경/폰트 복원
+            _hostPanel.BackColor = Color.FromArgb(18, 20, 26);
+            _hostPanel.Font = Control.DefaultFont;
 
             try
             {
@@ -88,15 +105,6 @@ namespace GateHelper.StockAdvisor.Standalone
 
         private void InitializeBody()
         {
-            // MaterialForm의 Roboto 폰트 상속을 차단하고 기존 SandBox TabPage와 동일한 기본 폰트/배경 유지
-            var hostPanel = new Panel
-            {
-                Dock = DockStyle.Fill,
-                BackColor = Color.FromArgb(18, 20, 26),
-                Font = Control.DefaultFont,
-                Padding = new Padding(0)
-            };
-
             _stockAdvisorControl = new StockAdvisorControl
             {
                 Dock = DockStyle.Fill,
@@ -104,8 +112,7 @@ namespace GateHelper.StockAdvisor.Standalone
                 RequestHostActivate = ShowMainWindow
             };
 
-            hostPanel.Controls.Add(_stockAdvisorControl);
-            this.Controls.Add(hostPanel);
+            _hostPanel.Controls.Add(_stockAdvisorControl);
         }
 
         private void InitializeTrayButton()
