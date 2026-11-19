@@ -8,7 +8,7 @@
     <OutputType>WinExe</OutputType>
     <RootNamespace>GateHelper</RootNamespace>
     <AssemblyName>StockAdvisor</AssemblyName>
-    <ApplicationIcon>Resource_TEMP\sandbox_icon.ico</ApplicationIcon>
+    <ApplicationIcon>Resource_TEMP\stockadvisor_icon.ico</ApplicationIcon>
     <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
@@ -113,10 +113,10 @@
       <DependentUpon>MysteryApiKeyForm.cs</DependentUpon>
     </EmbeddedResource>
     <None Include="App.config" />
-    <Content Include="Resource_TEMP\sandbox_icon.ico">
+    <Content Include="Resource_TEMP\stockadvisor_icon.ico">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
-    <Content Include="Resource_TEMP\sandbox_icon_256.png">
+    <Content Include="Resource_TEMP\stockadvisor_icon_256.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
     <None Include="Properties\Settings.settings">

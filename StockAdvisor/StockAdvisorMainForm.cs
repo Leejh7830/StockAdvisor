@@ -1,12 +1,15 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows.Forms;
+using MaterialSkin;
+using MaterialSkin.Controls;
 
 namespace GateHelper.StockAdvisor.Standalone
 {
-    public class StockAdvisorMainForm : Form
+    public class StockAdvisorMainForm : MaterialForm
     {
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr hWnd);
@@ -18,6 +21,8 @@ namespace GateHelper.StockAdvisor.Standalone
         private StockAdvisorControl _stockAdvisorControl;
         private NotifyIcon _trayIcon;
         private ContextMenuStrip _trayMenu;
+        private Button _btnMinimizeToTray;
+        private ToolTip _trayToolTip;
         private EventWaitHandle _wakeEvent;
         private RegisteredWaitHandle _registeredWakeHandle;
         private FormWindowState _previousNonMinimizedState = FormWindowState.Normal;
@@ -29,29 +34,50 @@ namespace GateHelper.StockAdvisor.Standalone
             InitializeWindow();
             InitializeBody();
             InitializeSystemTray();
+            InitializeTrayButton();
             StartSingleInstanceWakeListener();
+        }
+
+        private Icon LoadStockAdvisorIcon()
+        {
+            try
+            {
+                string icoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Resource_TEMP", "stockadvisor_icon.ico");
+                if (File.Exists(icoPath))
+                {
+                    return new Icon(icoPath);
+                }
+            }
+            catch { }
+
+            try
+            {
+                return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch { }
+
+            return null;
         }
 
         private void InitializeWindow()
         {
-            this.Text = "StockAdvisor — AI 주식 리스크 참모 (독립 실행 모드)";
+            var skinManager = MaterialSkinManager.Instance;
+            skinManager.AddFormToManage(this);
+            skinManager.Theme = MaterialSkinManager.Themes.DARK;
+
+            this.Text = "StockAdvisor — AI 주식 리스크 참모";
             this.Size = new Size(1280, 820);
             this.MinimumSize = new Size(1080, 680);
             this.StartPosition = FormStartPosition.CenterScreen;
-            this.BackColor = Color.FromArgb(14, 18, 26);
-            this.ForeColor = Color.White;
+            this.Padding = new Padding(3, 64, 3, 3);
             this.DoubleBuffered = true;
 
             try
             {
-                var resIcon = GateHelper.Properties.Resources.sandbox_icon;
-                if (resIcon != null)
+                var appIcon = LoadStockAdvisorIcon();
+                if (appIcon != null)
                 {
-                    this.Icon = (Icon)resIcon.Clone();
-                }
-                else
-                {
-                    this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    this.Icon = appIcon;
                 }
             }
             catch { }
@@ -59,43 +85,6 @@ namespace GateHelper.StockAdvisor.Standalone
 
         private void InitializeBody()
         {
-            // 상단 슬림 독립 실행 바 (트레이 최소화 버튼 포함)
-            var topBar = new Panel
-            {
-                Dock = DockStyle.Top,
-                Height = 32,
-                BackColor = Color.FromArgb(18, 24, 36),
-                Padding = new Padding(10, 0, 10, 0)
-            };
-
-            var lblStatus = new Label
-            {
-                Text = "🟢 독립 실행 프로세스 (StockAdvisor.exe) — SandBox 개발/빌드와 무관하게 상시 가동",
-                AutoSize = true,
-                ForeColor = Color.FromArgb(130, 220, 175),
-                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
-                Location = new Point(10, 8)
-            };
-
-            var btnTray = new Button
-            {
-                Text = "📥 트레이 최소화",
-                Dock = DockStyle.Right,
-                Width = 118,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(28, 42, 66),
-                ForeColor = Color.FromArgb(190, 225, 255),
-                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
-                Cursor = Cursors.Hand,
-                TabStop = false
-            };
-            btnTray.FlatAppearance.BorderColor = Color.FromArgb(55, 95, 145);
-            btnTray.FlatAppearance.BorderSize = 1;
-            btnTray.Click += (s, e) => MinimizeToTray();
-
-            topBar.Controls.Add(lblStatus);
-            topBar.Controls.Add(btnTray);
-
             _stockAdvisorControl = new StockAdvisorControl
             {
                 Dock = DockStyle.Fill,
@@ -103,7 +92,54 @@ namespace GateHelper.StockAdvisor.Standalone
             };
 
             this.Controls.Add(_stockAdvisorControl);
-            this.Controls.Add(topBar);
+        }
+
+        private void InitializeTrayButton()
+        {
+            try
+            {
+                var skinManager = MaterialSkinManager.Instance;
+                Color statusBg = skinManager?.ColorScheme?.DarkPrimaryColor ?? Color.FromArgb(48, 63, 159);
+
+                _btnMinimizeToTray = new Button
+                {
+                    Size = new Size(26, 24),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = statusBg,
+                    ForeColor = Color.FromArgb(220, 235, 255),
+                    Font = new Font("Segoe UI Emoji", 8.5f),
+                    Text = "📥",
+                    Cursor = Cursors.Hand,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty,
+                    TabStop = false
+                };
+                _btnMinimizeToTray.FlatAppearance.BorderSize = 0;
+                _btnMinimizeToTray.FlatAppearance.MouseOverBackColor = Color.FromArgb(0, 160, 230);
+                _btnMinimizeToTray.FlatAppearance.MouseDownBackColor = Color.FromArgb(0, 120, 180);
+                _btnMinimizeToTray.Click += (s, e) => MinimizeToTray();
+
+                _trayToolTip = new ToolTip();
+                _trayToolTip.SetToolTip(_btnMinimizeToTray, "시스템 트레이로 최소화 (작업표시줄에서 숨기고 백그라운드 초절전 감시)");
+
+                this.Controls.Add(_btnMinimizeToTray);
+                _btnMinimizeToTray.BringToFront();
+                UpdateTrayButtonPosition();
+            }
+            catch { }
+        }
+
+        private void UpdateTrayButtonPosition()
+        {
+            if (_btnMinimizeToTray != null && !_btnMinimizeToTray.IsDisposed)
+            {
+                int btnWidth = 26;
+                int btnHeight = 24;
+                int x = this.Width - 72 - btnWidth;
+                _btnMinimizeToTray.Size = new Size(btnWidth, btnHeight);
+                _btnMinimizeToTray.Location = new Point(x, 0);
+                _btnMinimizeToTray.BringToFront();
+            }
         }
 
         private void InitializeSystemTray()
@@ -149,15 +185,14 @@ namespace GateHelper.StockAdvisor.Standalone
 
                 _trayIcon = new NotifyIcon
                 {
-                    Text = "StockAdvisor - AI 주식 리스크 참모 (독립 상시 감시 중)",
+                    Text = "StockAdvisor - AI 주식 리스크 참모 (초절전 감시 중)",
                     ContextMenuStrip = _trayMenu,
                     Visible = false
                 };
 
                 try
                 {
-                    var resIcon = GateHelper.Properties.Resources.sandbox_icon;
-                    _trayIcon.Icon = resIcon != null ? (Icon)resIcon.Clone() : this.Icon;
+                    _trayIcon.Icon = LoadStockAdvisorIcon() ?? this.Icon;
                 }
                 catch
                 {
@@ -220,7 +255,7 @@ namespace GateHelper.StockAdvisor.Standalone
                     _hasShownTrayNotice = true;
                     MessageBox.Show(
                         this,
-                        "StockAdvisor가 시스템 트레이로 이동합니다.\n\n• 실시간 시세 감시·가격 도달 알림·텔레그램 양방향 봇은 백그라운드에서 계속 정상 작동합니다.\n• SandBox(9번 모듈 등)를 새로 빌드하거나 종료해도 StockAdvisor는 영향을 받지 않습니다.\n• 트레이 아이콘을 더블클릭하면 언제든 다시 열 수 있습니다.",
+                        "StockAdvisor가 시스템 트레이로 이동합니다.\n\n• 실시간 시세 감시·가격 도달 알림·텔레그램 양방향 봇은 백그라운드에서 계속 정상 작동합니다.\n• 트레이 아이콘을 더블클릭하면 언제든 다시 열 수 있습니다.\n\n(이 안내는 프로그램 실행 후 최초 1회만 표시됩니다)",
                         "StockAdvisor 트레이 백그라운드 감시",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information
@@ -237,7 +272,7 @@ namespace GateHelper.StockAdvisor.Standalone
                 if (_trayIcon != null)
                 {
                     _trayIcon.Visible = true;
-                    _trayIcon.ShowBalloonTip(2000, "StockAdvisor 트레이 가동", "독립 프로세스로 백그라운드 초절전 감시 중입니다.", ToolTipIcon.Info);
+                    _trayIcon.ShowBalloonTip(2000, "StockAdvisor 트레이 가동", "작업표시줄에서 숨겨지고 시스템 트레이에서 초절전 감시 중입니다.", ToolTipIcon.Info);
                 }
             }
             catch { }
@@ -255,6 +290,7 @@ namespace GateHelper.StockAdvisor.Standalone
                 }
                 this.ShowInTaskbar = true;
                 if (_trayIcon != null) _trayIcon.Visible = false;
+                UpdateTrayButtonPosition();
                 this.BringToFront();
                 this.Activate();
                 SetForegroundWindow(this.Handle);
@@ -265,12 +301,14 @@ namespace GateHelper.StockAdvisor.Standalone
         protected override void OnShown(EventArgs e)
         {
             base.OnShown(e);
+            UpdateTrayButtonPosition();
             _stockAdvisorControl?.OnTabVisibilityChanged(true);
         }
 
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+            UpdateTrayButtonPosition();
             if (this.WindowState == FormWindowState.Minimized)
             {
                 _stockAdvisorControl?.OnTabVisibilityChanged(false);
@@ -293,11 +331,20 @@ namespace GateHelper.StockAdvisor.Standalone
         {
             if (!_isExplicitExit && e.CloseReason == CloseReason.UserClosing)
             {
-                // 장중 상시 감시 앱이므로 X 버튼 실수 종료 방지 -> 시스템 트레이로 최소화
-                // (완전 종료는 트레이 아이콘 우클릭 -> 'StockAdvisor 종료' 사용)
-                e.Cancel = true;
-                MinimizeToTray();
-                return;
+                var confirm = MessageBox.Show(
+                    this,
+                    "StockAdvisor를 종료하시겠습니까?\n\n• 종료 시 실시간 시세 감시 및 텔레그램 봇이 중단됩니다.\n• 백그라운드 감시를 유지하려면 상단 [📥] 버튼으로 트레이 최소화하세요.",
+                    "StockAdvisor 종료 확인",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2
+                );
+
+                if (confirm != DialogResult.Yes)
+                {
+                    e.Cancel = true;
+                    return;
+                }
             }
 
             base.OnFormClosing(e);
@@ -308,6 +355,15 @@ namespace GateHelper.StockAdvisor.Standalone
                 _registeredWakeHandle?.Unregister(null);
                 _wakeEvent?.Dispose();
                 _wakeEvent = null;
+            }
+            catch { }
+
+            try
+            {
+                _btnMinimizeToTray?.Dispose();
+                _btnMinimizeToTray = null;
+                _trayToolTip?.Dispose();
+                _trayToolTip = null;
             }
             catch { }
 
