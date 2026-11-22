@@ -59,7 +59,7 @@ namespace GateHelper
 
             // Title
             Label lblTitle = new Label();
-            lblTitle.Text = $"[GateHelper] {title}";
+            lblTitle.Text = $"[StockAdvisor] {title}";
             lblTitle.Font = new Font("Malgun Gothic", 10, FontStyle.Bold);
             lblTitle.Location = new Point(60, 15);
             lblTitle.AutoSize = true;

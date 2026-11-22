@@ -356,7 +356,7 @@ namespace GateHelper.StockAdvisor
                 _btnTestPush.Text = "발송 중...";
                 try
                 {
-                    string testMsg = "✅ [SandBox 주식 리스크 참모]\n스마트폰 실시간 알림 연동 테스트에 성공했습니다!";
+                    string testMsg = "✅ [StockAdvisor 주식 리스크 참모]\n스마트폰 실시간 알림 연동 테스트에 성공했습니다!";
                     if (string.IsNullOrWhiteSpace(_txtTelegramToken.Text) || string.IsNullOrWhiteSpace(_txtTelegramChatId.Text))
                     {
                         MessageBox.Show("먼저 텔레그램 토큰을 입력하고 [내 ID 자동 찾기]를 눌러주세요.", "입력 필요", MessageBoxButtons.OK, MessageBoxIcon.Warning);

@@ -375,14 +375,14 @@ namespace GateHelper.StockAdvisor
                     Text = "【 KB증권 Open API 발급 절차 】\n\n" +
                            "1단계: KB증권 종합위탁 계좌 준비 (끝자리 01 계좌)\n" +
                            "   • ※ ISA, 연금저축 계좌는 조세특례법 및 증권사 정책상 API 발급이 불가합니다.\n" +
-                           "     (ISA 계좌는 SandBox의 [클립보드 붙여넣기]로 0.1초 만에 가져올 수 있습니다.)\n\n" +
+                           "     (ISA 계좌는 StockAdvisor의 [클립보드 붙여넣기]로 0.1초 만에 가져올 수 있습니다.)\n\n" +
                            "2단계: KB증권 Open API 개발자 포털(openapi.kbsec.com) 접속\n" +
                            "   • 우측 상단 [회원가입 / 로그인]\n\n" +
                            "3단계: [앱 관리] 메뉴 → [앱 등록] 클릭\n" +
-                           "   • 앱 이름: SandBox (자유 입력)\n" +
+                           "   • 앱 이름: StockAdvisor (자유 입력)\n" +
                            "   • 권한: 국내주식 시세 및 주문/잔고 선택\n" +
                            "   • 등록 즉시 발급되는 'App Key'와 'App Secret'을 복사\n\n" +
-                           "4단계: SandBox 설정창에 붙여넣고 [저장 및 적용] 클릭!\n" +
+                           "4단계: StockAdvisor 설정창에 붙여넣고 [저장 및 적용] 클릭!\n" +
                            "   • 키 발급 전에도 '가상 시뮬레이션 모드'로 즉시 체험 가능합니다.",
                     Dock = DockStyle.Fill,
                     ForeColor = Color.FromArgb(220, 230, 245),

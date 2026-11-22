@@ -68,7 +68,7 @@ namespace GateHelper.StockAdvisor
                 cmd.Equals("/start", StringComparison.OrdinalIgnoreCase) ||
                 cmd == "/도움" || cmd == "도움" || cmd == "?")
             {
-                return "🤖 [SandBox 주식 참모 원격 명령어 안내]\n" +
+                return "🤖 [StockAdvisor 주식 참모 원격 명령어 안내]\n" +
                        "• /잔고 : 내 보유 계좌 평가손익 및 종목별 현황\n" +
                        "• /추천 : 지금 [매수추천] 뜬 보유·관심 종목 조회\n" +
                        "• /체온 : 현재 시장 체온 및 증시 온도계\n" +

@@ -90,7 +90,7 @@ namespace GateHelper.StockAdvisor
                 {
                     if (!IsHeldInPortfolio)
                     {
-                        return $"【미보유 종목】 [{StockName}] 종목은 현재 내 SandBox 포트폴리오에 등록되어 있지 않습니다. 관심 종목으로 추가하시거나 외부 계좌 설정인지 확인하세요.";
+                        return $"【미보유 종목】 [{StockName}] 종목은 현재 내 StockAdvisor 포트폴리오에 등록되어 있지 않습니다. 관심 종목으로 추가하시거나 외부 계좌 설정인지 확인하세요.";
                     }
 
                     if (DiffType == OrderDiffType.Matched)
