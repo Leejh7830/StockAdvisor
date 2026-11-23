@@ -102,7 +102,7 @@ namespace GateHelper.StockAdvisor.Models
                     info.ForeColor = Color.FromArgb(80, 240, 200);
                     info.BorderColor = Color.FromArgb(36, 160, 135);
                     info.ListBadgeColor = Color.FromArgb(0, 225, 185);
-                    info.CanBuy = true;
+                    info.CanBuy = false;
                 }
                 else
                 {

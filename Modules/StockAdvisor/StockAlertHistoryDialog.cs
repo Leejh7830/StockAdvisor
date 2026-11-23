@@ -515,10 +515,10 @@ namespace GateHelper.StockAdvisor
                 foreach (var item in snapshot) item.IsRead = true;
             }
 
-            // 최신 알림이 맨 위에 오도록 역순 나열
-            for (int i = snapshot.Count - 1; i >= 0; i--)
+            // 최신 알림(AlertTime 내림차순)이 항상 맨 위에 오도록 명시 정렬
+            snapshot = snapshot.OrderByDescending(x => x.AlertTime).ToList();
+            foreach (var item in snapshot)
             {
-                var item = snapshot[i];
 
                 // 통계 집계
                 if (item.AlertType == ToastAlertType.TargetHit) targetCount++;

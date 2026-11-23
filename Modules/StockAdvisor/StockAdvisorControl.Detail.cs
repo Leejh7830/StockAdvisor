@@ -58,7 +58,7 @@ namespace GateHelper.StockAdvisor
                     totalEval += item.TotalEvalAmount;
                     totalBuy += item.TotalBuyAmount;
                 }
-                if (StockVerdictHelper.Evaluate(item).CanBuy) buyRecCount++;
+                if (!item.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(item.StockName) && StockVerdictHelper.Evaluate(item).CanBuy) buyRecCount++;
             }
             foreach (var item in _portfolio.Items)
             {
@@ -97,7 +97,7 @@ namespace GateHelper.StockAdvisor
 
                     // AI 참모 최종 결론 및 행동 판정 평가
                     StockVerdictInfo verdict = StockVerdictHelper.Evaluate(item);
-                    if (_filterMode == StockFilterMode.BuyRecommendedOnly && !verdict.CanBuy) continue;
+                    if (_filterMode == StockFilterMode.BuyRecommendedOnly && (!verdict.CanBuy || item.IsLongTermEtf || MarketLeaderRadarService.IsEtfStock(item.StockName))) continue;
 
                     string rsiText = item.Rsi > 0 ? $"{item.Rsi:F1}" : "-";
                     string volText = item.VolumeRatio > 0 ? $"{item.VolumeRatio:F0}%" : "-";
