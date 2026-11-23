@@ -27,6 +27,13 @@ namespace GateHelper.StockAdvisor.Models
     /// </summary>
     public static class StockVerdictHelper
     {
+        /// <summary>
+        /// 실시간 시장 체온계 연동 값 (35.0°C 이하 시 공포장 방어 모드 자동 가동)
+        /// </summary>
+        public static decimal CurrentMarketTemperature { get; set; } = 36.5m;
+
+        public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature <= 35.0m;
+
         public static StockVerdictInfo Evaluate(StockHoldingItem item)
         {
             if (item == null)
@@ -48,21 +55,70 @@ namespace GateHelper.StockAdvisor.Models
 
             var info = new StockVerdictInfo();
 
-            // 1. 위급 종목 판단 (당일 -5% 급락 또는 손절가 이탈)
+            // 1. 위급 종목 판단 (당일 -5% 급락 또는 손절가 이탈 — 장기/ETF 적립 모드는 단기 손절 위급 제외)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
-            if (item.ChangeRate <= -5.0m)
+            if (!item.IsLongTermEtf)
             {
-                info.IsEmergency = true;
-                info.EmergencyReason = $"당일 급락({item.ChangeRate:+0.00;-0.00}%)";
-            }
-            else if (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice)
-            {
-                info.IsEmergency = true;
-                info.EmergencyReason = $"손절가({stopPrice:N0}원) 터치/이탈";
+                if (item.ChangeRate <= -5.0m)
+                {
+                    info.IsEmergency = true;
+                    info.EmergencyReason = $"당일 급락({item.ChangeRate:+0.00;-0.00}%)";
+                }
+                else if (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice)
+                {
+                    info.IsEmergency = true;
+                    info.EmergencyReason = $"손절가({stopPrice:N0}원) 터치/이탈";
+                }
             }
 
             // 단일 권고 매수가 기초 문자열 구성 (3단 구조 심플화: 불필요한 상시 2차 매수가 제거)
             string buy1Str = item.RecommendedBuyPrice > 0 ? $"{item.RecommendedBuyPrice:N0}원" : (item.CurrentPrice > 0 ? $"{item.CurrentPrice:N0}원" : "-");
+
+            // [장기 지수/배당 ETF 전용 적립 모드] 단기 20일선 칼손절 대신 하락 구간 분할 적립 전략 안내
+            if (item.IsLongTermEtf)
+            {
+                bool isEtfOversold = (item.Rsi > 0m && item.Rsi <= 40.0m) || (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice);
+                if (item.Rsi >= 72.0m)
+                {
+                    info.Type = ActionVerdictType.TakeProfit;
+                    info.BadgeText = "ETF과열";
+                    info.TitleText = "[ 장기/ETF 모드 : 단기 과열 / 적립 속도 조절 권고 ]";
+                    info.GuideText = $"장기 ETF 단기 과열(RSI {item.Rsi:F1}). 추격 적립을 잠시 멈추고 눌림목 조정 시 적립 재개 권장";
+                    info.BuyPriceText = $"• 적립가: [추격 보류] (눌림목 대기선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(16, 32, 54);
+                    info.ForeColor = Color.FromArgb(100, 215, 255);
+                    info.BorderColor = Color.FromArgb(50, 130, 210);
+                    info.ListBadgeColor = Color.FromArgb(70, 190, 255);
+                    info.CanBuy = false;
+                }
+                else if (isEtfOversold)
+                {
+                    info.Type = ActionVerdictType.OversoldBounce;
+                    info.BadgeText = "ETF적립";
+                    info.TitleText = "[ 장기/ETF 모드 : 하락 구간 분할 적립 기회 (칼손절 제외) ]";
+                    info.GuideText = $"장기 지수/배당 ETF 침체 구간(RSI {item.Rsi:F1}). 단기 손절 대신 여유 현금으로 소액 분할 적립을 권장합니다.";
+                    info.BuyPriceText = $"• 적립가: {buy1Str} 부근 분할 적립 (장기 ETF 모드 · 손절 경보 제외)";
+                    info.BackColor = Color.FromArgb(16, 44, 38);
+                    info.ForeColor = Color.FromArgb(80, 240, 200);
+                    info.BorderColor = Color.FromArgb(36, 160, 135);
+                    info.ListBadgeColor = Color.FromArgb(0, 225, 185);
+                    info.CanBuy = true;
+                }
+                else
+                {
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "ETF보유";
+                    info.TitleText = "[ 장기/ETF 모드 : 장기 보유 및 정기 적립 유지 (칼손절 제외) ]";
+                    info.GuideText = "장기 지수/배당 ETF 모드 적용 중. 단기 등락에 의한 칼손절을 비활성화하고 장기 우상향 보유를 유지합니다.";
+                    info.BuyPriceText = $"• 적립 참고가: {buy1Str} (조정 시 분할 적립)";
+                    info.BackColor = Color.FromArgb(24, 34, 48);
+                    info.ForeColor = Color.FromArgb(150, 210, 255);
+                    info.BorderColor = Color.FromArgb(65, 110, 165);
+                    info.ListBadgeColor = Color.FromArgb(120, 190, 255);
+                    info.CanBuy = false;
+                }
+                return info;
+            }
 
             // [추매 이벤트 조건] 보유 중이고 현재가가 지지선에서 하락을 멈추고 지지 반등(수급 양호, 지뢰 없음, 당일 양봉/보합)할 때만 2차 추매 정보 활성화
             bool isSecondaryBuyTriggered = item.Quantity > 0 && !item.HasCriticalLandmine && item.ChangeRate >= -0.5m &&
@@ -134,7 +190,14 @@ namespace GateHelper.StockAdvisor.Models
                     }
                     else if (isStopBreached)
                     {
-                        info.GuideText = $"현재가가 손절 방어선({stopPrice:N0}원)을 이탈했습니다! 추가 하락 방지를 위해 원칙에 따른 비중 축소/손절 권고";
+                        if (IsFearDefenseMode)
+                        {
+                            info.GuideText = $"⚠️ 공포장(체온 {CurrentMarketTemperature:F1}°C) 방어선({stopPrice:N0}원) 이탈! 장중 투매 털림 방지를 위해 [1차 50% 선제 축소 + 종가 확인 후 잔량 청산] 2단계 분할 손절 권고";
+                        }
+                        else
+                        {
+                            info.GuideText = $"현재가가 손절 방어선({stopPrice:N0}원)을 이탈했습니다! 추가 하락 방지를 위해 원칙에 따른 비중 축소/손절 권고";
+                        }
                     }
                     else
                     {
@@ -198,6 +261,22 @@ namespace GateHelper.StockAdvisor.Models
             }
             else if (isBuy)
             {
+                // [공포장 방어 모드] 시장 체온 35.0°C 이하 전면 하락장에서는 초우량 과매도 양봉 반등(8점+) 외 신규 매수를 자동 보수화
+                if (IsFearDefenseMode && !(item.FinalScore >= 8 && isOversold && item.ChangeRate >= 0m))
+                {
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "관망(공포)";
+                    info.TitleText = $"[ 공포장 방어 모드 (체온 {CurrentMarketTemperature:F1}°C) : 현금 관망 권고 ]";
+                    info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 전체가 공포 하락장입니다. 현금 비중 50%+ 유지 및 체온 40°C 회복 시그널까지 신규 진입을 보류하세요.";
+                    info.BuyPriceText = $"• 매수가: [공포장 진입 보류] (반등 확인 후 기준선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(40, 28, 22);
+                    info.ForeColor = Color.FromArgb(255, 195, 110);
+                    info.BorderColor = Color.FromArgb(180, 110, 45);
+                    info.ListBadgeColor = Color.FromArgb(245, 180, 90);
+                    info.CanBuy = false;
+                    return info;
+                }
+
                 if (isOversold)
                 {
                     info.Type = ActionVerdictType.OversoldBounce;

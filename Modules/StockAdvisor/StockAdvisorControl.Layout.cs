@@ -407,6 +407,15 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
+            var mnuToggleLongTermEtf = new ToolStripMenuItem("🛡️ 장기/ETF 적립 모드 (칼손절 제외)");
+            mnuToggleLongTermEtf.Click += (s, e) =>
+            {
+                if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0].Tag is StockHoldingItem selItm)
+                {
+                    ToggleLongTermEtfMode(selItm);
+                }
+            };
+
             var mnuAdd = new ToolStripMenuItem("새 종목 추가 (Insert)");
             mnuAdd.Click += (s, e) => ShowAddStockDialog();
             var mnuSell = new ToolStripMenuItem("💰 종목 판매 (청산 · 매매복기)");
@@ -421,6 +430,7 @@ namespace GateHelper.StockAdvisor
 
             ctx.Items.Add(mnuToggleOrder);
             ctx.Items.Add(mnuToggleAlertMute);
+            ctx.Items.Add(mnuToggleLongTermEtf);
             ctx.Items.Add(new ToolStripSeparator());
             ctx.Items.Add(mnuAdd);
             ctx.Items.Add(new ToolStripSeparator());
@@ -447,6 +457,7 @@ namespace GateHelper.StockAdvisor
                 bool hasSelection = _lvStocks.SelectedItems.Count > 0;
                 mnuToggleOrder.Enabled = hasSelection;
                 mnuToggleAlertMute.Enabled = hasSelection;
+                mnuToggleLongTermEtf.Enabled = hasSelection;
                 if (hasSelection && _lvStocks.SelectedItems[0].Tag is StockHoldingItem selItm)
                 {
                     mnuToggleOrder.Text = selItm.IsBrokerOrderSet
@@ -457,12 +468,19 @@ namespace GateHelper.StockAdvisor
                         ? $"🔔 [{selItm.StockName}] 실시간 알림 다시 켜기"
                         : $"🔕 [{selItm.StockName}] 실시간 알림 끄기 (Mute)";
                     mnuToggleAlertMute.ForeColor = selItm.IsAlertMuted ? Color.FromArgb(0, 220, 120) : Color.FromArgb(255, 120, 130);
+
+                    mnuToggleLongTermEtf.Text = selItm.IsLongTermEtf
+                        ? $"✓ [{selItm.StockName}] 장기/ETF 적립 모드 해제 (일반 스윙)"
+                        : $"🛡️ [{selItm.StockName}] 장기/ETF 적립 모드 켜기 (칼손절 제외)";
+                    mnuToggleLongTermEtf.ForeColor = selItm.IsLongTermEtf ? Color.FromArgb(0, 225, 185) : SystemColors.ControlText;
                 }
                 else
                 {
                     mnuToggleOrder.Text = "증권앱 주문 설정 (체크박스 토글)";
                     mnuToggleAlertMute.Text = "🔕 실시간 가격 알림 끄기 (Mute)";
                     mnuToggleAlertMute.ForeColor = SystemColors.ControlText;
+                    mnuToggleLongTermEtf.Text = "🛡️ 장기/ETF 적립 모드 (칼손절 제외)";
+                    mnuToggleLongTermEtf.ForeColor = SystemColors.ControlText;
                 }
 
                 bool isHolding = hasSelection && _lvStocks.SelectedItems[0].Tag is StockHoldingItem holdChk && !holdChk.IsWatchlist && holdChk.Quantity > 0;

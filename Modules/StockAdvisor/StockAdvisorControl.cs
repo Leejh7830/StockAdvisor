@@ -658,6 +658,19 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void ToggleLongTermEtfMode(StockHoldingItem item)
+        {
+            if (item == null) return;
+            item.IsLongTermEtf = !item.IsLongTermEtf;
+            SavePortfolio();
+            UpdateUi();
+
+            string msg = item.IsLongTermEtf
+                ? $"[{item.StockName}] 장기/ETF 적립 모드가 활성화되었습니다.\n(단기 20일선 칼손절 경고 제외 · 하락 구간 분할 적립 안내)"
+                : $"[{item.StockName}] 장기/ETF 적립 모드가 해제되어 일반 스윙 기준으로 전환되었습니다.";
+            ToastNotification.Show(msg, "종목 투자 모드 변경", ToastIcon.Info);
+        }
+
         private void SellSelectedStock()
         {
             if (_lvStocks.SelectedItems.Count == 0)

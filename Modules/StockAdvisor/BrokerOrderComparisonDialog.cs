@@ -633,12 +633,13 @@ namespace GateHelper.StockAdvisor
                 item.AiSecondaryTargetPrice = held.SecondaryTargetPrice;
 
                 // [실전형 대조 판정]
-                // 1) 손절가: 이미 설정된 HTS 손절가가 AI 손절가보다 높으면(더 안전하면) 하향 금지 래칫 보호로 '적합' 처리!
+                // 1) 손절가: 장기/ETF 적립 모드는 단기 칼손절 대조 제외.
+                //    일반 종목은 이미 설정된 HTS 손절가가 AI 손절가보다 높으면(더 안전하면) 하향 금지 래칫 보호로 '적합' 처리!
                 //    AI 손절가가 더 높을 때만 ±1.5% 초과 시 트레일링 상향 권고
-                bool stopOk = false;
+                bool stopOk = held.IsLongTermEtf;
                 item.IsStopProtectedByRatchet = false;
                 item.IsStopWithinTolerance = false;
-                if (item.HtsStopLossPrice > 0 && item.AiStopPrice > 0)
+                if (!held.IsLongTermEtf && item.HtsStopLossPrice > 0 && item.AiStopPrice > 0)
                 {
                     if (item.HtsStopLossPrice >= item.AiStopPrice)
                     {

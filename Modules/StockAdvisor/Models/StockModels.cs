@@ -320,6 +320,11 @@ namespace GateHelper.StockAdvisor.Models
         public DateTime? EarningsAnnouncementDate { get; set; } = null;
 
         /// <summary>
+        /// 장기 지수/배당 ETF 적립 모드 (true: 단기 20일선 칼손절 경고 제외, 하락 구간 분할 적립 가이드)
+        /// </summary>
+        public bool IsLongTermEtf { get; set; } = false;
+
+        /// <summary>
         /// 보유 수량이 0 이하인 경우 관심 종목(매수 대기)으로 자동 판정
         /// </summary>
         [JsonIgnore]
@@ -540,6 +545,10 @@ namespace GateHelper.StockAdvisor.Models
         public bool EnableMobilePushAlert { get; set; } = false;
         public string TelegramBotToken { get; set; } = string.Empty;
         public string TelegramChatId { get; set; } = string.Empty;
+
+        // 하락장(공포 35°C 이하) 방어 및 반등 재진입(40°C 회복) 시그널 추적
+        public bool WasInFearMarket { get; set; } = false;
+        public string LastReEntryAlertDate { get; set; } = string.Empty;
     }
 
     public enum ToastAlertType
