@@ -27,6 +27,10 @@ namespace GateHelper.StockAdvisor
         private Button _btnTabVolume;
         private Button _btnTabAll;
         private CheckBox _chkIncludeEtf;
+        private CheckBox _chkMaxPrice;
+        private TextBox _txtMaxPriceMan;
+        private static bool _savedUseMaxPrice = false;
+        private static string _savedMaxPriceManText = "30";
         private ListView _lvRadar;
         private Label _lblGuideBanner;
         private Button _btnRefresh;
@@ -137,13 +141,78 @@ namespace GateHelper.StockAdvisor
             _btnTabVolume = CreateTabButton("★ 거래 폭발 (0)", RadarStrategyType.VolumeBreakout);
             _btnTabAll = CreateTabButton("전체 주도주 TOP 100", RadarStrategyType.AllLeaders);
 
+            var pnlRightOptions = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 285,
+                BackColor = Color.Transparent
+            };
+
+            _chkMaxPrice = new CheckBox
+            {
+                Text = "",
+                AutoSize = true,
+                Location = new Point(4, 6),
+                Checked = _savedUseMaxPrice,
+                Cursor = Cursors.Hand
+            };
+
+            _txtMaxPriceMan = new TextBox
+            {
+                Text = _savedMaxPriceManText,
+                Location = new Point(22, 3),
+                Size = new Size(44, 22),
+                TextAlign = HorizontalAlignment.Right,
+                BackColor = Color.FromArgb(26, 32, 46),
+                ForeColor = Color.FromArgb(0, 230, 255),
+                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
+                BorderStyle = BorderStyle.FixedSingle,
+                MaxLength = 4
+            };
+            _txtMaxPriceMan.KeyPress += (s, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                {
+                    e.Handled = true;
+                }
+            };
+
+            var lblMaxPriceUnit = new Label
+            {
+                Text = "만원 이하",
+                Location = new Point(70, 5),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(200, 220, 245),
+                Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            lblMaxPriceUnit.Click += (s, e) => _chkMaxPrice.Checked = !_chkMaxPrice.Checked;
+
+            _chkMaxPrice.CheckedChanged += (s, e) =>
+            {
+                _savedUseMaxPrice = _chkMaxPrice.Checked;
+                UpdateTabCounters();
+                RenderCurrentTabItems();
+            };
+            _txtMaxPriceMan.TextChanged += (s, e) =>
+            {
+                _savedMaxPriceManText = _txtMaxPriceMan.Text.Trim();
+                if (!string.IsNullOrEmpty(_savedMaxPriceManText) && !_chkMaxPrice.Checked)
+                {
+                    _chkMaxPrice.Checked = true;
+                    return;
+                }
+                UpdateTabCounters();
+                RenderCurrentTabItems();
+            };
+
             _chkIncludeEtf = new CheckBox
             {
                 Text = "ETF/ETN 포함",
-                Font = new Font("Malgun Gothic", 9f),
+                Font = new Font("Malgun Gothic", 8.8f),
                 ForeColor = Color.FromArgb(200, 220, 245),
-                Dock = DockStyle.Right,
-                Width = 115,
+                Location = new Point(165, 5),
+                Size = new Size(115, 22),
                 Checked = false,
                 Cursor = Cursors.Hand
             };
@@ -153,11 +222,16 @@ namespace GateHelper.StockAdvisor
                 RenderCurrentTabItems();
             };
 
+            pnlRightOptions.Controls.Add(_chkMaxPrice);
+            pnlRightOptions.Controls.Add(_txtMaxPriceMan);
+            pnlRightOptions.Controls.Add(lblMaxPriceUnit);
+            pnlRightOptions.Controls.Add(_chkIncludeEtf);
+
             flpTabs.Controls.Add(_btnTabGolden);
             flpTabs.Controls.Add(_btnTabOversold);
             flpTabs.Controls.Add(_btnTabVolume);
             flpTabs.Controls.Add(_btnTabAll);
-            pnlTabBar.Controls.Add(_chkIncludeEtf);
+            pnlTabBar.Controls.Add(pnlRightOptions);
             pnlTabBar.Controls.Add(flpTabs);
 
             // 3. 메인 레이더 리스트뷰
@@ -386,11 +460,33 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private List<MarketLeaderItem> GetFilteredBasePool(out decimal maxPriceMan)
+        {
+            maxPriceMan = 0m;
+            if (_allLeaders == null) return new List<MarketLeaderItem>();
+
+            bool includeEtf = _chkIncludeEtf != null && _chkIncludeEtf.Checked;
+            IEnumerable<MarketLeaderItem> q = includeEtf ? _allLeaders : _allLeaders.Where(x => !x.IsEtf);
+
+            if (_chkMaxPrice != null && _chkMaxPrice.Checked && _txtMaxPriceMan != null)
+            {
+                if (decimal.TryParse(_txtMaxPriceMan.Text.Trim(), out decimal parsedMan) && parsedMan > 0m)
+                {
+                    maxPriceMan = parsedMan;
+                    decimal maxWon = parsedMan * 10000m;
+                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+                }
+            }
+
+            return q.ToList();
+        }
+
         private void UpdateTabCounters()
         {
             if (_allLeaders == null) return;
             bool includeEtf = _chkIncludeEtf != null && _chkIncludeEtf.Checked;
-            var pool = includeEtf ? _allLeaders : _allLeaders.Where(x => !x.IsEtf).ToList();
+            decimal maxMan;
+            var pool = GetFilteredBasePool(out maxMan);
 
             int goldenCount = pool.Count(x => x.IsGoldenPullback);
             int oversoldCount = pool.Count(x => x.IsOversoldBounce);
@@ -402,7 +498,8 @@ namespace GateHelper.StockAdvisor
             _btnTabAll.Text = $"전체 주도주 ({pool.Count})";
 
             string etfGuide = includeEtf ? " [ETF 포함]" : " [개별주만]";
-            _lblStatus.Text = $"스캔 완료: 총 {pool.Count}종목{etfGuide} | 골든 눌림목 {goldenCount}종목 | 과매도 반등 {oversoldCount}종목 | 거래대금 폭발 {volumeCount}종목";
+            string priceGuide = maxMan > 0m ? $" [{maxMan:N0}만원 이하]" : "";
+            _lblStatus.Text = $"스캔 완료: 총 {pool.Count}종목{etfGuide}{priceGuide} | 골든 눌림목 {goldenCount}종목 | 과매도 반등 {oversoldCount}종목 | 거래대금 폭발 {volumeCount}종목";
         }
 
         private void RenderCurrentTabItems(string selectCode = null)
@@ -410,12 +507,8 @@ namespace GateHelper.StockAdvisor
             _lvRadar.BeginUpdate();
             _lvRadar.Items.Clear();
 
-            bool includeEtf = _chkIncludeEtf != null && _chkIncludeEtf.Checked;
-            IEnumerable<MarketLeaderItem> basePool = _allLeaders ?? Enumerable.Empty<MarketLeaderItem>();
-            if (!includeEtf)
-            {
-                basePool = basePool.Where(x => !x.IsEtf);
-            }
+            decimal _;
+            IEnumerable<MarketLeaderItem> basePool = GetFilteredBasePool(out _);
 
             IEnumerable<MarketLeaderItem> targets = basePool;
             switch (_currentTab)
