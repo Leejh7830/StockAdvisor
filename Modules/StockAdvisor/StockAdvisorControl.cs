@@ -658,6 +658,72 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void SellSelectedStock()
+        {
+            if (_lvStocks.SelectedItems.Count == 0)
+            {
+                ToastNotification.Show("판매할 보유 종목을 목록에서 먼저 선택해주세요.", "선택 필요", ToastIcon.Warning);
+                return;
+            }
+            var item = _lvStocks.SelectedItems[0].Tag as StockHoldingItem;
+            if (item == null || item.IsWatchlist || item.Quantity <= 0)
+            {
+                ToastNotification.Show("보유 중인 종목만 판매 처리할 수 있습니다.", "판매 불가", ToastIcon.Warning);
+                return;
+            }
+
+            using (var dlg = new StockSellDialog(item))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                decimal sellPrice = dlg.SellPrice;
+                int sellQty = dlg.SellQuantity;
+                decimal realizedProfit = (sellPrice - item.BuyPrice) * sellQty;
+                decimal profitRate = item.BuyPrice > 0m ? Math.Round((sellPrice - item.BuyPrice) / item.BuyPrice * 100m, 2) : 0m;
+                bool isFullSell = sellQty >= item.Quantity;
+
+                // 1. 매매복기 등록 옵션이 체크되어 있으면 독립 매매복기 JSON에 자동 기록
+                if (dlg.RegisterToTradeJournal)
+                {
+                    var entries = TradeJournalStorage.LoadEntries();
+                    entries.Insert(0, new TradeJournalEntry
+                    {
+                        TradeDate = DateTime.Now,
+                        StockCode = item.StockCode,
+                        StockName = item.StockName,
+                        EntryStrategy = string.IsNullOrWhiteSpace(item.TimingBadge) ? "수동/기타" : item.TimingBadge,
+                        ExitReason = dlg.ExitReason,
+                        BuyPrice = item.BuyPrice,
+                        SellPrice = sellPrice,
+                        Quantity = sellQty,
+                        Memo = dlg.Memo
+                    });
+                    TradeJournalStorage.SaveEntries(entries);
+                }
+
+                // 2. 포트폴리오 수량 차감 또는 전량 청산 제거
+                if (isFullSell)
+                {
+                    _portfolio.Items.Remove(item);
+                }
+                else
+                {
+                    item.Quantity -= sellQty;
+                }
+
+                SavePortfolio();
+                UpdateUi();
+                _ = RefreshMarketThermometerAsync();
+
+                string journalNote = dlg.RegisterToTradeJournal ? "\n• 매매복기에 자동 등록되었습니다." : "";
+                string sellSummary = isFullSell ? $"전량({sellQty:N0}주) 판매 완료" : $"{sellQty:N0}주 부분 판매 (잔여 {item.Quantity:N0}주)";
+                ToastNotification.Show(
+                    $"[{item.StockName}] {sellPrice:N0}원 × {sellSummary}\n실현 손익: {realizedProfit:+#,##0;-#,##0;0}원 ({profitRate:+0.00;-0.00}%){journalNote}",
+                    "종목 판매 완료",
+                    realizedProfit >= 0 ? ToastIcon.Success : ToastIcon.Info);
+            }
+        }
+
         private void EditSelectedStock()
         {
             if (_lvStocks.SelectedItems.Count == 0)
