@@ -714,7 +714,14 @@ namespace GateHelper.StockAdvisor
                     TradeJournalStorage.SaveEntries(entries);
                 }
 
-                // 2. 포트폴리오 수량 차감 또는 전량 청산 제거
+                // 2. 판매 대금 예수금 자동 합산 (체크 시)
+                decimal sellProceeds = sellPrice * sellQty;
+                if (dlg.AddProceedsToDepositCash)
+                {
+                    _portfolio.DepositCash += sellProceeds;
+                }
+
+                // 3. 포트폴리오 수량 차감 또는 전량 청산 제거
                 if (isFullSell)
                 {
                     _portfolio.Items.Remove(item);
@@ -728,10 +735,11 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 _ = RefreshMarketThermometerAsync();
 
+                string cashNote = dlg.AddProceedsToDepositCash ? $"\n• 예수금 +{sellProceeds:N0}원 합산 (현재 {_portfolio.DepositCash:N0}원)" : "";
                 string journalNote = dlg.RegisterToTradeJournal ? "\n• 매매복기에 자동 등록되었습니다." : "";
                 string sellSummary = isFullSell ? $"전량({sellQty:N0}주) 판매 완료" : $"{sellQty:N0}주 부분 판매 (잔여 {item.Quantity:N0}주)";
                 ToastNotification.Show(
-                    $"[{item.StockName}] {sellPrice:N0}원 × {sellSummary}\n실현 손익: {realizedProfit:+#,##0;-#,##0;0}원 ({profitRate:+0.00;-0.00}%){journalNote}",
+                    $"[{item.StockName}] {sellPrice:N0}원 × {sellSummary}\n실현 손익: {realizedProfit:+#,##0;-#,##0;0}원 ({profitRate:+0.00;-0.00}%){cashNote}{journalNote}",
                     "종목 판매 완료",
                     realizedProfit >= 0 ? ToastIcon.Success : ToastIcon.Info);
             }

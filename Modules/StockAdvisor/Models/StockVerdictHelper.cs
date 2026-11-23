@@ -265,7 +265,7 @@ namespace GateHelper.StockAdvisor.Models
                 if (IsFearDefenseMode && !(item.FinalScore >= 8 && isOversold && item.ChangeRate >= 0m))
                 {
                     info.Type = ActionVerdictType.HoldOrWatch;
-                    info.BadgeText = "관망(공포)";
+                    info.BadgeText = "관망";
                     info.TitleText = $"[ 공포장 방어 모드 (체온 {CurrentMarketTemperature:F1}°C) : 현금 관망 권고 ]";
                     info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 전체가 공포 하락장입니다. 현금 비중 50%+ 유지 및 체온 40°C 회복 시그널까지 신규 진입을 보류하세요.";
                     info.BuyPriceText = $"• 매수가: [공포장 진입 보류] (반등 확인 후 기준선: {buy1Str})";

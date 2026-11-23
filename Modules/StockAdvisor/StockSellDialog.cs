@@ -18,10 +18,12 @@ namespace GateHelper.StockAdvisor
         private ComboBox _cboExitReason;
         private TextBox _txtMemo;
         private CheckBox _chkRegisterJournal;
+        private CheckBox _chkAddToDepositCash;
 
         public decimal SellPrice => _numSellPrice.Value;
         public int SellQuantity => (int)_numSellQty.Value;
         public bool RegisterToTradeJournal => _chkRegisterJournal.Checked;
+        public bool AddProceedsToDepositCash => _chkAddToDepositCash.Checked;
         public string ExitReason => _cboExitReason.SelectedItem?.ToString() ?? "수동 청산";
         public string Memo => _txtMemo.Text.Trim();
 
@@ -35,7 +37,7 @@ namespace GateHelper.StockAdvisor
         private void InitializeUi()
         {
             this.Text = $"종목 판매 — {_item.StockName}";
-            this.Size = new Size(440, 410);
+            this.Size = new Size(440, 442);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -161,7 +163,21 @@ namespace GateHelper.StockAdvisor
             this.Controls.Add(pnlEst);
             y += 54;
 
-            // 5. 매매복기 등록 체크박스 (디폴트 체크됨)
+            // 5. 판매 대금 예수금 자동 합산 체크박스 (디폴트 체크됨)
+            _chkAddToDepositCash = new CheckBox
+            {
+                Text = "판매 대금을 계좌 예수금(현금)에 자동 합산",
+                Location = new Point(20, y),
+                Size = new Size(380, 24),
+                Checked = true,
+                ForeColor = Color.FromArgb(120, 235, 175),
+                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            this.Controls.Add(_chkAddToDepositCash);
+            y += 28;
+
+            // 6. 매매복기 등록 체크박스 (디폴트 체크됨)
             _chkRegisterJournal = new CheckBox
             {
                 Text = "매매복기에 등록 (실현 손익 · 승률 통계에 자동 기록)",

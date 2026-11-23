@@ -769,7 +769,7 @@ namespace GateHelper.StockAdvisor
                         : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : (item.BuyPrice > 0 ? item.BuyPrice * 0.93m : 0m));
                     stopPrice = Math.Round(stopPrice, 0);
 
-                    if (stopPrice > 0)
+                    if (!item.IsLongTermEtf && stopPrice > 0)
                     {
                         // 2-A. [사용자 요청 2] 손절가 1.5% 이내 접근 임박 사전 경보
                         decimal stopNearThreshold = stopPrice * 1.015m; // 손절선 +1.5% 이내 접근
