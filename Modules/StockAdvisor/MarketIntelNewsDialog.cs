@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
@@ -296,7 +297,7 @@ namespace GateHelper.StockAdvisor
                 _cboStockFilter.Items.Add(new CboStockFilterItem { Code = "ALL", Text = "🔍 개별 종목 필터 선택 (전체)" });
 
                 var addedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                foreach (var h in _userHoldings)
+                foreach (var h in _userHoldings.OrderBy(x => x.StockName, StringComparer.CurrentCultureIgnoreCase))
                 {
                     if (string.IsNullOrWhiteSpace(h.StockCode)) continue;
                     if (addedCodes.Add(h.StockCode))

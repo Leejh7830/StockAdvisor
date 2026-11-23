@@ -387,7 +387,7 @@ namespace GateHelper.StockAdvisor
                     ForeColor = Color.White
                 };
                 _cboLoadStock.Items.Add("-- 직접 입력 또는 보유/관심 종목 선택 --");
-                foreach (var itm in _portfolioItems)
+                foreach (var itm in _portfolioItems.OrderBy(x => x.StockName, StringComparer.CurrentCultureIgnoreCase))
                 {
                     _cboLoadStock.Items.Add(new StockPickWrapper(itm));
                 }
