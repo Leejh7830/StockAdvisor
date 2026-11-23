@@ -557,12 +557,13 @@ namespace GateHelper.StockAdvisor
                         if (_lblMarketThermometer == null) return;
                         if (res != null && res.IsSuccess)
                         {
-                            bool isFear = res.Temperature <= 35.0m;
+                            bool isFear = res.Temperature < 34.5m;
                             _lblMarketThermometer.Text = isFear ? $"{res.BadgeText} · 방어" : res.BadgeText;
                             _lblMarketThermometer.ForeColor = res.BadgeForeColor;
                             _lblMarketThermometer.BackColor = res.BadgeBackColor;
 
                             // [하락장 방어 & 재진입(Re-Entry) 시그널 상태 추적]
+                            // MarketThermometerService 체온 스케일(31.0~41.5℃): < 34.5℃ 공포 진입 -> >= 35.5℃ 진정 회복 시 재진입 시그널
                             if (_portfolio != null)
                             {
                                 if (isFear && !_portfolio.WasInFearMarket)
@@ -570,7 +571,7 @@ namespace GateHelper.StockAdvisor
                                     _portfolio.WasInFearMarket = true;
                                     SavePortfolio();
                                 }
-                                else if (_portfolio.WasInFearMarket && res.Temperature >= 40.0m)
+                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m)
                                 {
                                     string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
                                     if (_portfolio.LastReEntryAlertDate != todayKey)
@@ -581,7 +582,7 @@ namespace GateHelper.StockAdvisor
 
                                         string reEntryMsg =
                                             $"🟢 [하락장 진정 — 분할 재진입 시그널]\n" +
-                                            $"• 시장 체온이 공포(35°C 이하)에서 {res.Temperature:F1}°C로 회복되었습니다.\n" +
+                                            $"• 시장 체온이 공포(34.5℃ 미만)에서 {res.Temperature:F1}℃로 회복되었습니다.\n" +
                                             $"• 보유 현금의 20~30%부터 우량주(A·B등급 눌림목) 단계적 분할 재진입을 검토하세요.";
 
                                         ToastNotification.Show(reEntryMsg, "하락장 진정 · 재진입 시그널", ToastIcon.Success);

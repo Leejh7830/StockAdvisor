@@ -28,11 +28,11 @@ namespace GateHelper.StockAdvisor.Models
     public static class StockVerdictHelper
     {
         /// <summary>
-        /// 실시간 시장 체온계 연동 값 (35.0°C 이하 시 공포장 방어 모드 자동 가동)
+        /// 실시간 시장 체온계 연동 값 (MarketThermometerService 기준: 34.5℃ 미만 [공포] 시 방어 모드 자동 가동)
         /// </summary>
         public static decimal CurrentMarketTemperature { get; set; } = 36.5m;
 
-        public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature <= 35.0m;
+        public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
 
         public static StockVerdictInfo Evaluate(StockHoldingItem item)
         {
@@ -266,8 +266,8 @@ namespace GateHelper.StockAdvisor.Models
                 {
                     info.Type = ActionVerdictType.HoldOrWatch;
                     info.BadgeText = "관망";
-                    info.TitleText = $"[ 공포장 방어 모드 (체온 {CurrentMarketTemperature:F1}°C) : 현금 관망 권고 ]";
-                    info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 전체가 공포 하락장입니다. 현금 비중 50%+ 유지 및 체온 40°C 회복 시그널까지 신규 진입을 보류하세요.";
+                    info.TitleText = $"[ 공포장 방어 모드 (체온 {CurrentMarketTemperature:F1}℃) : 현금 관망 권고 ]";
+                    info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 체온이 공포(34.5℃ 미만) 구간입니다. 현금 비중을 유지하고 체온 34.5℃ 이상(조정/정상) 회복 시 진입을 검토하세요.";
                     info.BuyPriceText = $"• 매수가: [공포장 진입 보류] (반등 확인 후 기준선: {buy1Str})";
                     info.BackColor = Color.FromArgb(40, 28, 22);
                     info.ForeColor = Color.FromArgb(255, 195, 110);
