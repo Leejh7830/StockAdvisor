@@ -109,6 +109,7 @@ namespace GateHelper.StockAdvisor
             if (cmd == "/추천" || cmd == "추천")
             {
                 var picks = itemsSnapshot
+                    .Where(x => !x.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(x.StockName))
                     .Select(x => new { Item = x, Verdict = StockVerdictHelper.Evaluate(x) })
                     .Where(x => x.Verdict.CanBuy)
                     .OrderByDescending(x => x.Item.FinalScore)

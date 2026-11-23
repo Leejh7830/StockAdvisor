@@ -147,9 +147,9 @@ namespace GateHelper.StockAdvisor
                 "■ [5. 주요 보조지표 색상 변화 기준] (한눈에 보는 직관성)",
                 Color.FromArgb(255, 205, 70), Color.FromArgb(32, 26, 18), Color.FromArgb(210, 160, 40), cardWidth);
             card5.AddFullLine("• 14일 RSI (상대강도지수)", Color.FromArgb(170, 185, 205), true);
-            card5.AddItem("  ●", Color.FromArgb(255, 80, 80), "70 이상: ", Color.FromArgb(255, 80, 80), "단기 과열 슈팅 구간 (상투 물림 주의)");
-            card5.AddItem("  ●", Color.FromArgb(0, 230, 118), "30~70: ", Color.FromArgb(0, 230, 118), "정상 추세 유효 구간");
-            card5.AddItem("  ●", Color.FromArgb(80, 180, 255), "30 이하: ", Color.FromArgb(80, 180, 255), "과매도 바닥 침체권 (역발상 반등 기회)");
+            card5.AddItem("  ●", Color.FromArgb(255, 80, 80), "68 이상: ", Color.FromArgb(255, 80, 80), "단기 과열 슈팅 구간 (추격매수 금지 · 분할 익절 검토)");
+            card5.AddItem("  ●", Color.FromArgb(0, 230, 118), "36.5~68: ", Color.FromArgb(0, 230, 118), "정상 추세 유효 구간");
+            card5.AddItem("  ●", Color.FromArgb(80, 180, 255), "36.5 이하: ", Color.FromArgb(80, 180, 255), "과매도 바닥 침체권 (손익비 7점+ 시 역발상 반등 기회)");
             card5.AddFullLine("• 5일 거래량 (최근 5일 평균 대비 비율)", Color.FromArgb(170, 185, 205), true);
             card5.AddItem("  ●", Color.FromArgb(0, 230, 200), "140% 이상: ", Color.FromArgb(0, 230, 200), "최근 5일 평균 대비 거래량 급증 / 수급 유입");
             card5.AddItem("  ●", Color.FromArgb(200, 215, 235), "140% 미만: ", Color.FromArgb(200, 215, 235), "통상적인 평이한 거래량");

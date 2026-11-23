@@ -546,7 +546,7 @@ namespace GateHelper.StockAdvisor.Models
         public string TelegramBotToken { get; set; } = string.Empty;
         public string TelegramChatId { get; set; } = string.Empty;
 
-        // 하락장(공포 35°C 이하) 방어 및 반등 재진입(40°C 회복) 시그널 추적
+        // 하락장(공포 34.5℃ 미만) 방어 및 반등 재진입(35.5℃ 이상 회복) 시그널 추적
         public bool WasInFearMarket { get; set; } = false;
         public string LastReEntryAlertDate { get; set; } = string.Empty;
     }

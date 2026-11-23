@@ -545,10 +545,12 @@ namespace GateHelper.StockAdvisor
                 var res = await MarketThermometerService.GetMarketTemperatureAsync().ConfigureAwait(false);
                 _marketTemperature = res;
 
+                bool prevFear = StockVerdictHelper.IsFearDefenseMode;
                 if (res != null && res.IsSuccess)
                 {
                     StockVerdictHelper.CurrentMarketTemperature = res.Temperature;
                 }
+                bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode);
 
                 if (this.IsHandleCreated && !this.IsDisposed)
                 {
@@ -561,6 +563,12 @@ namespace GateHelper.StockAdvisor
                             _lblMarketThermometer.Text = isFear ? $"{res.BadgeText} · 방어" : res.BadgeText;
                             _lblMarketThermometer.ForeColor = res.BadgeForeColor;
                             _lblMarketThermometer.BackColor = res.BadgeBackColor;
+
+                            // 공포장 방어 모드 전환 시 리스트 배지/카운트/상세 패널 즉시 재렌더링
+                            if (fearChanged)
+                            {
+                                UpdateUi();
+                            }
 
                             // [하락장 방어 & 재진입(Re-Entry) 시그널 상태 추적]
                             // MarketThermometerService 체온 스케일(31.0~41.5℃): < 34.5℃ 공포 진입 -> >= 35.5℃ 진정 회복 시 재진입 시그널

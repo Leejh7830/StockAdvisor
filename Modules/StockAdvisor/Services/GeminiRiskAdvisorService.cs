@@ -121,7 +121,7 @@ namespace GateHelper.StockAdvisor.Services
 
                 sbPrompt.AppendLine();
                 sbPrompt.AppendLine("다음 요구사항에 맞춰 **반드시 순수한 JSON 포맷**으로만 응답하세요(코드블록이나 마크다운 백틱 제외):");
-                sbPrompt.AppendLine("※ 중요 투자 원칙: 14일 RSI가 70 이상이거나 과열 상태인 종목은 아무리 호재가 좋아도 '과열 주의: 추격매수 금지 및 눌림목 대기'를 권고해야 합니다.");
+                sbPrompt.AppendLine("※ 중요 투자 원칙: 14일 RSI가 68 이상이거나 과열 상태인 종목은 아무리 호재가 좋아도 '과열 주의: 추격매수 금지 및 눌림목 대기'를 권고해야 합니다.");
                 sbPrompt.AppendLine("※ 중요 서식 규칙: JSON 문자열 값 내부에는 절대 큰따옴표(\")를 넣지 마시고 작은따옴표(')나 괄호를 사용하세요. 문자열 내 줄바꿈을 넣지 마세요.");
                 sbPrompt.AppendLine("{");
                 sbPrompt.AppendLine("  \"overallRisk\": \"Safe\" | \"Caution\" | \"Panic\",");

@@ -192,7 +192,7 @@ namespace GateHelper.StockAdvisor.Models
                     {
                         if (IsFearDefenseMode)
                         {
-                            info.GuideText = $"⚠️ 공포장(체온 {CurrentMarketTemperature:F1}°C) 방어선({stopPrice:N0}원) 이탈! 장중 투매 털림 방지를 위해 [1차 50% 선제 축소 + 종가 확인 후 잔량 청산] 2단계 분할 손절 권고";
+                            info.GuideText = $"⚠️ 공포장(체온 {CurrentMarketTemperature:F1}℃) 방어선({stopPrice:N0}원) 이탈! 장중 투매 털림 방지를 위해 [1차 50% 선제 축소 + 종가 확인 후 잔량 청산] 2단계 분할 손절 권고";
                         }
                         else
                         {

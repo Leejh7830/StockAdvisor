@@ -370,14 +370,14 @@ namespace GateHelper.StockAdvisor
                     }
                     else
                     {
-                        string thermoLabel = _marketTemperature?.BadgeText ?? "체온 31.0°C [공포]";
-                        _lblFinalVerdict.Text = $"【 시장 리스크 관리 모드 】 : {thermoLabel}\n폭락장 뇌동매매 엄금 - 현금 비중 유지 및 손절 방어선 준수";
+                        string thermoLabel = _marketTemperature?.BadgeText ?? "체온 수집 중...";
+                        _lblFinalVerdict.Text = $"【 시장 리스크 관리 모드 】 : {thermoLabel}\n시장 체온과 20일 지지선을 확인하며 원칙 매매를 유지하세요";
                         _lblFinalVerdict.BackColor = Color.FromArgb(44, 32, 20);
                         _lblFinalVerdict.ForeColor = Color.FromArgb(255, 215, 100);
                     }
                 }
 
-                string thermoStr = _marketTemperature?.BadgeText ?? "체온 31.0°C [공포]";
+                string thermoStr = _marketTemperature?.BadgeText ?? "체온 수집 중...";
                 _lblDetailPriceTargets.Text = $"• 계좌 현황: 보유 {holdCount}종목 | 관심 {watchCount}종목\n• 시장 진단: {thermoStr} (보수적 대응 권고)";
                 _lblDetailSummary.Text = $"• 매수 추천: {buyCount}종목  |  급락·위험 종목: {dangerCount}종목 감지\n• 항목 클릭 시 1초 만에 14대 지표 상세 리포트가 열람됩니다.";
                 _miniChart?.SetData(null);
@@ -405,9 +405,9 @@ namespace GateHelper.StockAdvisor
 
             // 3. 핵심 가격 타점 (목표가 / 손절가 / 권고 매수가 단일 3단 표시)
             decimal targetPrice = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
-            decimal targetUp = (item.CurrentPrice > 0 && targetPrice > item.CurrentPrice)
+            decimal targetUp = (item.CurrentPrice > 0 && targetPrice > 0)
                 ? ((targetPrice - item.CurrentPrice) / item.CurrentPrice * 100m) : 0m;
-            string targetStr = targetPrice > 0 ? $"{targetPrice:N0}원 (+{targetUp:F1}%)" : "-";
+            string targetStr = targetPrice > 0 ? $"{targetPrice:N0}원 ({targetUp:+0.0;-0.0;0.0}%)" : "-";
 
             // 손절가 단일화 (TechnicalIndicatorService에서 산출된 TargetStopPrice 기준 단일가)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
@@ -455,7 +455,7 @@ namespace GateHelper.StockAdvisor
             AppendText("【 AI 주식 리스크 참모 - 통합 종합 브리핑 】\n\n", RtbSectionFont, Color.FromArgb(0, 230, 255));
 
             AppendText("1. 시장 환경 및 대응 원칙\n", RtbSectionFont, Color.FromArgb(255, 215, 64));
-            string tempLabel = _marketTemperature?.BadgeText ?? "체온 31.0°C [공포]";
+            string tempLabel = _marketTemperature?.BadgeText ?? "체온 수집 중...";
             AppendText($"• 현재 시장 상태: {tempLabel}\n", RtbBodyFont, Color.FromArgb(220, 230, 245));
             AppendText("• 하락/공포장에서는 지표 1~2개만 보고 섣불리 물타기하면 위험합니다. 20일선 지지선과 퀀트 8대 필터를 엄격히 통과한 종목에만 분할 진입하십시오.\n\n", RtbBodyFont, Color.FromArgb(180, 195, 215));
 
