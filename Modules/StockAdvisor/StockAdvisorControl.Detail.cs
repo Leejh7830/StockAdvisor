@@ -247,6 +247,7 @@ namespace GateHelper.StockAdvisor
             // 기존 정렬 상태 유지
             if (_sortColumn >= 0 && _sortOrder != SortOrder.None)
             {
+                UpdateColumnHeaderSortArrows();
                 _lvStocks.ListViewItemSorter = new StockListViewComparer(_sortColumn, _sortOrder);
                 _lvStocks.Sort();
             }
@@ -602,9 +603,9 @@ namespace GateHelper.StockAdvisor
             else
             {
                 _sortColumn = e.Column;
-                // 금액/수익률/지표/점수 컬럼(1~6번, 10~12번)은 높은 값(내림차순) 우선
-                // 7번(AI 등급: A->B->C->F) 및 텍스트 컬럼(0:종목명, 8:수급, 9:지뢰, 13:타이밍, 14:권고)은 오름차순 우선
-                _sortOrder = ((e.Column >= 1 && e.Column <= 6) || (e.Column >= 10 && e.Column <= 12)) ? SortOrder.Descending : SortOrder.Ascending;
+                // 금액/수익률/지표/점수 컬럼(1~6번, 10~12번) 및 최종 액션(14번: 매수추천 우선)은 내림차순 우선
+                // 7번(AI 등급: A->B->C->F) 및 텍스트 컬럼(0:종목명, 8:수급, 9:지뢰, 13:타이밍)은 오름차순 우선
+                _sortOrder = ((e.Column >= 1 && e.Column <= 6) || (e.Column >= 10 && e.Column <= 12) || e.Column == 14) ? SortOrder.Descending : SortOrder.Ascending;
             }
 
             UpdateColumnHeaderSortArrows();

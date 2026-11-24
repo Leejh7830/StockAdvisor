@@ -457,8 +457,8 @@ namespace GateHelper.StockAdvisor.Models
         {
             if (string.IsNullOrEmpty(badgeText)) return 0;
             if (badgeText.Contains("매수추천")) return 5;
-            if (badgeText.Contains("과열주의")) return 4;
-            if (badgeText.Contains("관망")) return 3;
+            if (badgeText.Contains("과열주의") || badgeText.Contains("ETF과열")) return 4;
+            if (badgeText.Contains("관망") || badgeText.Contains("ETF적립") || badgeText.Contains("ETF보유")) return 3;
             if (badgeText.Contains("급락주의")) return 2;
             if (badgeText.Contains("비중축소") || badgeText.Contains("매수금지")) return 1;
             return 0;

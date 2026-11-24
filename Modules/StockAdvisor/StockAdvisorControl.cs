@@ -108,8 +108,8 @@ namespace GateHelper.StockAdvisor
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
         // 리스트뷰 컬럼 정렬 상태
-        private int _sortColumn = -1;
-        private SortOrder _sortOrder = SortOrder.None;
+        private int _sortColumn = 14;
+        private SortOrder _sortOrder = SortOrder.Descending;
         private static readonly string[] OriginalColumnNames = new[]
         {
             "종목명 (앱주문체크)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "AI 등급",
