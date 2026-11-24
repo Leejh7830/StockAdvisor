@@ -150,7 +150,7 @@ namespace GateHelper.StockAdvisor
                                 decimal chgTarget = newTarget;
                                 decimal prevT = item.LastDiagnosedTargetPrice;
                                 StockHoldingItem alertItm = item;
-                                if (this.IsHandleCreated && !this.IsDisposed)
+                                if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
                                 {
                                     this.BeginInvoke(new Action(() =>
                                     {
@@ -178,7 +178,7 @@ namespace GateHelper.StockAdvisor
                                 decimal chgStop = newStop;
                                 decimal prevS = item.LastDiagnosedStopPrice;
                                 StockHoldingItem alertItm = item;
-                                if (this.IsHandleCreated && !this.IsDisposed)
+                                if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
                                 {
                                     this.BeginInvoke(new Action(() =>
                                     {
@@ -690,9 +690,20 @@ namespace GateHelper.StockAdvisor
 
         #region [Price Touch Alert Notifications]
 
+        /// <summary>
+        /// KRX 정규장 시간 여부 (평일 09:00 ~ 15:30). 정규장 외(프리/애프터마켓·주말)에는 시세 갱신·AI 진단만 수행하고 알람은 차단합니다.
+        /// </summary>
+        private static bool IsRegularMarketHours(DateTime now)
+        {
+            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return false;
+            var t = now.TimeOfDay;
+            return t >= TimeSpan.FromHours(9) && t <= TimeSpan.FromMinutes(15 * 60 + 30);
+        }
+
         private void CheckAndDispatchPriceTouchAlerts()
         {
             if (_portfolio == null || !_portfolio.EnablePriceTouchAlert || _portfolio.Items.Count == 0) return;
+            if (!IsRegularMarketHours(DateTime.Now)) return;
 
             foreach (var item in _portfolio.Items.ToList())
             {
@@ -906,6 +917,7 @@ namespace GateHelper.StockAdvisor
         private async Task CheckAndDispatchLeaderRadarAlertsAsync()
         {
             if (_portfolio == null || !_portfolio.EnableLeaderRadarAutoAlert) return;
+            if (!IsRegularMarketHours(DateTime.Now)) return;
 
             try
             {

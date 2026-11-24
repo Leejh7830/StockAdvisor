@@ -20,6 +20,7 @@ namespace GateHelper.StockAdvisor.Services
         public string ErrorMessage { get; set; } = string.Empty;
         public bool IsForeign { get; set; } = false;
         public string ReutersCode { get; set; } = string.Empty;
+        public bool IsOverMarketSession { get; set; } = false;
         public DateTime ScrapedAt { get; set; } = DateTime.Now;
     }
 
@@ -223,6 +224,38 @@ namespace GateHelper.StockAdvisor.Services
                     if (decimal.TryParse(compStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal compPrice))
                     {
                         result.ChangePrice = compPrice;
+                    }
+
+                    // [프리마켓(08:00~08:50) · 애프터마켓(15:40~20:00) NXT 실시간 시세 자동 반영]
+                    var overInfo = jobj["overMarketPriceInfo"];
+                    if (overInfo != null)
+                    {
+                        string overStatus = overInfo["overMarketStatus"]?.ToString() ?? string.Empty;
+                        string sessionType = overInfo["tradingSessionType"]?.ToString() ?? string.Empty;
+                        bool isPreOrAfter = sessionType.Equals("PRE_MARKET", StringComparison.OrdinalIgnoreCase) ||
+                                            sessionType.Equals("AFTER_MARKET", StringComparison.OrdinalIgnoreCase);
+
+                        if (overStatus.Equals("OPEN", StringComparison.OrdinalIgnoreCase) && isPreOrAfter)
+                        {
+                            string overPriceStr = Regex.Replace(overInfo["overPrice"]?.ToString() ?? "0", @"[^\d.-]", "");
+                            if (decimal.TryParse(overPriceStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overPrice) && overPrice > 0m)
+                            {
+                                result.CurrentPrice = overPrice;
+                                result.IsOverMarketSession = true;
+
+                                string overRatioStr = Regex.Replace(overInfo["fluctuationsRatio"]?.ToString() ?? "0", @"[^\d.-]", "");
+                                if (decimal.TryParse(overRatioStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overRatio))
+                                {
+                                    result.ChangeRate = overRatio;
+                                }
+
+                                string overCompStr = Regex.Replace(overInfo["compareToPreviousClosePrice"]?.ToString() ?? "0", @"[^\d.-]", "");
+                                if (decimal.TryParse(overCompStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overComp))
+                                {
+                                    result.ChangePrice = overComp;
+                                }
+                            }
+                        }
                     }
 
                     if (result.CurrentPrice <= 0m)
