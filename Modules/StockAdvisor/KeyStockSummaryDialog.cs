@@ -222,12 +222,8 @@ namespace GateHelper.StockAdvisor
                 string scoreStr = item.FinalScore > 0 ? $"{item.FinalScore}점" : "-";
                 var supplyInfo = SupplyHelper.GetSupplyInfo(item);
                 var landmineInfo = LandmineHelper.GetSimplifiedBadge(item);
-                string actionStr = item.LastDiagnosis?.RecommendedAction;
-                if (string.IsNullOrEmpty(actionStr))
-                {
-                    var verdict = StockVerdictHelper.Evaluate(item);
-                    actionStr = verdict.BadgeText;
-                }
+                var verdict = StockVerdictHelper.Evaluate(item);
+                string actionStr = verdict.BadgeText;
 
                 string rateStr = item.IsWatchlist ? "[관심]" : $"{item.ProfitRate:+0.00;-0.00}%";
 

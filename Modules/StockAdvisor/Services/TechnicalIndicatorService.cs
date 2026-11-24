@@ -101,9 +101,15 @@ namespace GateHelper.StockAdvisor.Services
                 {
                     result.DownsideRiskPercent = Math.Round((currentPrice - minLow) / currentPrice * 100m, 1);
                 }
+                else if (currentPrice > 0 && minLow > 0 && currentPrice < minLow)
+                {
+                    // [치명 버그 차단] 20일 최저 지지선 붕괴(신저가 이탈) 시 안전(3%)으로 오판하지 않고 고위험(12%+)으로 엄격 반영
+                    decimal breachPct = Math.Round((minLow - currentPrice) / currentPrice * 100m, 1);
+                    result.DownsideRiskPercent = Math.Max(12.0m, 10.0m + breachPct);
+                }
                 else
                 {
-                    result.DownsideRiskPercent = 3.0m;
+                    result.DownsideRiskPercent = 8.0m;
                 }
 
                 // 2. 이평선 (MA5, MA20, MA60)
@@ -178,7 +184,12 @@ namespace GateHelper.StockAdvisor.Services
                     decimal avgGain = gainSum / period;
                     decimal avgLoss = lossSum / period;
 
-                    if (avgLoss == 0m)
+                    if (avgGain == 0m && avgLoss == 0m)
+                    {
+                        // 거래정지·변동 0 종목을 RSI 100(극과열)으로 오판하지 않도록 중립 50 고정
+                        result.Rsi = 50m;
+                    }
+                    else if (avgLoss == 0m)
                     {
                         result.Rsi = 100m;
                     }

@@ -235,11 +235,21 @@ namespace GateHelper.StockAdvisor
                         item.DebtRatio = intel.DebtRatio;
                         item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
 
-                        // 4대 정통 퀀트 팩터(차트 30%, 수급·재무 25%, 뉴스·공시 25%, 손익비 20%) 단일 산출기 적용 (종목평가와 100% 동일한 단일 기준)
+                        // 4대 정통 퀀트 팩터 단일 산출기 적용
+                        // [AI 진단 뉴스 점수 보존] 최근 24시간 내 Gemini AI 진단이 있으면 그 NewsScore를 유지하여
+                        // 5분 주기 시세 갱신이 AI 호재/악재 진단을 5점 중립으로 덮어쓰는 데이터 유실 방지
+                        int preservedAiNewsScore = 0;
+                        if (item.LastDiagnosis != null &&
+                            item.LastDiagnosis.NewsScore > 0 &&
+                            (DateTime.Now - item.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0)
+                        {
+                            preservedAiNewsScore = item.LastDiagnosis.NewsScore;
+                        }
+
                         var unifiedScore = StockIntelligenceService.CalculateUnifiedScores(
                             ind,
                             intel,
-                            0);
+                            preservedAiNewsScore);
 
                         item.ChartScore = unifiedScore.ChartScore;
                         item.SupplyFinanceScore = unifiedScore.SupplyFinanceScore;
