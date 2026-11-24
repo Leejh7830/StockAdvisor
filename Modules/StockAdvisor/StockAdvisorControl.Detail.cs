@@ -532,7 +532,11 @@ namespace GateHelper.StockAdvisor
             }
 
             AppendText("--------------------------------------------------------------------------------\n", RtbDividerFont, Color.FromArgb(60, 75, 100));
-            AppendText($"  [AI 주식 참모 심층 진단 리포트]  {diag.DiagnosedAt:yyyy-MM-dd HH:mm}\n", RtbHeaderBoldFont, Color.FromArgb(140, 190, 240));
+            string srcLabel = !string.IsNullOrWhiteSpace(diag.DiagnosisSource)
+                ? diag.DiagnosisSource
+                : (diag.IsFallbackRule ? "자체 정량 룰 엔진" : "AI 주식 참모 심층 진단");
+            Color srcColor = diag.IsFallbackRule ? Color.FromArgb(255, 205, 100) : Color.FromArgb(140, 190, 240);
+            AppendText($"  [{srcLabel}]  {diag.DiagnosedAt:yyyy-MM-dd HH:mm}\n", RtbHeaderBoldFont, srcColor);
             AppendText("--------------------------------------------------------------------------------\n\n", RtbDividerFont, Color.FromArgb(60, 75, 100));
 
             // 1. 거시 지표 및 정보 신뢰도 (1~2줄 압축 요약)

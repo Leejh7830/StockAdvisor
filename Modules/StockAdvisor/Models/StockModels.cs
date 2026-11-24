@@ -488,6 +488,13 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public string ReasonSummary { get; set; } = string.Empty;
 
+        /// <summary>
+        /// 진단 엔진 출처 (예: "Gemini AI (gemini-2.5-flash)" 또는 "자체 정량 룰 엔진")
+        /// </summary>
+        public string DiagnosisSource { get; set; } = string.Empty;
+
+        public bool IsFallbackRule { get; set; } = false;
+
         public DateTime DiagnosedAt { get; set; } = DateTime.Now;
     }
 

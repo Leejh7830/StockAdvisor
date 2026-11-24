@@ -236,10 +236,11 @@ namespace GateHelper.StockAdvisor
                         item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
 
                         // 4대 정통 퀀트 팩터 단일 산출기 적용
-                        // [AI 진단 뉴스 점수 보존] 최근 24시간 내 Gemini AI 진단이 있으면 그 NewsScore를 유지하여
+                        // [AI 진단 뉴스 점수 보존] 최근 24시간 내 실제 Gemini AI 진단(폴백 제외)이 있으면 그 NewsScore를 유지하여
                         // 5분 주기 시세 갱신이 AI 호재/악재 진단을 5점 중립으로 덮어쓰는 데이터 유실 방지
                         int preservedAiNewsScore = 0;
                         if (item.LastDiagnosis != null &&
+                            !item.LastDiagnosis.IsFallbackRule &&
                             item.LastDiagnosis.NewsScore > 0 &&
                             (DateTime.Now - item.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0)
                         {
@@ -320,15 +321,27 @@ namespace GateHelper.StockAdvisor
                     CheckAndDispatchPriceTouchAlerts();
                     _ = CheckAndDispatchLeaderRadarAlertsAsync();
 
-                    // 1. 하단 상태바에 작은 글씨로 정밀 동기화 일시 표시
+                    // 1. 하단 상태바에 진단 출처(실제 Gemini AI vs 자체 정량 룰) 투명 표시
                     if (_lblLastUpdated != null)
                     {
-                        _lblLastUpdated.Text = $"동기화: {DateTime.Now:yyyy-MM-dd HH:mm:ss} (전 종목 정상)";
-                        _lblLastUpdated.ForeColor = Color.FromArgb(100, 255, 180);
+                        string engineTag = diagResult.IsFallbackUsed
+                            ? $"자체 정량 룰 진단 ({diagResult.ErrorMessage})"
+                            : $"Gemini AI 진단 완료 ({diagResult.ModelUsed})";
+                        _lblLastUpdated.Text = $"동기화: {DateTime.Now:yyyy-MM-dd HH:mm:ss} · {engineTag}";
+                        _lblLastUpdated.ForeColor = diagResult.IsFallbackUsed
+                            ? Color.FromArgb(255, 200, 90)
+                            : Color.FromArgb(100, 255, 180);
                     }
 
-                    // 2. 상단 버튼: 동기화 성공 시 밝은 색상으로 변경 및 동기화 시간 게시
-                    UpdateDiagnoseButtonStatus(true, syncTime: DateTime.Now);
+                    // 2. 상단 버튼: 실제 AI vs 정량 룰 구분 표시
+                    if (diagResult.IsFallbackUsed)
+                    {
+                        UpdateDiagnoseButtonStatus(true, $"정량룰 {DateTime.Now:HH:mm}");
+                    }
+                    else
+                    {
+                        UpdateDiagnoseButtonStatus(true, syncTime: DateTime.Now);
+                    }
                     UpdatePriceRefreshButtonStatus(true, syncTime: DateTime.Now);
                 }
                 else
