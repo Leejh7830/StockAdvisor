@@ -138,6 +138,7 @@ namespace GateHelper.StockAdvisor.Models
             // (과매도 반등 요건 충족 시 역배열로 인한 차트 5점 캡 예외 인정하여 레이더와 100% 일치)
             bool isBuy = (item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
                          (item.FinalScore >= 6 && ((item.ChartScore >= 6 && item.SupplyFinanceScore >= 5) || isOversold)))
+                         && item.Grade != PositionGrade.C && item.Grade != PositionGrade.F
                          && !item.HasCriticalLandmine && !isSharpDrop;
 
             // [회피/비중축소 인터락]

@@ -412,15 +412,7 @@ namespace GateHelper.StockAdvisor.Models
         public decimal WeightPercent { get; set; } = 0m;
 
         [JsonIgnore]
-        public PositionGrade Grade
-        {
-            get
-            {
-                if (LastDiagnosis != null && LastDiagnosis.Grade.HasValue)
-                    return LastDiagnosis.Grade.Value;
-                return GradeHelper.CalculateGrade(FinalScore, Rsi, ChangeRate);
-            }
-        }
+        public PositionGrade Grade => GradeHelper.CalculateGrade(FinalScore, Rsi, ChangeRate);
     }
 
     /// <summary>
