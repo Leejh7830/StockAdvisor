@@ -191,6 +191,92 @@ namespace GateHelper.StockAdvisor.Models
         }
     }
 
+    public class PositionSizingResult
+    {
+        public int Quantity { get; set; }
+        public decimal EstimatedAmount { get; set; }
+        public decimal AccountRiskPercent { get; set; }
+        public decimal WeightPercent { get; set; }
+        public string SummaryText { get; set; } = string.Empty;
+    }
+
+    /// <summary>
+    /// 보수적 포지션 사이징(권장 매수 수량) 자동 계산기
+    /// - 3중 상한: ① 손절 시 계좌 리스크 1.0% 이내  ② 1종목 최대 비중 10.0% 이내  ③ 현재 예수금 잔액 이내
+    /// </summary>
+    public static class PositionSizingHelper
+    {
+        public static PositionSizingResult CalculateConservativeOrder(
+            decimal entryPrice,
+            decimal stopPrice,
+            decimal totalAccountAmount,
+            decimal depositCash)
+        {
+            var res = new PositionSizingResult();
+            decimal totalAccount = totalAccountAmount > 0m ? totalAccountAmount : depositCash;
+
+            if (entryPrice <= 0m)
+            {
+                res.SummaryText = "• 권장 수량: - (가격 정보 없음)";
+                return res;
+            }
+
+            if (totalAccount <= 0m)
+            {
+                res.SummaryText = "• 권장 수량: 상단 [계좌비중]에서 예수금을 입력하면 자동 계산됩니다";
+                return res;
+            }
+
+            // 1. 손절 시 1주당 위험 금액 (손절가가 비정상이거나 너무 좁으면 최소 3% 방어폭 가정)
+            decimal riskPerShare = (stopPrice > 0m && entryPrice > stopPrice)
+                ? Math.Max(entryPrice - stopPrice, entryPrice * 0.03m)
+                : entryPrice * 0.07m;
+
+            // 2. 보수적 3중 상한 계산 (계좌 리스크 1.0% / 1종목 최대 비중 10.0% / 가용 예수금)
+            int qtyByRisk = (int)Math.Floor((totalAccount * 0.010m) / riskPerShare);
+            int qtyByWeight = (int)Math.Floor((totalAccount * 0.100m) / entryPrice);
+            int recommendedQty = Math.Min(qtyByRisk, qtyByWeight);
+
+            if (depositCash > 0m)
+            {
+                int qtyByCash = (int)Math.Floor(depositCash / entryPrice);
+                if (qtyByCash <= 0)
+                {
+                    res.Quantity = 0;
+                    res.SummaryText = $"• 권장 수량: 0주 (예수금 {depositCash:N0}원 부족 · 1주가 {entryPrice:N0}원)";
+                    return res;
+                }
+                recommendedQty = Math.Min(recommendedQty, qtyByCash);
+            }
+
+            // 보수적 계산 결과 0주라도 총자산 12% 이내 & 예수금 내 1주 매수 가능하면 최소 1주 제안
+            if (recommendedQty <= 0 && entryPrice <= totalAccount * 0.12m && (depositCash <= 0m || entryPrice <= depositCash))
+            {
+                recommendedQty = 1;
+            }
+
+            if (recommendedQty <= 0)
+            {
+                res.Quantity = 0;
+                res.SummaryText = $"• 권장 수량: 0주 (1주 {entryPrice:N0}원이 총자산 대비 과다 · 소액/저가 종목 권장)";
+                return res;
+            }
+
+            decimal estAmount = recommendedQty * entryPrice;
+            decimal estRiskPct = Math.Round((recommendedQty * riskPerShare) / totalAccount * 100m, 2);
+            decimal estWeightPct = Math.Round(estAmount / totalAccount * 100m, 1);
+
+            res.Quantity = recommendedQty;
+            res.EstimatedAmount = estAmount;
+            res.AccountRiskPercent = estRiskPct;
+            res.WeightPercent = estWeightPct;
+
+            string cashNote = depositCash <= 0m ? " · 예수금 미입력" : string.Empty;
+            res.SummaryText = $"• 권장 수량: {recommendedQty:N0}주 (약 {estAmount:N0}원 · 손절시 총자산 -{estRiskPct:F1}% / 비중 {estWeightPct:F1}%{cashNote})";
+            return res;
+        }
+    }
+
     public enum PositionGroup
     {
         GroupA, // 반등 시 손절 / 비중 축소 권고 (적색/주황)

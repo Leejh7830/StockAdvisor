@@ -523,12 +523,29 @@ namespace GateHelper.StockAdvisor
             _btnFilterUnsetOnly = CreateFilterTabButton("⚠ 앱미설정 (0)", StockFilterMode.BrokerUnsetOnly);
             _btnFilterPlungeOnly = CreateFilterTabButton("🔻 급락 (0)", StockFilterMode.PlungeOnly);
 
+            _btnCleanFGrade = new Button
+            {
+                Text = "🧹 F등급 정리",
+                Font = new Font("Malgun Gothic", 8.3f, FontStyle.Bold),
+                AutoSize = true,
+                Height = 25,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(40, 22, 26),
+                ForeColor = Color.FromArgb(255, 130, 140),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(8, 0, 0, 0),
+                Padding = new Padding(6, 0, 6, 0)
+            };
+            _btnCleanFGrade.FlatAppearance.BorderColor = Color.FromArgb(140, 55, 65);
+            _btnCleanFGrade.Click += (s, e) => CleanFGradeWatchlistStocks();
+
             flpFilter.Controls.Add(_btnFilterAll);
             flpFilter.Controls.Add(_btnFilterHolding);
             flpFilter.Controls.Add(_btnFilterWatchlist);
             flpFilter.Controls.Add(_btnFilterBuyOnly);
             flpFilter.Controls.Add(_btnFilterUnsetOnly);
             flpFilter.Controls.Add(_btnFilterPlungeOnly);
+            flpFilter.Controls.Add(_btnCleanFGrade);
 
             _lblFilterSummary = new Label
             {
@@ -596,7 +613,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(18, 26, 38),
                 BorderStyle = BorderStyle.FixedSingle,
                 Dock = DockStyle.Top,
-                Height = 44,
+                Height = 64,
                 Padding = new Padding(8, 4, 8, 4),
                 TextAlign = ContentAlignment.MiddleLeft
             };

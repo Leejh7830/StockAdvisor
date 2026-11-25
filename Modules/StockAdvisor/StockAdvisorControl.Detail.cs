@@ -257,10 +257,12 @@ namespace GateHelper.StockAdvisor
             }
             UpdateColumnHeaderSortArrows();
 
-            // 4. 하단 요약바 갱신
+            // 4. 하단 요약바 갱신 (전체 계좌금액 = 총 평가 + 예수금 통합 표시)
+            decimal depositCash = _portfolio?.DepositCash ?? 0m;
+            decimal totalAccount = totalEval + depositCash;
             decimal totalProfit = totalEval - totalBuy;
             decimal totalRate = (totalBuy > 0) ? (totalProfit / totalBuy * 100m) : 0m;
-            _lblAccountSummary.Text = $"총 매수: {totalBuy:N0}원  |  총 평가: {totalEval:N0}원  |  손익: {totalProfit:+0,0;-0,0;0}원 ({totalRate:+0.00;-0.00}%)";
+            _lblAccountSummary.Text = $"총 자산: {totalAccount:N0}원 (평가 {totalEval:N0}원 + 예수금 {depositCash:N0}원)  |  매수: {totalBuy:N0}원  |  손익: {totalProfit:+0,0;-0,0;0}원 ({totalRate:+0.00;-0.00}%)";
             _lblAccountSummary.ForeColor = totalProfit >= 0 ? Color.FromArgb(255, 110, 110) : Color.FromArgb(100, 175, 255);
 
             // 사용자가 기존에 선택했던 종목이 있으면 선택 유지, 없으면 첫 행 자동 클릭/포커스 없이 깔끔한 미선택 상태 유지
@@ -429,9 +431,27 @@ namespace GateHelper.StockAdvisor
                 ? ((stopPrice - item.CurrentPrice) / item.CurrentPrice * 100m) : 0m;
             string stopStr = stopPrice > 0 ? $"{stopPrice:N0}원 ({stopDown:F1}%)" : "-";
 
+            // 보수적 권장 매수 수량 자동 계산 (전체 계좌금액 & 예수금 연동, GC 0-alloc 합산)
+            decimal totalEvalForSizing = 0m;
+            if (_portfolio?.Items != null)
+            {
+                foreach (var it in _portfolio.Items)
+                {
+                    if (!it.IsWatchlist) totalEvalForSizing += it.TotalEvalAmount;
+                }
+            }
+            decimal depositForSizing = _portfolio?.DepositCash ?? 0m;
+            decimal entryPriceForSizing = item.RecommendedBuyPrice > 0m ? item.RecommendedBuyPrice : item.CurrentPrice;
+            var sizing = PositionSizingHelper.CalculateConservativeOrder(
+                entryPriceForSizing,
+                stopPrice,
+                totalEvalForSizing + depositForSizing,
+                depositForSizing);
+
             _lblDetailPriceTargets.Text =
                 $"{verdict.BuyPriceText}\n" +
-                $"• 목표가: {targetStr}   |   손절가: {stopStr}";
+                $"• 목표가: {targetStr}   |   손절가: {stopStr}\n" +
+                $"{sizing.SummaryText}";
 
             // 4. 진단 스펙 & 수급 지뢰 요약 (권고 액션은 상단 결론 바가 전담하므로 중복 제거)
             var supplyInfo = SupplyHelper.GetSupplyInfo(item);

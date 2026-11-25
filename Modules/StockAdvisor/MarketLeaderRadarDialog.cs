@@ -34,6 +34,7 @@ namespace GateHelper.StockAdvisor
         private ListView _lvRadar;
         private Label _lblGuideBanner;
         private Button _btnRefresh;
+        private Button _btnBulkAddAB;
         private Button _btnClose;
 
         private static readonly Font BoldFont = new Font("Segoe UI", 9.2f, FontStyle.Bold);
@@ -353,8 +354,24 @@ namespace GateHelper.StockAdvisor
             _btnRefresh.FlatAppearance.BorderColor = Color.FromArgb(50, 130, 200);
             _btnRefresh.Click += async (s, e) => await ScanRadarAsync(true);
 
+            _btnBulkAddAB = new Button
+            {
+                Text = "+ A·B등급 일괄 담기",
+                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
+                Size = new Size(148, 32),
+                Dock = DockStyle.Right,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(16, 52, 38),
+                ForeColor = Color.FromArgb(0, 230, 145),
+                Cursor = Cursors.Hand,
+                Margin = new Padding(0, 0, 8, 0)
+            };
+            _btnBulkAddAB.FlatAppearance.BorderColor = Color.FromArgb(0, 170, 110);
+            _btnBulkAddAB.Click += (s, e) => BulkAddABLeadersToWatchlist();
+
             // WinForms 도킹 순서: Right 버튼들 먼저 추가 후 Fill 레이블 추가
             pnlFooter.Controls.Add(_lblGuideBanner);
+            pnlFooter.Controls.Add(_btnBulkAddAB);
             pnlFooter.Controls.Add(_btnRefresh);
             pnlFooter.Controls.Add(_btnClose);
 
@@ -638,6 +655,71 @@ namespace GateHelper.StockAdvisor
             {
                 string statusTxt = itm.IsAlreadyInPortfolio ? "★ 이미 등록됨" : "우측 [+ 담기] 클릭 시 관심 등록";
                 _lblGuideBanner.Text = $"[{itm.StockName}] {itm.PrimaryStrategyGuide} | 권고 매수가: {itm.RecommendedBuyPrice:N0}원 ({statusTxt})";
+            }
+        }
+
+        private void BulkAddABLeadersToWatchlist()
+        {
+            if (_lvRadar == null || _lvRadar.Items.Count == 0)
+            {
+                ToastNotification.Show("현재 목록에 스캔된 주도주가 없습니다.", "일괄 담기", ToastIcon.Info);
+                return;
+            }
+
+            var targetLvis = new List<ListViewItem>();
+            foreach (ListViewItem lvi in _lvRadar.Items)
+            {
+                if (lvi.Tag is MarketLeaderItem itm &&
+                    !itm.IsAlreadyInPortfolio &&
+                    !itm.HasCriticalLandmine &&
+                    (itm.Grade == PositionGrade.A || itm.Grade == PositionGrade.B))
+                {
+                    targetLvis.Add(lvi);
+                }
+            }
+
+            if (targetLvis.Count == 0)
+            {
+                ToastNotification.Show("현재 화면에 새로 추가할 A·B등급(무지뢰) 주도주가 없습니다.", "일괄 담기", ToastIcon.Info);
+                return;
+            }
+
+            var previewNames = targetLvis
+                .Select(x => (x.Tag as MarketLeaderItem)?.StockName)
+                .Where(n => !string.IsNullOrEmpty(n))
+                .Take(8)
+                .ToList();
+            string preview = string.Join(", ", previewNames) + (targetLvis.Count > 8 ? $" 외 {targetLvis.Count - 8}종목" : "");
+
+            var confirm = MessageBox.Show(
+                $"현재 필터 조건에 표시된 미등록 A·B등급(무지뢰) 주도주 {targetLvis.Count}종목을 관심종목에 일괄 추가할까요?\n\n• 대상: {preview}",
+                "A·B등급 주도주 일괄 관심추가",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (confirm != DialogResult.Yes) return;
+
+            int addedCount = 0;
+            foreach (var lvi in targetLvis)
+            {
+                var itm = lvi.Tag as MarketLeaderItem;
+                if (itm == null) continue;
+                try
+                {
+                    _onAddWatchlist?.Invoke(itm.StockCode, itm.StockName, itm.CurrentPrice);
+                    itm.IsAlreadyInPortfolio = true;
+                    _existingCodes.Add(itm.StockCode);
+                    lvi.SubItems[11].Text = "★ 등록됨";
+                    lvi.SubItems[11].ForeColor = Color.FromArgb(0, 216, 255);
+                    addedCount++;
+                }
+                catch { }
+            }
+
+            if (addedCount > 0)
+            {
+                _lblGuideBanner.Text = $"[완료] A·B등급 주도주 {addedCount}종목을 관심종목에 일괄 등록했습니다.";
+                ToastNotification.Show($"A·B등급 주도주 {addedCount}종목이 관심종목에 일괄 등록되었습니다.", "일괄 등록 완료", ToastIcon.Success);
             }
         }
 

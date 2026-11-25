@@ -49,6 +49,7 @@ namespace GateHelper.StockAdvisor
         private Button _btnFilterBuyOnly;
         private Button _btnFilterUnsetOnly;
         private Button _btnFilterPlungeOnly;
+        private Button _btnCleanFGrade;
         private Label _lblFilterSummary;
         private StockFilterMode _filterMode = StockFilterMode.All;
         private ListView _lvStocks;
@@ -844,7 +845,11 @@ namespace GateHelper.StockAdvisor
                 if (sel != null) initQuery = sel.StockName;
             }
 
-            using (var dlg = new StockEvaluatorDialog(initQuery))
+            decimal totalEval = _portfolio?.Items?.Where(x => !x.IsWatchlist).Sum(x => x.TotalEvalAmount) ?? 0m;
+            decimal depositCash = _portfolio?.DepositCash ?? 0m;
+            decimal totalAccount = totalEval + depositCash;
+
+            using (var dlg = new StockEvaluatorDialog(initQuery, totalAccount, depositCash))
             {
                 var dlgResult = dlg.ShowDialog(owner ?? this);
 
@@ -915,10 +920,48 @@ namespace GateHelper.StockAdvisor
         {
             string thermoBadge = _marketTemperature?.BadgeText ?? "체온 36.5℃ [정상]";
             decimal thermoTemp = _marketTemperature?.Temperature ?? 36.5m;
-            using (var dlg = new AccountAllocationChartDialog(_portfolio, thermoBadge, thermoTemp, () => SavePortfolio()))
+            using (var dlg = new AccountAllocationChartDialog(_portfolio, thermoBadge, thermoTemp, () => { SavePortfolio(); UpdateUi(); }))
             {
                 dlg.ShowDialog(this);
             }
+            UpdateUi();
+        }
+
+        private void CleanFGradeWatchlistStocks()
+        {
+            if (_portfolio?.Items == null || _portfolio.Items.Count == 0) return;
+
+            var targets = _portfolio.Items
+                .Where(x => x.IsWatchlist && x.Grade == PositionGrade.F)
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                ToastNotification.Show("정리할 F등급 관심종목이 없습니다. (보유 종목은 안전하게 보호됩니다)", "F등급 정리", ToastIcon.Info);
+                return;
+            }
+
+            string preview = string.Join(", ", targets.Take(8).Select(x => x.StockName));
+            if (targets.Count > 8) preview += $" 외 {targets.Count - 8}종목";
+
+            var confirm = MessageBox.Show(
+                $"관심종목 중 F등급(지뢰/하락위험) {targets.Count}종목을 목록에서 일괄 제외할까요?\n\n" +
+                $"• 대상: {preview}\n" +
+                $"• 실제 보유 종목(수량 1주 이상)은 절대 삭제되지 않습니다.",
+                "F등급 관심종목 일괄 정리",
+                MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question);
+
+            if (confirm != DialogResult.Yes) return;
+
+            foreach (var t in targets)
+            {
+                _portfolio.Items.Remove(t);
+            }
+
+            SavePortfolio();
+            UpdateUi();
+            ToastNotification.Show($"F등급 관심종목 {targets.Count}종목을 깔끔하게 정리했습니다.", "F등급 일괄 정리 완료", ToastIcon.Success);
         }
 
         private void ShowTradeJournalDialog()

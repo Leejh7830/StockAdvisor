@@ -55,11 +55,15 @@ namespace GateHelper.StockAdvisor
         private Button _btnOpenNaverWeb;
         private Button _btnClose;
 
-        // 현재 진단 완료된 임시 데이터
+        // 현재 진단 완료된 임시 데이터 및 계좌 사이징 기준
         private StockHoldingItem _currentEvaluatedItem;
+        private readonly decimal _totalAccountAmount;
+        private readonly decimal _depositCash;
 
-        public StockEvaluatorDialog(string initialQuery = "")
+        public StockEvaluatorDialog(string initialQuery = "", decimal totalAccountAmount = 0m, decimal depositCash = 0m)
         {
+            _totalAccountAmount = totalAccountAmount;
+            _depositCash = depositCash;
             InitializeCustomComponent();
             if (!string.IsNullOrWhiteSpace(initialQuery))
             {
@@ -280,10 +284,14 @@ namespace GateHelper.StockAdvisor
             decimal upside1 = (price.CurrentPrice > 0 && tech.RecommendedTargetPrice > price.CurrentPrice)
                 ? ((tech.RecommendedTargetPrice - price.CurrentPrice) / price.CurrentPrice * 100m) : 0m;
 
+            decimal entryRef = tech.RecommendedBuyPrice > 0 ? tech.RecommendedBuyPrice : price.CurrentPrice;
+            var sizing = PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash);
+
             _lblTechnicalFacts.Text = $"• 14일 RSI: {tech.Rsi:F1} | 5일 거래량: {tech.VolumeRatio:F0}%\n" +
                                        $"• 20일 지지선: {(tech.SupportPrice > 0 ? $"{tech.SupportPrice:N0}원" : "-")} (하방 -{tech.DownsideRiskPercent:F1}%)\n" +
                                        $"• 1차 매수가: {buyPriceStr}{secBuyStr} (방어선: {stopPriceStr})\n" +
-                                       $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]";
+                                       $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]\n" +
+                                       $"{sizing.SummaryText}";
 
             // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드 + Gemini AI 단건 의견 통합)
             StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
