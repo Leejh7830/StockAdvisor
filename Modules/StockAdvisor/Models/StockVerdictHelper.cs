@@ -34,6 +34,11 @@ namespace GateHelper.StockAdvisor.Models
 
         public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
 
+        /// <summary>
+        /// 당일 급락 판정 단일 기준 (급락 탭 · 급락주의 뱃지 · ⚠️ 위급 강조 100% 통일)
+        /// </summary>
+        public const decimal PlungeThresholdPercent = -4.0m;
+
         public static StockVerdictInfo Evaluate(StockHoldingItem item)
         {
             if (item == null)
@@ -55,11 +60,11 @@ namespace GateHelper.StockAdvisor.Models
 
             var info = new StockVerdictInfo();
 
-            // 1. 위급 종목 판단 (당일 -5% 급락 또는 손절가 이탈 — 장기/ETF 적립 모드는 단기 손절 위급 제외)
+            // 1. 위급 종목 판단 (당일 -4.0% 이하 급락 또는 손절가 이탈 — 장기/ETF 적립 모드는 단기 손절 위급 제외)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
             if (!item.IsLongTermEtf)
             {
-                if (item.ChangeRate <= -5.0m)
+                if (item.ChangeRate <= PlungeThresholdPercent)
                 {
                     info.IsEmergency = true;
                     info.EmergencyReason = $"당일 급락({item.ChangeRate:+0.00;-0.00}%)";
@@ -77,8 +82,22 @@ namespace GateHelper.StockAdvisor.Models
             // [장기 지수/배당 ETF 전용 적립 모드] 단기 20일선 칼손절 대신 하락 구간 분할 적립 전략 안내
             if (item.IsLongTermEtf)
             {
+                bool isEtfPlunge = item.ChangeRate <= PlungeThresholdPercent;
                 bool isEtfOversold = (item.Rsi > 0m && item.Rsi <= 40.0m) || (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice);
-                if (item.Rsi >= 72.0m)
+                if (isEtfPlunge)
+                {
+                    info.Type = ActionVerdictType.SharpDropAlert;
+                    info.BadgeText = "ETF급락";
+                    info.TitleText = "[ 장기/ETF 모드 : 당일 -4% 이상 급락 — 분할 적립 기회 관찰 ]";
+                    info.GuideText = $"장기 지수/배당 ETF가 당일 {item.ChangeRate:+0.00;-0.00}% 급락했습니다. 단기 칼손절 대신 장 마감/지지 확인 후 여유 현금으로 분할 적립을 검토하세요.";
+                    info.BuyPriceText = $"• 적립가: {buy1Str} 부근 분할 적립 (급락 구간 · 칼손절 제외)";
+                    info.BackColor = Color.FromArgb(46, 26, 16);
+                    info.ForeColor = Color.FromArgb(255, 175, 75);
+                    info.BorderColor = Color.FromArgb(220, 120, 30);
+                    info.ListBadgeColor = Color.FromArgb(255, 160, 60);
+                    info.CanBuy = false;
+                }
+                else if (item.Rsi >= 72.0m)
                 {
                     info.Type = ActionVerdictType.TakeProfit;
                     info.BadgeText = "ETF과열";
@@ -126,8 +145,8 @@ namespace GateHelper.StockAdvisor.Models
             string secBuyAppend = isSecondaryBuyTriggered ? $"   [★지지선 반등 확인! 2차추매 가능: {item.CurrentPrice:N0}원]" : "";
 
             // 2. 판정 로직 분기
-            // [급락 경보 인터락] 당일 -4.0%를 초과하여 급락 중인 종목은 지지선 붕괴 위험이 크므로 매수 배제 및 급락주의 경보
-            bool isSharpDrop = item.ChangeRate <= -4.0m;
+            // [급락 경보 인터락] 당일 -4.0% 이하 급락 중인 종목은 지지선 붕괴 위험이 크므로 매수 배제 및 급락주의 경보
+            bool isSharpDrop = item.ChangeRate <= PlungeThresholdPercent;
             bool isHeld = item.Quantity > 0;
             bool isStopBreached = isHeld && stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice;
 

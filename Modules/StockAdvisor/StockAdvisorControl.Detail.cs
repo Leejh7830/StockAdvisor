@@ -60,7 +60,7 @@ namespace GateHelper.StockAdvisor
                     totalBuy += item.TotalBuyAmount;
                 }
                 if (!item.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(item.StockName) && StockVerdictHelper.Evaluate(item).CanBuy) buyRecCount++;
-                if (item.IsPriceScrapeSuccess && item.ChangeRate <= -4.0m) plungeCount++;
+                if (item.IsPriceScrapeSuccess && item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) plungeCount++;
             }
             foreach (var item in _portfolio.Items)
             {
@@ -97,7 +97,7 @@ namespace GateHelper.StockAdvisor
                     if (_filterMode == StockFilterMode.HoldingOnly && item.IsWatchlist) continue;
                     if (_filterMode == StockFilterMode.WatchlistOnly && !item.IsWatchlist) continue;
                     if (_filterMode == StockFilterMode.BrokerUnsetOnly && (item.IsWatchlist || item.IsBrokerOrderSet)) continue;
-                    if (_filterMode == StockFilterMode.PlungeOnly && (!item.IsPriceScrapeSuccess || item.ChangeRate > -4.0m)) continue;
+                    if (_filterMode == StockFilterMode.PlungeOnly && (!item.IsPriceScrapeSuccess || item.ChangeRate > StockVerdictHelper.PlungeThresholdPercent)) continue;
 
                     // AI 참모 최종 결론 및 행동 판정 평가
                     StockVerdictInfo verdict = StockVerdictHelper.Evaluate(item);
