@@ -415,12 +415,21 @@ namespace GateHelper.StockAdvisor
                     var existing = _portfolio.Items.Find(x => x.StockCode.TrimStart('0') == dlg.Item.StockCode.TrimStart('0'));
                     if (existing != null)
                     {
+                        bool wasWatchlist = existing.Quantity <= 0;
                         existing.Quantity += dlg.Item.Quantity;
                         existing.BuyPrice = dlg.Item.BuyPrice;
                         existing.Memo = dlg.Item.Memo;
+                        if (wasWatchlist && existing.Quantity > 0 && string.IsNullOrWhiteSpace(existing.EntryStrategy))
+                        {
+                            existing.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(existing);
+                        }
                     }
                     else
                     {
+                        if (dlg.Item.Quantity > 0 && string.IsNullOrWhiteSpace(dlg.Item.EntryStrategy))
+                        {
+                            dlg.Item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(dlg.Item);
+                        }
                         _portfolio.Items.Add(dlg.Item);
                     }
 
@@ -705,7 +714,7 @@ namespace GateHelper.StockAdvisor
                         TradeDate = DateTime.Now,
                         StockCode = item.StockCode,
                         StockName = item.StockName,
-                        EntryStrategy = string.IsNullOrWhiteSpace(item.TimingBadge) ? "수동/기타" : item.TimingBadge,
+                        EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item),
                         ExitReason = dlg.ExitReason,
                         BuyPrice = item.BuyPrice,
                         SellPrice = sellPrice,
@@ -756,10 +765,15 @@ namespace GateHelper.StockAdvisor
             var item = _lvStocks.SelectedItems[0].Tag as StockHoldingItem;
             if (item == null) return;
 
+            bool wasWatchlistBeforeEdit = item.Quantity <= 0;
             using (var dlg = new StockItemDialog(item))
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK)
                 {
+                    if (wasWatchlistBeforeEdit && item.Quantity > 0 && string.IsNullOrWhiteSpace(item.EntryStrategy))
+                    {
+                        item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
+                    }
                     SavePortfolio();
                     UpdateUi(); // 수정 즉시 화면에 반영!
                     _ = RefreshPricesAsync();

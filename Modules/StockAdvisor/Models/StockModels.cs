@@ -233,6 +233,25 @@ namespace GateHelper.StockAdvisor.Models
         public string Memo { get; set; } = string.Empty;
 
         /// <summary>
+        /// 매수 진입 시점에 자동 기록되는 진입 전략 스냅샷 (매도·복기 시 자동 채움용)
+        /// </summary>
+        public string EntryStrategy { get; set; } = string.Empty;
+
+        public static string NormalizeEntryStrategy(StockHoldingItem item)
+        {
+            if (item == null) return "수동/기타";
+            if (!string.IsNullOrWhiteSpace(item.EntryStrategy)) return item.EntryStrategy;
+            if (item.IsLongTermEtf) return "분할매수";
+
+            string badge = (item.TimingBadge ?? string.Empty) + " " + (item.EntryTimingBadge ?? string.Empty);
+            if (badge.Contains("과매도")) return "과매도 반등";
+            if (badge.Contains("눌림목")) return "골든 눌림목";
+            if (badge.Contains("돌파") || badge.Contains("폭발")) return "거래대금 폭발";
+            if (badge.Contains("분할")) return "분할매수";
+            return "수동/기타";
+        }
+
+        /// <summary>
         /// 실제 증권사 앱(MTS/HTS)에 자동청산(보유종목) 또는 신규예약매수(관심종목) 주문이 설정되었는지 체크 여부
         /// </summary>
         public bool IsBrokerOrderSet { get; set; } = false;

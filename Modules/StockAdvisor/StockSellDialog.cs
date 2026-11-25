@@ -215,13 +215,18 @@ namespace GateHelper.StockAdvisor
             };
             _cboExitReason.Items.AddRange(new object[]
             {
-                "목표가 도달 익절",
-                "분할 익절 (수익 확정)",
-                "손절선 이탈 방어",
-                "추세 약화 비중 축소",
+                "목표가 익절",
+                "분할 익절",
+                "손절선 준수",
+                "비중 축소/교체",
                 "수동 청산"
             });
-            _cboExitReason.SelectedIndex = 0;
+            if (_item.TargetStopPrice > 0m && _item.CurrentPrice > 0m && _item.CurrentPrice <= _item.TargetStopPrice)
+                _cboExitReason.SelectedItem = "손절선 준수";
+            else if (_item.BuyPrice > 0m && _item.CurrentPrice > 0m && _item.CurrentPrice < _item.BuyPrice)
+                _cboExitReason.SelectedItem = "비중 축소/교체";
+            else
+                _cboExitReason.SelectedIndex = 0;
             this.Controls.Add(lblReason);
             this.Controls.Add(_cboExitReason);
             y += 34;

@@ -401,10 +401,10 @@ namespace GateHelper.StockAdvisor
                         if (w.Item.Quantity > 0) _nudQty.Value = Math.Max(1, w.Item.Quantity);
                         if (w.Item.BuyPrice > 0) _nudBuy.Value = Math.Max(0, w.Item.BuyPrice);
                         if (w.Item.CurrentPrice > 0) _nudSell.Value = Math.Max(0, w.Item.CurrentPrice);
-                        if (!string.IsNullOrEmpty(w.Item.TimingBadge))
+                        string autoStrat = StockHoldingItem.NormalizeEntryStrategy(w.Item);
+                        if (_cboStrategy.Items.Contains(autoStrat))
                         {
-                            if (w.Item.TimingBadge.Contains("과매도")) _cboStrategy.SelectedItem = "과매도 반등";
-                            else if (w.Item.TimingBadge.Contains("눌림목")) _cboStrategy.SelectedItem = "골든 눌림목";
+                            _cboStrategy.SelectedItem = autoStrat;
                         }
                     }
                 };
