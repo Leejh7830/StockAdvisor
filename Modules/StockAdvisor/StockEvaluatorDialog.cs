@@ -229,20 +229,18 @@ namespace GateHelper.StockAdvisor
                 _btnAddToPortfolio.Enabled = true;
                 _btnOpenNaverWeb.Enabled = true;
 
-                // 5. 단건 초고속 Gemini AI 뉴스/정책 심층 진단 (1~2초 소요)
+                // 5. 단건 초고속 Gemini AI 해설/리스크 코멘트 수집 (1~2초 소요 — 정량 종합점수/등급은 불변 유지)
                 var aiDiag = await GeminiRiskAdvisorService.DiagnoseSingleStockAsync(_currentEvaluatedItem);
                 if (aiDiag != null && !this.IsDisposed)
                 {
                     LatestAiDiagnosis = aiDiag;
                     _currentEvaluatedItem.LastDiagnosis = aiDiag;
-                    _currentEvaluatedItem.NewsScore = aiDiag.NewsScore;
-                    _currentEvaluatedItem.FinalScore = aiDiag.FinalScore;
 
-                    RenderResults(priceInfo, tech, intel, quant, aiDiag.FinalScore, aiDiag.Grade ?? grade, aiDiag);
+                    RenderResults(priceInfo, tech, intel, quant, finalScore, grade, aiDiag);
 
                     _lblStatus.Text = aiDiag.IsFallbackRule
-                        ? $"✔ [{stockName} ({stockCode})] 종합 진단 완료 ({aiDiag.DiagnosisSource})"
-                        : $"✔ [{stockName} ({stockCode})] 정량 + {aiDiag.DiagnosisSource} 심층 진단 완료";
+                        ? $"✔ [{stockName} ({stockCode})] 정량 팩트 진단 완료 ({aiDiag.DiagnosisSource})"
+                        : $"✔ [{stockName} ({stockCode})] 정량 팩트 + {aiDiag.DiagnosisSource} 해설 완료";
                     _lblStatus.ForeColor = Color.FromArgb(100, 255, 180);
                 }
             }

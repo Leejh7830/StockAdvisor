@@ -160,13 +160,10 @@ namespace GateHelper.StockAdvisor.Models
                          && item.Grade != PositionGrade.C && item.Grade != PositionGrade.F
                          && !item.HasCriticalLandmine && !isSharpDrop;
 
-            // [회피/비중축소 인터락]
-            // 1. 종합 4점 이하(F등급 및 하위 C등급), 치명적 지뢰 발생, 또는 보유 종목 손절 방어선 실제 이탈 시
-            // 2. 6점 미만 종목에서 AI 심층진단이 명시적 손절/축소/경보를 권고한 경우
-            // (지뢰가 없는 5점 중립 C등급 종목은 빨간 경고 대신 노란색 [관망]으로 합리적 분류)
-            bool isAvoid = (item.Grade == PositionGrade.F || item.FinalScore <= 4 || item.HasCriticalLandmine || isStopBreached) ||
-                           (item.FinalScore < 6 && item.LastDiagnosis != null &&
-                           (item.LastDiagnosis.RecommendedAction.Contains("손절") || item.LastDiagnosis.RecommendedAction.Contains("축소") || item.LastDiagnosis.RecommendedAction.Contains("경보")));
+            // [회피/비중축소 인터락 — 100% 실시간 정량 팩트 기준 독립]
+            // 종합 4점 이하(F등급 및 하위 C등급), 치명적 지뢰 발생, 또는 보유 종목 손절 방어선 실제 이탈 시
+            // (Gemini AI 토큰 소진/통신 실패 여부와 무관하게 100% 동일한 객관 판정 유지)
+            bool isAvoid = (item.Grade == PositionGrade.F || item.FinalScore <= 4 || item.HasCriticalLandmine || isStopBreached);
 
             bool isOverheat = item.Rsi >= 68.0m || (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
 

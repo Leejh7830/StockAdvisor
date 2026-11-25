@@ -482,7 +482,11 @@ namespace GateHelper.StockAdvisor.Services
                     int sfScore = matchedItem.SupplyFinanceScore > 0 ? matchedItem.SupplyFinanceScore : 5;
                     int rScore = matchedItem.RiskScore > 0 ? matchedItem.RiskScore : 5;
 
-                    int fScore = ComputeUnifiedFinalScore(cScore, sfScore, nScore, rScore, matchedItem.HasCriticalLandmine, hasAiNews: true);
+                    // [매수추천·종합점수 100% 정량 팩트 독립 원칙]
+                    // Gemini AI는 해설/브리핑 전용으로 동작하며, 기존 정량 종합점수(FinalScore) 및 매수추천 판정을 절대 변경하지 않음!
+                    int fScore = matchedItem.FinalScore > 0
+                        ? matchedItem.FinalScore
+                        : ComputeUnifiedFinalScore(cScore, sfScore, 5, rScore, matchedItem.HasCriticalLandmine, hasAiNews: false);
 
                     // 치명적 지뢰 및 과열 안전벨트 강제 적용
                     if (matchedItem.HasCriticalLandmine)
@@ -498,9 +502,6 @@ namespace GateHelper.StockAdvisor.Services
                         act = "[과열주의] 추격매수 금지! " + act;
                         posGroup = PositionGroup.GroupB;
                     }
-
-                    matchedItem.NewsScore = nScore;
-                    matchedItem.FinalScore = fScore;
 
                     diags.Add(new StockRiskDiagnosis
                     {
@@ -641,7 +642,9 @@ namespace GateHelper.StockAdvisor.Services
                 int sfScore = item.SupplyFinanceScore > 0 ? item.SupplyFinanceScore : 5;
                 int rScore = item.RiskScore > 0 ? item.RiskScore : 5;
                 int nScore = item.NewsScore > 0 ? item.NewsScore : 5;
-                int fScore = ComputeUnifiedFinalScore(cScore, sfScore, nScore, rScore, item.HasCriticalLandmine, hasAiNews: false);
+                int fScore = item.FinalScore > 0
+                    ? item.FinalScore
+                    : ComputeUnifiedFinalScore(cScore, sfScore, nScore, rScore, item.HasCriticalLandmine, hasAiNews: false);
 
                 decimal ssotStop = item.TargetStopPrice > 0
                     ? item.TargetStopPrice
@@ -742,8 +745,6 @@ namespace GateHelper.StockAdvisor.Services
                     }
                 }
 
-                item.NewsScore = nScore;
-                item.FinalScore = fScore;
                 res.ItemDiagnoses.Add(diag);
             }
 

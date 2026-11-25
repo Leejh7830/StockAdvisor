@@ -850,8 +850,6 @@ namespace GateHelper.StockAdvisor
                         if (dlg.LatestAiDiagnosis != null)
                         {
                             existing.LastDiagnosis = dlg.LatestAiDiagnosis;
-                            existing.NewsScore = dlg.LatestAiDiagnosis.NewsScore;
-                            existing.FinalScore = dlg.LatestAiDiagnosis.FinalScore;
                         }
                     }
                     else
@@ -868,7 +866,7 @@ namespace GateHelper.StockAdvisor
                     return true;
                 }
 
-                // 포트폴리오에 이미 등록된 종목을 더블클릭으로 열어 단건 AI 진단을 완료했다면 메인 리스트에도 즉시 반영
+                // 포트폴리오에 이미 등록된 종목을 더블클릭으로 열어 단건 AI 해설을 완료했다면 메인 리스트에도 즉시 반영 (정량 점수는 불변)
                 if (dlg.LatestAiDiagnosis != null && !string.IsNullOrWhiteSpace(dlg.EvaluatedStockCode))
                 {
                     var existing = _portfolio.Items.FirstOrDefault(x =>
@@ -876,8 +874,6 @@ namespace GateHelper.StockAdvisor
                     if (existing != null)
                     {
                         existing.LastDiagnosis = dlg.LatestAiDiagnosis;
-                        existing.NewsScore = dlg.LatestAiDiagnosis.NewsScore;
-                        existing.FinalScore = dlg.LatestAiDiagnosis.FinalScore;
                         SavePortfolio();
                         UpdateUi();
                         UpdateDetailPanel(existing);

@@ -239,22 +239,13 @@ namespace GateHelper.StockAdvisor
                             item.DebtRatio = intel.DebtRatio;
                             item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
 
-                            // 4대 정통 퀀트 팩터 단일 산출기 적용 (지표 수집 성공 시 또는 최초 미산출 시에만 갱신)
+                            // 4대 정통 퀀트 팩터 단일 산출기 적용 (100% 실시간 정량 팩트 기준 — Gemini AI 토큰/응답과 완전 독립)
                             if (ind.IsSuccess || item.FinalScore <= 0)
                             {
-                                int preservedAiNewsScore = 0;
-                                if (item.LastDiagnosis != null &&
-                                    !item.LastDiagnosis.IsFallbackRule &&
-                                    item.LastDiagnosis.NewsScore > 0 &&
-                                    (DateTime.Now - item.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0)
-                                {
-                                    preservedAiNewsScore = item.LastDiagnosis.NewsScore;
-                                }
-
                                 var unifiedScore = StockIntelligenceService.CalculateUnifiedScores(
                                     ind,
                                     intel,
-                                    preservedAiNewsScore);
+                                    0);
 
                                 item.ChartScore = unifiedScore.ChartScore;
                                 item.SupplyFinanceScore = unifiedScore.SupplyFinanceScore;
@@ -331,9 +322,8 @@ namespace GateHelper.StockAdvisor
                                 continue;
                             }
 
+                            // AI 진단은 순수 해설·브리핑 전용 (정량 FinalScore / 매수추천 판정은 절대 건드리지 않음)
                             matched.LastDiagnosis = itemDiag;
-                            matched.NewsScore = itemDiag.NewsScore;
-                            matched.FinalScore = itemDiag.FinalScore;
                         }
                     }
 
