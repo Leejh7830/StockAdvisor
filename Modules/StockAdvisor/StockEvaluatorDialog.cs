@@ -15,8 +15,10 @@ namespace GateHelper.StockAdvisor
     /// </summary>
     public partial class StockEvaluatorDialog : Form
     {
-        // 결과 반환 (내 포트폴리오에 추가할 경우)
+        // 결과 반환 (내 포트폴리오에 추가할 경우 및 단건 AI 진단 동기화용)
         public StockHoldingItem AddedStockItem { get; private set; }
+        public StockRiskDiagnosis LatestAiDiagnosis { get; private set; }
+        public string EvaluatedStockCode => _currentEvaluatedItem?.StockCode ?? string.Empty;
 
         private TextBox _txtSearch;
         private Button _btnSearch;
@@ -217,13 +219,31 @@ namespace GateHelper.StockAdvisor
                     QuantSummary = $"정통 퀀트 {quant.PassCount}/{quant.TotalCount} PASS"
                 };
 
-                // UI 3개 카드에 렌더링
+                // UI 3개 카드에 정량 결과 즉시 렌더링 (체감 대기 시간 0초)
+                LatestAiDiagnosis = null;
                 RenderResults(priceInfo, tech, intel, quant, finalScore, grade);
 
-                _lblStatus.Text = $"✔ [{stockName} ({stockCode})] 종합 진단 완료 (시세·수급·지뢰·정통 퀀트 전수 검증)";
-                _lblStatus.ForeColor = Color.FromArgb(100, 255, 180);
+                _lblStatus.Text = $"✔ [{stockName} ({stockCode})] 정량 진단 완료 · 🤖 Gemini AI 심층 진단 중...";
+                _lblStatus.ForeColor = Color.FromArgb(0, 230, 255);
                 _btnAddToPortfolio.Enabled = true;
                 _btnOpenNaverWeb.Enabled = true;
+
+                // 5. 단건 초고속 Gemini AI 뉴스/정책 심층 진단 (1~2초 소요)
+                var aiDiag = await GeminiRiskAdvisorService.DiagnoseSingleStockAsync(_currentEvaluatedItem);
+                if (aiDiag != null && !this.IsDisposed)
+                {
+                    LatestAiDiagnosis = aiDiag;
+                    _currentEvaluatedItem.LastDiagnosis = aiDiag;
+                    _currentEvaluatedItem.NewsScore = aiDiag.NewsScore;
+                    _currentEvaluatedItem.FinalScore = aiDiag.FinalScore;
+
+                    RenderResults(priceInfo, tech, intel, quant, aiDiag.FinalScore, aiDiag.Grade ?? grade, aiDiag);
+
+                    _lblStatus.Text = aiDiag.IsFallbackRule
+                        ? $"✔ [{stockName} ({stockCode})] 종합 진단 완료 ({aiDiag.DiagnosisSource})"
+                        : $"✔ [{stockName} ({stockCode})] 정량 + {aiDiag.DiagnosisSource} 심층 진단 완료";
+                    _lblStatus.ForeColor = Color.FromArgb(100, 255, 180);
+                }
             }
             catch (Exception ex)
             {
@@ -236,7 +256,7 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void RenderResults(StockPriceDto price, TechnicalIndicatorService.IndicatorAnalysisResult tech, SupplyAndLandmineDto intel, QuantAnalysisResult quant, int finalScore, PositionGrade grade)
+        private void RenderResults(StockPriceDto price, TechnicalIndicatorService.IndicatorAnalysisResult tech, SupplyAndLandmineDto intel, QuantAnalysisResult quant, int finalScore, PositionGrade grade, StockRiskDiagnosis aiDiag = null)
         {
             // 카드 1 갱신
             _lblStockHeader.Text = $"{price.StockName} ({price.StockCode})";
@@ -266,10 +286,13 @@ namespace GateHelper.StockAdvisor
                                        $"• 1차 매수가: {buyPriceStr}{secBuyStr} (방어선: {stopPriceStr})\n" +
                                        $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]";
 
-            // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드)
+            // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드 + Gemini AI 단건 의견 통합)
             StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
             string exitGuide = !string.IsNullOrEmpty(tech.ExitTimingGuide) ? tech.ExitTimingGuide : tech.ExitTimingBadge;
-            _lblTimingGuide.Text = $"{verdict.TitleText}\n{verdict.GuideText}\n\n【 청산/방어 지침 : {tech.ExitTimingBadge} 】\n{exitGuide}";
+            string aiSection = aiDiag != null
+                ? $"\n\n【 🤖 {aiDiag.DiagnosisSource} 】\n• {aiDiag.RecommendedAction}\n• {aiDiag.ReasonSummary}"
+                : string.Empty;
+            _lblTimingGuide.Text = $"{verdict.TitleText}\n{verdict.GuideText}\n\n【 청산/방어 지침 : {tech.ExitTimingBadge} 】\n{exitGuide}{aiSection}";
             _lblTimingGuide.BackColor = verdict.BackColor;
             _lblTimingGuide.ForeColor = verdict.ForeColor;
 

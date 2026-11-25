@@ -331,14 +331,20 @@ namespace GateHelper.StockAdvisor
                     CheckAndDispatchPriceTouchAlerts();
                     _ = CheckAndDispatchLeaderRadarAlertsAsync();
 
-                    // 1. 하단 상태바에 진단 출처(실제 Gemini AI vs 자체 정량 룰) 투명 표시
+                    // 1. 하단 상태바에 진단 출처(실제 Gemini AI vs 자체 정량 룰) 및 선별 건수 투명 표시
                     if (_lblLastUpdated != null)
                     {
+                        string scopeTag = diagResult.SkippedLowGradeCount > 0
+                            ? $" · 핵심 {diagResult.AiTargetCount}종목 AI / C·F {diagResult.SkippedLowGradeCount}종목 절약"
+                            : $" · {diagResult.AiTargetCount}종목";
+                        string limitWarn = diagResult.AiTargetCount > 60
+                            ? " · ⚠ AI 대상 60종목 초과(속도/한도 주의)"
+                            : string.Empty;
                         string engineTag = diagResult.IsFallbackUsed
                             ? $"자체 정량 룰 진단 ({diagResult.ErrorMessage})"
-                            : $"Gemini AI 진단 완료 ({diagResult.ModelUsed})";
+                            : $"Gemini AI 진단 완료 ({diagResult.ModelUsed}{scopeTag}{limitWarn})";
                         _lblLastUpdated.Text = $"동기화: {DateTime.Now:yyyy-MM-dd HH:mm:ss} · {engineTag}";
-                        _lblLastUpdated.ForeColor = diagResult.IsFallbackUsed
+                        _lblLastUpdated.ForeColor = diagResult.IsFallbackUsed || diagResult.AiTargetCount > 60
                             ? Color.FromArgb(255, 200, 90)
                             : Color.FromArgb(100, 255, 180);
                     }

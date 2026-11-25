@@ -17,6 +17,8 @@ namespace GateHelper.StockAdvisor.Services
         public bool IsFallbackUsed { get; set; } = false;
         public string ModelUsed { get; set; } = string.Empty;
         public string ErrorMessage { get; set; } = string.Empty;
+        public int AiTargetCount { get; set; } = 0;
+        public int SkippedLowGradeCount { get; set; } = 0;
         public MarketBriefing Briefing { get; set; } = new MarketBriefing();
         public List<StockRiskDiagnosis> ItemDiagnoses { get; set; } = new List<StockRiskDiagnosis>();
     }
@@ -89,6 +91,51 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
+        /// <summary>
+        /// 전체 일괄 AI 진단 대상 선별 기준: 보유 종목 전체 + 매수추천 종목 + S·A·B등급 관심종목만 Gemini AI 집중 호출
+        /// (C·F등급 관심종목은 API 호출을 절약하여 자체 정량 룰로 0초 분류하고, 더블클릭 종목평가 시 단건 AI 진단 제공)
+        /// </summary>
+        public static bool IsEligibleForBatchAiDiagnosis(StockHoldingItem item)
+        {
+            if (item == null) return false;
+            if (!item.IsWatchlist) return true; // 보유 종목은 등급 무관 100% AI 진단
+            if (StockVerdictHelper.Evaluate(item).CanBuy) return true; // 매수추천 종목 포함
+            if (item.HasCriticalLandmine) return false;
+
+            var grade = GradeHelper.CalculateGrade(item.FinalScore, item.Rsi, item.ChangeRate);
+            return grade == PositionGrade.A || grade == PositionGrade.B;
+        }
+
+        /// <summary>
+        /// 종목평가창(더블클릭) 전용 1종목 초고속 단건 Gemini AI 진단 (1~2초 내 완료)
+        /// </summary>
+        public static async Task<StockRiskDiagnosis> DiagnoseSingleStockAsync(StockHoldingItem item, GlobalMarketSnapshot marketIntel = null)
+        {
+            if (item == null) return null;
+
+            string apiKey = GetApiKey();
+            if (string.IsNullOrWhiteSpace(apiKey))
+            {
+                return RunHeuristicFallback(new List<StockHoldingItem> { item }, "Gemini API 키 미등록").ItemDiagnoses.FirstOrDefault();
+            }
+
+            try
+            {
+                var singleBatch = new List<StockHoldingItem> { item };
+                var (ok, _, errMsg, _, diags) = await DiagnoseBatchWithGeminiAsync(singleBatch, marketIntel, apiKey, includeBriefing: false).ConfigureAwait(false);
+                if (ok && diags != null && diags.Count > 0)
+                {
+                    return diags[0];
+                }
+                return RunHeuristicFallback(singleBatch, $"단건 AI 통신 실패({errMsg})").ItemDiagnoses.FirstOrDefault();
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, "GeminiRiskAdvisorService.DiagnoseSingleStockAsync");
+                return RunHeuristicFallback(new List<StockHoldingItem> { item }, $"단건 AI 예외({ex.Message})").ItemDiagnoses.FirstOrDefault();
+            }
+        }
+
         public static async Task<DiagnosisResult> DiagnosePortfolioAsync(List<StockHoldingItem> items, GlobalMarketSnapshot marketIntel = null)
         {
             var result = new DiagnosisResult();
@@ -107,36 +154,53 @@ namespace GateHelper.StockAdvisor.Services
 
             try
             {
-                // 보유 종목을 우선 배치하고, 12종목 단위로 안전하게 배치 분할 (응답 누락·토큰 잘림 원천 방지 + 2개 배치 병렬 처리로 속도 2~3배 향상)
-                var orderedItems = items.OrderBy(x => x.IsWatchlist ? 1 : 0).ToList();
+                // [스마트 2-Tier 선별] 보유 + 매수추천 + S·A·B등급만 Gemini AI 호출, 나머지 C·F 관심종목은 0초 정량 룰 분류
+                var aiTargets = new List<StockHoldingItem>();
+                var skippedLowGrade = new List<StockHoldingItem>();
+                foreach (var itm in items)
+                {
+                    if (IsEligibleForBatchAiDiagnosis(itm))
+                        aiTargets.Add(itm);
+                    else
+                        skippedLowGrade.Add(itm);
+                }
+
+                result.AiTargetCount = aiTargets.Count;
+                result.SkippedLowGradeCount = skippedLowGrade.Count;
+
+                // 보유 종목을 우선 배치하고, 12종목 단위로 안전하게 배치 분할 (응답 누락·토큰 잘림 원천 방지 + 2개 배치 병렬 처리)
+                var orderedItems = aiTargets.OrderBy(x => x.IsWatchlist ? 1 : 0).ToList();
                 const int batchSize = 12;
                 int totalBatches = (int)Math.Ceiling((double)orderedItems.Count / batchSize);
 
                 var batchResults = new (bool Ok, string ModelUsed, string Error, MarketBriefing Briefing, List<StockRiskDiagnosis> Diagnoses, List<StockHoldingItem> Batch)[totalBatches];
-                using (var sem = new System.Threading.SemaphoreSlim(2))
+                if (totalBatches > 0)
                 {
-                    var tasks = new List<Task>();
-                    for (int b = 0; b < totalBatches; b++)
+                    using (var sem = new System.Threading.SemaphoreSlim(2))
                     {
-                        int batchIdx = b;
-                        var batch = orderedItems.Skip(batchIdx * batchSize).Take(batchSize).ToList();
-                        bool includeBriefing = (batchIdx == 0);
-
-                        tasks.Add(Task.Run(async () =>
+                        var tasks = new List<Task>();
+                        for (int b = 0; b < totalBatches; b++)
                         {
-                            await sem.WaitAsync().ConfigureAwait(false);
-                            try
+                            int batchIdx = b;
+                            var batch = orderedItems.Skip(batchIdx * batchSize).Take(batchSize).ToList();
+                            bool includeBriefing = (batchIdx == 0);
+
+                            tasks.Add(Task.Run(async () =>
                             {
-                                var res = await DiagnoseBatchWithGeminiAsync(batch, marketIntel, apiKey, includeBriefing).ConfigureAwait(false);
-                                batchResults[batchIdx] = (res.Ok, res.ModelUsed, res.Error, res.Briefing, res.Diagnoses, batch);
-                            }
-                            finally
-                            {
-                                sem.Release();
-                            }
-                        }));
+                                await sem.WaitAsync().ConfigureAwait(false);
+                                try
+                                {
+                                    var res = await DiagnoseBatchWithGeminiAsync(batch, marketIntel, apiKey, includeBriefing).ConfigureAwait(false);
+                                    batchResults[batchIdx] = (res.Ok, res.ModelUsed, res.Error, res.Briefing, res.Diagnoses, batch);
+                                }
+                                finally
+                                {
+                                    sem.Release();
+                                }
+                            }));
+                        }
+                        await Task.WhenAll(tasks).ConfigureAwait(false);
                     }
-                    await Task.WhenAll(tasks).ConfigureAwait(false);
                 }
 
                 var allDiagnoses = new List<StockRiskDiagnosis>();
@@ -174,13 +238,23 @@ namespace GateHelper.StockAdvisor.Services
                     }
                 }
 
-                // 모든 배치가 실패했다면 폴백 플래그 명시
+                // C/F등급 관심종목은 API 호출 없이 자체 정량 룰 엔진으로 0초 분류 (더블클릭 시 단건 AI 진단 가능)
+                if (skippedLowGrade.Count > 0)
+                {
+                    var fbSkipped = RunHeuristicFallback(skippedLowGrade, "C/F등급 API 절약 자동 분류 · 더블클릭 시 단건 AI 진단");
+                    if (primaryBriefing == null) primaryBriefing = fbSkipped.Briefing;
+                    allDiagnoses.AddRange(fbSkipped.ItemDiagnoses);
+                }
+
+                // 모든 AI 대상 배치가 실패했거나 AI 대상이 0건이었다면 폴백 플래그 명시
                 if (string.IsNullOrEmpty(usedModel))
                 {
                     result.IsSuccess = true;
                     result.IsFallbackUsed = true;
                     result.ModelUsed = "자체 정량 룰 엔진";
-                    result.ErrorMessage = $"Gemini API 호출 실패({lastError})로 자체 정량 룰 진단으로 전환되었습니다.";
+                    result.ErrorMessage = totalBatches == 0
+                        ? "AI 대상 종목(보유/매수추천/S·A·B등급)이 없어 자체 정량 룰로 분류되었습니다."
+                        : $"Gemini API 호출 실패({lastError})로 자체 정량 룰 진단으로 전환되었습니다.";
                     result.Briefing = primaryBriefing ?? new MarketBriefing();
                     result.ItemDiagnoses = allDiagnoses;
                     return result;

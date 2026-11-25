@@ -831,7 +831,9 @@ namespace GateHelper.StockAdvisor
 
             using (var dlg = new StockEvaluatorDialog(initQuery))
             {
-                if (dlg.ShowDialog(owner ?? this) == DialogResult.OK && dlg.AddedStockItem != null)
+                var dlgResult = dlg.ShowDialog(owner ?? this);
+
+                if (dlgResult == DialogResult.OK && dlg.AddedStockItem != null)
                 {
                     var newItem = dlg.AddedStockItem;
                     var existing = _portfolio.Items.FirstOrDefault(x => x.StockCode.TrimStart('0').Equals(newItem.StockCode.TrimStart('0'), StringComparison.OrdinalIgnoreCase));
@@ -844,6 +846,12 @@ namespace GateHelper.StockAdvisor
                         }
                         existing.CurrentPrice = newItem.CurrentPrice;
                         existing.ChangeRate = newItem.ChangeRate;
+                        if (dlg.LatestAiDiagnosis != null)
+                        {
+                            existing.LastDiagnosis = dlg.LatestAiDiagnosis;
+                            existing.NewsScore = dlg.LatestAiDiagnosis.NewsScore;
+                            existing.FinalScore = dlg.LatestAiDiagnosis.FinalScore;
+                        }
                     }
                     else
                     {
@@ -857,6 +865,22 @@ namespace GateHelper.StockAdvisor
                     string modeStr = newItem.IsWatchlist ? "관심 종목" : "보유 종목";
                     ToastNotification.Show($"[{newItem.StockName}]\n{modeStr}에 성공적으로 추가되었습니다.", "종목 추가 완료", ToastIcon.Success);
                     return true;
+                }
+
+                // 포트폴리오에 이미 등록된 종목을 더블클릭으로 열어 단건 AI 진단을 완료했다면 메인 리스트에도 즉시 반영
+                if (dlg.LatestAiDiagnosis != null && !string.IsNullOrWhiteSpace(dlg.EvaluatedStockCode))
+                {
+                    var existing = _portfolio.Items.FirstOrDefault(x =>
+                        x.StockCode.TrimStart('0').Equals(dlg.EvaluatedStockCode.TrimStart('0'), StringComparison.OrdinalIgnoreCase));
+                    if (existing != null)
+                    {
+                        existing.LastDiagnosis = dlg.LatestAiDiagnosis;
+                        existing.NewsScore = dlg.LatestAiDiagnosis.NewsScore;
+                        existing.FinalScore = dlg.LatestAiDiagnosis.FinalScore;
+                        SavePortfolio();
+                        UpdateUi();
+                        UpdateDetailPanel(existing);
+                    }
                 }
             }
             return false;
