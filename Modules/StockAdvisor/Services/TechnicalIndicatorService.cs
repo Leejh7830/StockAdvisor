@@ -31,6 +31,7 @@ namespace GateHelper.StockAdvisor.Services
 
         public class IndicatorAnalysisResult
         {
+            public bool IsSuccess { get; set; } = false;
             public decimal Rsi { get; set; } = 50m;
             public decimal VolumeRatio { get; set; } = 100m;
             public decimal ProjectedVolumeRatio { get; set; } = 100m;
@@ -74,9 +75,13 @@ namespace GateHelper.StockAdvisor.Services
                 result.Candles = candles ?? new List<DailyCandle>();
                 if (candles == null || candles.Count < 5)
                 {
-                    // 데이터가 부족하면 기본 안전값 유지
-                    result.SupportPrice = currentPrice * 0.95m;
-                    result.ResistancePrice = currentPrice * 1.05m;
+                    // 데이터가 부족하면 기본 안전값 유지 (IsSuccess = false 유지하여 기존 정상 캐시 덮어쓰기 방지)
+                    if (currentPrice > 0)
+                    {
+                        result.SupportPrice = RoundToKrxTick(currentPrice * 0.95m, roundDown: true);
+                        result.ResistancePrice = RoundToKrxTick(currentPrice * 1.05m, roundDown: true);
+                        result.TargetStopPrice = RoundToKrxTick(currentPrice * 0.93m, roundDown: true);
+                    }
                     result.DownsideRiskPercent = 5.0m;
                     return result;
                 }
@@ -418,6 +423,8 @@ namespace GateHelper.StockAdvisor.Services
                     result.ExitTimingBadge = "추세 유지 (목표가 대기)";
                     result.ExitTimingGuide = $"1차 목표가({result.RecommendedTargetPrice:N0}원, +{upside1:F1}%)까지 상승 여력 유효. 손절 방어선({result.TargetStopPrice:N0}원)을 지키며 홀딩";
                 }
+
+                result.IsSuccess = true;
             }
             catch (Exception ex)
             {

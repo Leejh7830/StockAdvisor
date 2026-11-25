@@ -31,13 +31,13 @@ namespace GateHelper.StockAdvisor.Services
             Timeout = TimeSpan.FromSeconds(45)
         };
 
-        // 현행 가용 Gemini 모델 우선순위 (종료된 1.5 시리즈 제거)
+        // 현행 가용 Gemini 모델 우선순위 (종료된 1.5 / 2.0 시리즈 완전 제거)
         private static readonly string[] ModelCandidates = new[]
         {
             "gemini-2.5-flash",
-            "gemini-2.0-flash",
-            "gemini-2.5-pro",
-            "gemini-2.0-flash-lite"
+            "gemini-2.5-flash-lite",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest"
         };
 
         private static string _activeModel = "gemini-2.5-flash";
@@ -52,8 +52,9 @@ namespace GateHelper.StockAdvisor.Services
                     if (!string.IsNullOrWhiteSpace(m))
                     {
                         m = m.Trim();
-                        // 구형 종료 모델(gemini-1.5-*)이 저장되어 있으면 최신 기본 모델로 자동 보정
-                        if (m.StartsWith("gemini-1.5", StringComparison.OrdinalIgnoreCase))
+                        // 구형 종료 모델(gemini-1.5-* / gemini-2.0-*)이 저장되어 있으면 최신 기본 모델로 자동 보정
+                        if (m.StartsWith("gemini-1.5", StringComparison.OrdinalIgnoreCase) ||
+                            m.StartsWith("gemini-2.0", StringComparison.OrdinalIgnoreCase))
                         {
                             return "gemini-2.5-flash";
                         }
@@ -106,10 +107,37 @@ namespace GateHelper.StockAdvisor.Services
 
             try
             {
-                // 보유 종목을 우선 배치하고, 20종목 단위로 안전하게 배치 분할 (출력 토큰 잘림 원천 방지)
+                // 보유 종목을 우선 배치하고, 12종목 단위로 안전하게 배치 분할 (응답 누락·토큰 잘림 원천 방지 + 2개 배치 병렬 처리로 속도 2~3배 향상)
                 var orderedItems = items.OrderBy(x => x.IsWatchlist ? 1 : 0).ToList();
-                const int batchSize = 20;
+                const int batchSize = 12;
                 int totalBatches = (int)Math.Ceiling((double)orderedItems.Count / batchSize);
+
+                var batchResults = new (bool Ok, string ModelUsed, string Error, MarketBriefing Briefing, List<StockRiskDiagnosis> Diagnoses, List<StockHoldingItem> Batch)[totalBatches];
+                using (var sem = new System.Threading.SemaphoreSlim(2))
+                {
+                    var tasks = new List<Task>();
+                    for (int b = 0; b < totalBatches; b++)
+                    {
+                        int batchIdx = b;
+                        var batch = orderedItems.Skip(batchIdx * batchSize).Take(batchSize).ToList();
+                        bool includeBriefing = (batchIdx == 0);
+
+                        tasks.Add(Task.Run(async () =>
+                        {
+                            await sem.WaitAsync().ConfigureAwait(false);
+                            try
+                            {
+                                var res = await DiagnoseBatchWithGeminiAsync(batch, marketIntel, apiKey, includeBriefing).ConfigureAwait(false);
+                                batchResults[batchIdx] = (res.Ok, res.ModelUsed, res.Error, res.Briefing, res.Diagnoses, batch);
+                            }
+                            finally
+                            {
+                                sem.Release();
+                            }
+                        }));
+                    }
+                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                }
 
                 var allDiagnoses = new List<StockRiskDiagnosis>();
                 MarketBriefing primaryBriefing = null;
@@ -118,11 +146,7 @@ namespace GateHelper.StockAdvisor.Services
 
                 for (int b = 0; b < totalBatches; b++)
                 {
-                    var batch = orderedItems.Skip(b * batchSize).Take(batchSize).ToList();
-                    bool includeBriefing = (b == 0);
-
-                    var (ok, modelName, errMsg, briefing, batchDiags) =
-                        await DiagnoseBatchWithGeminiAsync(batch, marketIntel, apiKey, includeBriefing).ConfigureAwait(false);
+                    var (ok, modelName, errMsg, briefing, batchDiags, batch) = batchResults[b];
 
                     if (!ok)
                     {
@@ -135,7 +159,7 @@ namespace GateHelper.StockAdvisor.Services
                     }
 
                     if (string.IsNullOrEmpty(usedModel)) usedModel = modelName;
-                    if (includeBriefing && briefing != null) primaryBriefing = briefing;
+                    if (b == 0 && briefing != null) primaryBriefing = briefing;
                     allDiagnoses.AddRange(batchDiags);
 
                     // 응답에서 누락된 종목이 있으면 정량 룰로 안전 보완
@@ -211,6 +235,7 @@ namespace GateHelper.StockAdvisor.Services
             sbPrompt.AppendLine("※ 절대 원칙 1: 14일 RSI가 68 이상이면 '과열 주의: 추격매수 금지 및 눌림목 대기'를 권고하세요.");
             sbPrompt.AppendLine("※ 절대 원칙 2: 치명지뢰(3년적자·CB/BW·유상증자)가 있는 종목은 반드시 GroupA(매수금지/비중축소)로 분류하세요.");
             sbPrompt.AppendLine("※ 절대 원칙 3: 장기ETF는 단기 손절 대신 분할 적립·보유 관점으로 조언하세요.");
+            sbPrompt.AppendLine($"※ 절대 원칙 4: 위 {batch.Count}개 종목을 단 하나도 누락하지 말고 모두 diagnoses 배열에 포함하세요. reason은 핵심 1문장으로 간결하게 작성하세요.");
             sbPrompt.AppendLine("※ 서식 규칙: JSON 문자열 내부에 큰따옴표(\")와 줄바꿈을 넣지 말고 작은따옴표(')를 사용하세요.");
             sbPrompt.AppendLine("{");
             if (includeBriefing)
@@ -229,24 +254,12 @@ namespace GateHelper.StockAdvisor.Services
             sbPrompt.AppendLine("      \"group\": \"GroupA\" | \"GroupB\" | \"GroupC\",");
             sbPrompt.AppendLine("      \"action\": \"구체적 실행 권고\",");
             sbPrompt.AppendLine("      \"targetCutPrice\": 손절가숫자,");
-            sbPrompt.AppendLine("      \"reason\": \"핵심 근거 1~2문장\"");
+            sbPrompt.AppendLine("      \"reason\": \"핵심 근거 1문장\"");
             sbPrompt.AppendLine("    }");
             sbPrompt.AppendLine("  ]");
             sbPrompt.AppendLine("}");
 
-            string requestBody = JsonConvert.SerializeObject(new
-            {
-                contents = new[]
-                {
-                    new { parts = new[] { new { text = sbPrompt.ToString() } } }
-                },
-                generationConfig = new
-                {
-                    temperature = 0.2,
-                    maxOutputTokens = 8192,
-                    responseMimeType = "application/json"
-                }
-            });
+            string promptText = sbPrompt.ToString();
 
             var preferred = UserPreferredModel;
             var modelsToTry = new List<string> { preferred };
@@ -258,12 +271,37 @@ namespace GateHelper.StockAdvisor.Services
 
             string rawText = string.Empty;
             string succeededModel = string.Empty;
-            string lastErrorStatus = string.Empty;
+            var errorLogs = new List<string>();
 
             foreach (var modelName in modelsToTry)
             {
                 try
                 {
+                    // Gemini 2.5 Flash/Flash-Lite는 기본 Thinking(장시간 추론)을 0으로 꺼서 3~5초 내 고속 JSON 응답 보장 (타임아웃 원천 차단)
+                    bool disableThinking = modelName.IndexOf("2.5-flash", StringComparison.OrdinalIgnoreCase) >= 0;
+                    string requestBody = disableThinking
+                        ? JsonConvert.SerializeObject(new
+                        {
+                            contents = new[] { new { parts = new[] { new { text = promptText } } } },
+                            generationConfig = new
+                            {
+                                temperature = 0.2,
+                                maxOutputTokens = 8192,
+                                responseMimeType = "application/json",
+                                thinkingConfig = new { thinkingBudget = 0 }
+                            }
+                        })
+                        : JsonConvert.SerializeObject(new
+                        {
+                            contents = new[] { new { parts = new[] { new { text = promptText } } } },
+                            generationConfig = new
+                            {
+                                temperature = 0.2,
+                                maxOutputTokens = 8192,
+                                responseMimeType = "application/json"
+                            }
+                        });
+
                     string apiUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={apiKey}";
                     using (var content = new StringContent(requestBody, Encoding.UTF8, "application/json"))
                     {
@@ -271,7 +309,7 @@ namespace GateHelper.StockAdvisor.Services
                         if (!response.IsSuccessStatusCode)
                         {
                             int statusCode = (int)response.StatusCode;
-                            lastErrorStatus = $"{modelName}:HTTP {statusCode}";
+                            errorLogs.Add($"{modelName}:HTTP {statusCode}");
                             if (statusCode == 429)
                             {
                                 await Task.Delay(1500).ConfigureAwait(false);
@@ -293,14 +331,15 @@ namespace GateHelper.StockAdvisor.Services
                 }
                 catch (Exception loopEx)
                 {
-                    lastErrorStatus = $"{modelName}:{loopEx.GetType().Name}";
+                    errorLogs.Add($"{modelName}:{loopEx.GetType().Name}");
                     continue;
                 }
             }
 
             if (string.IsNullOrWhiteSpace(rawText))
             {
-                return (false, string.Empty, lastErrorStatus, null, new List<StockRiskDiagnosis>());
+                string summaryErr = errorLogs.Count > 0 ? string.Join(" / ", errorLogs.Take(2)) : "응답 없음";
+                return (false, string.Empty, summaryErr, null, new List<StockRiskDiagnosis>());
             }
 
             rawText = rawText.Trim();

@@ -82,189 +82,199 @@ namespace GateHelper.StockAdvisor
         {
             var snapshot = _portfolio.Items.ToList();
             var tasks = new List<Task>();
-            foreach (var item in snapshot)
+            // [동시 연결 제한 인터락] 70+ 종목 동시 200+ HTTP 폭주로 인한 네이버 8초 타임아웃 및 지지선/손절가 0원 덮어쓰기 원천 차단
+            using (var throttler = new System.Threading.SemaphoreSlim(10))
             {
-                tasks.Add(Task.Run(async () =>
+                foreach (var item in snapshot)
                 {
-                    try
+                    tasks.Add(Task.Run(async () =>
                     {
-                        var priceDto = await NaverStockPriceService.FetchPriceAsync(item.StockCode);
-                        if (priceDto.IsSuccess)
+                        await throttler.WaitAsync().ConfigureAwait(false);
+                        try
                         {
-                            item.IsPriceScrapeSuccess = true;
-                            item.ScrapeErrorMessage = string.Empty;
-                            item.LastScrapedTime = priceDto.ScrapedAt;
-                            item.CurrentPrice = priceDto.CurrentPrice;
-                            item.ChangeRate = priceDto.ChangeRate;
-                            item.ChangePrice = priceDto.ChangePrice;
-                            if (!string.IsNullOrWhiteSpace(priceDto.StockName))
+                            var priceDto = await NaverStockPriceService.FetchPriceAsync(item.StockCode);
+                            if (priceDto.IsSuccess)
                             {
-                                item.StockName = priceDto.StockName;
-                            }
-                        }
-                        else
-                        {
-                            item.IsPriceScrapeSuccess = false;
-                            item.ScrapeErrorMessage = priceDto.ErrorMessage;
-                        }
-
-                        // 팩트 기술 지표, 수급 및 지뢰 탐지 병렬 비동기 수집
-                        var indTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(item.StockCode, item.CurrentPrice);
-                        var intelTask = StockIntelligenceService.AnalyzeAsync(item.StockCode);
-                        await Task.WhenAll(indTask, intelTask);
-
-                        var ind = indTask.Result;
-                        var intel = intelTask.Result;
-
-                        // [사용자 요청 1] 앱주문 설정(IsBrokerOrderSet)된 종목의 AI 권고 익절가/손절가 변동 감지 및 알림 (알림 거부 종목 제외)
-                        if (item.IsBrokerOrderSet && !item.IsWatchlist && !item.IsAlertMuted)
-                        {
-                            decimal oldTarget = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
-                            decimal newTarget = ind.RecommendedTargetPrice > 0 ? ind.RecommendedTargetPrice : ind.ResistancePrice;
-
-                            decimal oldStop = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : 0m);
-                            decimal newStop = ind.TargetStopPrice > 0 ? ind.TargetStopPrice : (ind.SupportPrice > 0 ? ind.SupportPrice * 0.97m : 0m);
-
-                            // [MTS 앱주문 타점 변동 알림 안정화 & 래칫(Ratchet) 상향 유지 필터]
-                            // 1. 단순 틱 노이즈/순간 펌핑(0.5%) 배제: 실질적인 1.5% 이상 유의미한 변동 시에만 알림
-                            // 2. 장중 핑퐁 방지: 한 번 목표가를 높여 잡았으면, 장중 일시적 몇백 원 하락으로 도로 깎아내리지 않고 고정 유지
-                            // (단, 지지선 붕괴 등 추세 훼손 시 또는 2.5% 이상 명백한 하향 조정 시에만 하향 정정 알림)
-                            bool isTargetSignificant = false;
-                            if (item.LastDiagnosedTargetPrice > 0 && newTarget > 0)
-                            {
-                                decimal diffRate = (newTarget - item.LastDiagnosedTargetPrice) / item.LastDiagnosedTargetPrice;
-                                // 상향 변경: 1.5% 이상 상승 시 즉시 알림
-                                if (diffRate >= 0.015m)
+                                item.IsPriceScrapeSuccess = true;
+                                item.ScrapeErrorMessage = string.Empty;
+                                item.LastScrapedTime = priceDto.ScrapedAt;
+                                item.CurrentPrice = priceDto.CurrentPrice;
+                                item.ChangeRate = priceDto.ChangeRate;
+                                item.ChangePrice = priceDto.ChangePrice;
+                                if (!string.IsNullOrWhiteSpace(priceDto.StockName))
                                 {
-                                    isTargetSignificant = true;
-                                }
-                                // 하향 변경: 장중 경계선 플리커링(161,500 <-> 168,000)을 막기 위해 2.5% 이상 확실한 하향일 때만 알림
-                                else if (diffRate <= -0.025m)
-                                {
-                                    isTargetSignificant = true;
+                                    item.StockName = priceDto.StockName;
                                 }
                             }
-
-                            if (isTargetSignificant)
+                            else
                             {
-                                decimal chgTarget = newTarget;
-                                decimal prevT = item.LastDiagnosedTargetPrice;
-                                StockHoldingItem alertItm = item;
-                                if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
+                                item.IsPriceScrapeSuccess = false;
+                                item.ScrapeErrorMessage = priceDto.ErrorMessage;
+                            }
+
+                            // 팩트 기술 지표, 수급 및 지뢰 탐지 병렬 비동기 수집
+                            var indTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(item.StockCode, item.CurrentPrice);
+                            var intelTask = StockIntelligenceService.AnalyzeAsync(item.StockCode);
+                            await Task.WhenAll(indTask, intelTask);
+
+                            var ind = indTask.Result;
+                            var intel = intelTask.Result;
+
+                            // [치명 버그 차단] 일봉/지표 수집이 일시적 타임아웃으로 실패(ind.IsSuccess == false)한 경우,
+                            // 기존에 정상 계산되어 있던 SupportPrice/TargetStopPrice를 0원으로 덮어쓰지 않고 안전 보존!
+                            if (ind.IsSuccess)
+                            {
+                                // [사용자 요청 1] 앱주문 설정(IsBrokerOrderSet)된 종목의 AI 권고 익절가/손절가 변동 감지 및 알림 (알림 거부 종목 제외)
+                                if (item.IsBrokerOrderSet && !item.IsWatchlist && !item.IsAlertMuted)
                                 {
-                                    this.BeginInvoke(new Action(() =>
+                                    decimal oldTarget = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
+                                    decimal newTarget = ind.RecommendedTargetPrice > 0 ? ind.RecommendedTargetPrice : ind.ResistancePrice;
+
+                                    decimal oldStop = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : 0m);
+                                    decimal newStop = ind.TargetStopPrice > 0 ? ind.TargetStopPrice : (ind.SupportPrice > 0 ? ind.SupportPrice * 0.97m : 0m);
+
+                                    // [MTS 앱주문 타점 변동 알림 안정화 & 래칫(Ratchet) 상향 유지 필터]
+                                    bool isTargetSignificant = false;
+                                    if (item.LastDiagnosedTargetPrice > 0 && newTarget > 0)
                                     {
-                                        StockToastNotification.ShowAlert(
-                                            alertItm.StockName,
-                                            alertItm.StockCode,
-                                            alertItm.CurrentPrice,
-                                            chgTarget,
-                                            alertItm.ChangeRate,
-                                            ToastAlertType.TargetChanged,
-                                            onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
-                                            message: $"[{alertItm.StockName}] AI 익절가 변경: {prevT:N0}원 ➔ {chgTarget:N0}원 (MTS 정정 권고)"
-                                        );
-                                    }));
-                                }
-                                item.LastDiagnosedTargetPrice = newTarget;
-                            }
-                            else if (item.LastDiagnosedTargetPrice <= 0)
-                            {
-                                item.LastDiagnosedTargetPrice = newTarget;
-                            }
+                                        decimal diffRate = (newTarget - item.LastDiagnosedTargetPrice) / item.LastDiagnosedTargetPrice;
+                                        if (diffRate >= 0.015m)
+                                        {
+                                            isTargetSignificant = true;
+                                        }
+                                        else if (diffRate <= -0.025m)
+                                        {
+                                            isTargetSignificant = true;
+                                        }
+                                    }
 
-                            if (!item.IsLongTermEtf && item.LastDiagnosedStopPrice > 0 && newStop > 0 && Math.Abs(newStop - item.LastDiagnosedStopPrice) / item.LastDiagnosedStopPrice >= 0.015m)
-                            {
-                                decimal chgStop = newStop;
-                                decimal prevS = item.LastDiagnosedStopPrice;
-                                StockHoldingItem alertItm = item;
-                                if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
-                                {
-                                    this.BeginInvoke(new Action(() =>
+                                    if (isTargetSignificant)
                                     {
-                                        StockToastNotification.ShowAlert(
-                                            alertItm.StockName,
-                                            alertItm.StockCode,
-                                            alertItm.CurrentPrice,
-                                            chgStop,
-                                            alertItm.ChangeRate,
-                                            ToastAlertType.StopChanged,
-                                            onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
-                                            message: $"[{alertItm.StockName}] AI 손절가 변경: {prevS:N0}원 ➔ {chgStop:N0}원 (MTS 정정 권고)"
-                                        );
-                                    }));
+                                        decimal chgTarget = newTarget;
+                                        decimal prevT = item.LastDiagnosedTargetPrice;
+                                        StockHoldingItem alertItm = item;
+                                        if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
+                                        {
+                                            this.BeginInvoke(new Action(() =>
+                                            {
+                                                StockToastNotification.ShowAlert(
+                                                    alertItm.StockName,
+                                                    alertItm.StockCode,
+                                                    alertItm.CurrentPrice,
+                                                    chgTarget,
+                                                    alertItm.ChangeRate,
+                                                    ToastAlertType.TargetChanged,
+                                                    onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
+                                                    message: $"[{alertItm.StockName}] AI 익절가 변경: {prevT:N0}원 ➔ {chgTarget:N0}원 (MTS 정정 권고)"
+                                                );
+                                            }));
+                                        }
+                                        item.LastDiagnosedTargetPrice = newTarget;
+                                    }
+                                    else if (item.LastDiagnosedTargetPrice <= 0)
+                                    {
+                                        item.LastDiagnosedTargetPrice = newTarget;
+                                    }
+
+                                    if (!item.IsLongTermEtf && item.LastDiagnosedStopPrice > 0 && newStop > 0 && Math.Abs(newStop - item.LastDiagnosedStopPrice) / item.LastDiagnosedStopPrice >= 0.015m)
+                                    {
+                                        decimal chgStop = newStop;
+                                        decimal prevS = item.LastDiagnosedStopPrice;
+                                        StockHoldingItem alertItm = item;
+                                        if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
+                                        {
+                                            this.BeginInvoke(new Action(() =>
+                                            {
+                                                StockToastNotification.ShowAlert(
+                                                    alertItm.StockName,
+                                                    alertItm.StockCode,
+                                                    alertItm.CurrentPrice,
+                                                    chgStop,
+                                                    alertItm.ChangeRate,
+                                                    ToastAlertType.StopChanged,
+                                                    onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
+                                                    message: $"[{alertItm.StockName}] AI 손절가 변경: {prevS:N0}원 ➔ {chgStop:N0}원 (MTS 정정 권고)"
+                                                );
+                                            }));
+                                        }
+                                        item.LastDiagnosedStopPrice = newStop;
+                                    }
+                                    else if (item.LastDiagnosedStopPrice <= 0)
+                                    {
+                                        item.LastDiagnosedStopPrice = newStop;
+                                    }
                                 }
-                                item.LastDiagnosedStopPrice = newStop;
+
+                                item.Rsi = ind.Rsi;
+                                item.VolumeRatio = ind.VolumeRatio;
+                                item.SupportPrice = ind.SupportPrice;
+                                item.ResistancePrice = ind.ResistancePrice;
+                                item.DownsideRiskPercent = ind.DownsideRiskPercent;
+                                item.ChartScore = ind.ChartScore;
+                                item.RiskScore = ind.RiskScore;
+                                item.TimingBadge = ind.TimingBadge;
+                                item.TimingWarning = ind.TimingWarning;
+                                item.RecentCandles = ind.Candles;
+                                item.RecommendedBuyPrice = ind.RecommendedBuyPrice;
+                                item.SecondaryBuyPrice = ind.SecondaryBuyPrice;
+                                item.TargetStopPrice = ind.TargetStopPrice;
+                                item.EntryTimingBadge = ind.EntryTimingBadge;
+                                item.EntryTimingGuide = ind.EntryTimingGuide;
+                                item.RecommendedTargetPrice = ind.RecommendedTargetPrice;
+                                item.SecondaryTargetPrice = ind.SecondaryTargetPrice;
+                                item.ExitTimingBadge = ind.ExitTimingBadge;
+                                item.ExitTimingGuide = ind.ExitTimingGuide;
+
+                                // 비보유 종목이거나 초기 상태일 때도 기준 가격 추적 동기화
+                                if (item.LastDiagnosedTargetPrice <= 0) item.LastDiagnosedTargetPrice = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
+                                if (item.LastDiagnosedStopPrice <= 0) item.LastDiagnosedStopPrice = item.TargetStopPrice;
                             }
-                            else if (item.LastDiagnosedStopPrice <= 0)
+
+                            // 수급 및 지뢰 탐지 지표 반영
+                            item.MajorSupplyBadge = intel.SupplyBadge;
+                            item.MajorSupplyDetail = intel.SupplyDetail;
+                            item.LandmineBadge = intel.LandmineBadge;
+                            item.LandmineDetail = intel.LandmineDetail;
+                            item.HasCriticalLandmine = intel.HasCriticalLandmine;
+                            item.DebtRatio = intel.DebtRatio;
+                            item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
+
+                            // 4대 정통 퀀트 팩터 단일 산출기 적용 (지표 수집 성공 시 또는 최초 미산출 시에만 갱신)
+                            if (ind.IsSuccess || item.FinalScore <= 0)
                             {
-                                item.LastDiagnosedStopPrice = newStop;
+                                int preservedAiNewsScore = 0;
+                                if (item.LastDiagnosis != null &&
+                                    !item.LastDiagnosis.IsFallbackRule &&
+                                    item.LastDiagnosis.NewsScore > 0 &&
+                                    (DateTime.Now - item.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0)
+                                {
+                                    preservedAiNewsScore = item.LastDiagnosis.NewsScore;
+                                }
+
+                                var unifiedScore = StockIntelligenceService.CalculateUnifiedScores(
+                                    ind,
+                                    intel,
+                                    preservedAiNewsScore);
+
+                                item.ChartScore = unifiedScore.ChartScore;
+                                item.SupplyFinanceScore = unifiedScore.SupplyFinanceScore;
+                                item.NewsScore = unifiedScore.NewsScore;
+                                item.RiskScore = unifiedScore.RiskScore;
+                                item.FinalScore = unifiedScore.FinalScore;
                             }
                         }
-
-                        item.Rsi = ind.Rsi;
-                        item.VolumeRatio = ind.VolumeRatio;
-                        item.SupportPrice = ind.SupportPrice;
-                        item.ResistancePrice = ind.ResistancePrice;
-                        item.DownsideRiskPercent = ind.DownsideRiskPercent;
-                        item.ChartScore = ind.ChartScore;
-                        item.RiskScore = ind.RiskScore;
-                        item.TimingBadge = ind.TimingBadge;
-                        item.TimingWarning = ind.TimingWarning;
-                        item.RecentCandles = ind.Candles;
-                        item.RecommendedBuyPrice = ind.RecommendedBuyPrice;
-                        item.SecondaryBuyPrice = ind.SecondaryBuyPrice;
-                        item.TargetStopPrice = ind.TargetStopPrice;
-                        item.EntryTimingBadge = ind.EntryTimingBadge;
-                        item.EntryTimingGuide = ind.EntryTimingGuide;
-                        item.RecommendedTargetPrice = ind.RecommendedTargetPrice;
-                        item.SecondaryTargetPrice = ind.SecondaryTargetPrice;
-                        item.ExitTimingBadge = ind.ExitTimingBadge;
-                        item.ExitTimingGuide = ind.ExitTimingGuide;
-
-                        // 비보유 종목이거나 초기 상태일 때도 기준 가격 추적 동기화
-                        if (item.LastDiagnosedTargetPrice <= 0) item.LastDiagnosedTargetPrice = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
-                        if (item.LastDiagnosedStopPrice <= 0) item.LastDiagnosedStopPrice = item.TargetStopPrice;
-
-                        // 수급 및 지뢰 탐지 지표 반영
-                        item.MajorSupplyBadge = intel.SupplyBadge;
-                        item.MajorSupplyDetail = intel.SupplyDetail;
-                        item.LandmineBadge = intel.LandmineBadge;
-                        item.LandmineDetail = intel.LandmineDetail;
-                        item.HasCriticalLandmine = intel.HasCriticalLandmine;
-                        item.DebtRatio = intel.DebtRatio;
-                        item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
-
-                        // 4대 정통 퀀트 팩터 단일 산출기 적용
-                        // [AI 진단 뉴스 점수 보존] 최근 24시간 내 실제 Gemini AI 진단(폴백 제외)이 있으면 그 NewsScore를 유지하여
-                        // 5분 주기 시세 갱신이 AI 호재/악재 진단을 5점 중립으로 덮어쓰는 데이터 유실 방지
-                        int preservedAiNewsScore = 0;
-                        if (item.LastDiagnosis != null &&
-                            !item.LastDiagnosis.IsFallbackRule &&
-                            item.LastDiagnosis.NewsScore > 0 &&
-                            (DateTime.Now - item.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0)
+                        catch (Exception ex)
                         {
-                            preservedAiNewsScore = item.LastDiagnosis.NewsScore;
+                            LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.RefreshPricesInternalAsync item loop");
                         }
-
-                        var unifiedScore = StockIntelligenceService.CalculateUnifiedScores(
-                            ind,
-                            intel,
-                            preservedAiNewsScore);
-
-                        item.ChartScore = unifiedScore.ChartScore;
-                        item.SupplyFinanceScore = unifiedScore.SupplyFinanceScore;
-                        item.NewsScore = unifiedScore.NewsScore;
-                        item.RiskScore = unifiedScore.RiskScore;
-                        item.FinalScore = unifiedScore.FinalScore;
-                    }
-                    catch (Exception ex)
-                    {
-                        LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.RefreshPricesInternalAsync item loop");
-                    }
-                }));
+                        finally
+                        {
+                            throttler.Release();
+                        }
+                    }));
+                }
+                await Task.WhenAll(tasks);
             }
-            await Task.WhenAll(tasks);
             await RefreshEarningsScheduleAsync();
         }
 
@@ -806,13 +816,14 @@ namespace GateHelper.StockAdvisor
                         }
                     }
 
-                    // (2) 손절가 계산 (TechnicalIndicatorService에서 산출된 단일 손절가 SSOT 적용)
+                    // (2) 손절가 계산 (TechnicalIndicatorService에서 산출된 단일 손절가 SSOT 적용 — 평단가*0.93 왜곡 폴백 제거)
                     decimal stopPrice = item.TargetStopPrice > 0
                         ? item.TargetStopPrice
-                        : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : (item.BuyPrice > 0 ? item.BuyPrice * 0.93m : 0m));
+                        : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : 0m);
                     stopPrice = Math.Round(stopPrice, 0);
 
-                    if (!item.IsLongTermEtf && stopPrice > 0)
+                    // [이상 손절가 오발령 방지] 손절가가 현재가의 135%를 초과하는 비정상 수치(액면분할/통신오류 등)이면 알람 차단
+                    if (!item.IsLongTermEtf && stopPrice > 0 && stopPrice <= item.CurrentPrice * 1.35m)
                     {
                         // 2-A. [사용자 요청 2] 손절가 1.5% 이내 접근 임박 사전 경보
                         decimal stopNearThreshold = stopPrice * 1.015m; // 손절선 +1.5% 이내 접근
