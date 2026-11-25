@@ -133,6 +133,25 @@ namespace GateHelper.StockAdvisor.Services
                 for (int i = 0; i < count60; i++) sum60 += candles[i].Close;
                 result.Ma60 = count60 > 0 ? Math.Round(sum60 / count60, 2) : 0m;
 
+                // [우상향 정배열 동적 지지선 보정]
+                // 현재가 > 20일선 > 60일선(및 5일선 > 20일선)의 건강한 정배열 상승 추세 주도주는
+                // 이미 멀어진 20일 최저가 대신 20일 이동평균선(MA20)을 동적 지지선으로 인정하여
+                // 손익비(RiskScore) 왜곡 감점을 방지하고 수익 보호형 트레일링 손절선(MA20 -3%)을 제공합니다.
+                bool isHealthyUptrend = currentPrice > 0m &&
+                                        result.Ma20 > 0m &&
+                                        currentPrice > result.Ma20 &&
+                                        result.Ma5 > result.Ma20 &&
+                                        (result.Ma60 <= 0m || result.Ma20 >= result.Ma60);
+                if (isHealthyUptrend && result.Ma20 > result.SupportPrice)
+                {
+                    decimal dynamicSupport = Math.Min(Math.Round(result.Ma20, 0), Math.Round(currentPrice * 0.99m, 0));
+                    if (dynamicSupport > result.SupportPrice)
+                    {
+                        result.SupportPrice = dynamicSupport;
+                        result.DownsideRiskPercent = Math.Round((currentPrice - result.SupportPrice) / currentPrice * 100m, 1);
+                    }
+                }
+
                 // 3. 거래량 급증률 (당일 vs 직전 5영업일 평균)
                 if (candles.Count >= 2 && candles[0].Volume > 0)
                 {

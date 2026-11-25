@@ -367,12 +367,12 @@ namespace GateHelper.StockAdvisor.Models
                     info.Type = ActionVerdictType.BuyEntry;
                     if (isHeld)
                     {
-                        // [보유 종목 추가 매수(불타기/추매) 철벽 인터락]
+                        // [보유 종목 추가 매수(불타기/추매) 인터락]
                         // 1. RSI 58 이상 과열 진입 구간: 추가 매수 금지, 기존 물량만 수익 극대화 홀딩
-                        // 2. 타이밍 안전벨트가 '눌림목 대기'이거나 현재가가 권고 매수가보다 2% 이상 높을 때:
-                        //    이미 수익 중이거나 주가가 위로 튀어있는 상태에서 평단을 높이는 불타기를 막고 [관망]으로 유지
-                        bool isHeldWaitingPullback = (item.RecommendedBuyPrice > 0 && item.CurrentPrice > item.RecommendedBuyPrice * 1.02m) ||
-                                                     (item.TimingBadge != null && (item.TimingBadge.Contains("눌림목 대기") || item.TimingBadge.Contains("과열")));
+                        // 2. 현재가가 권고 매수가보다 3.5% 이상 높을 때: 평단을 높이는 불타기를 막고 [관망] 유지
+                        bool isHeldWaitingPullback = (item.RecommendedBuyPrice > 0 && item.CurrentPrice > item.RecommendedBuyPrice * 1.035m) ||
+                                                     (item.RecommendedBuyPrice <= 0 && item.TimingBadge != null && item.TimingBadge.Contains("눌림목 대기")) ||
+                                                     (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
 
                         if (item.Rsi >= 58.0m)
                         {
@@ -416,10 +416,11 @@ namespace GateHelper.StockAdvisor.Models
                     else
                     {
                         // [관심 종목 진입 타점 인터락]
-                        // 우량주(isBuy)라도 현재가가 권고 매수가보다 2.0% 이상 높거나 타이밍 안전벨트가 '눌림목 대기/과열'이면
+                        // 우량주(isBuy)라도 현재가가 권고 매수가보다 3.5% 이상 높으면(골든 눌림목 +3.5% 기준 통일)
                         // 시장가 추격 매수 방지를 위해 최종 액션을 '관망'으로 전환하고 눌림목 안착 대기 유도
-                        bool isWaitingPullback = (item.RecommendedBuyPrice > 0 && item.CurrentPrice > item.RecommendedBuyPrice * 1.02m) ||
-                                                 (item.TimingBadge != null && (item.TimingBadge.Contains("눌림목 대기") || item.TimingBadge.Contains("과열")));
+                        bool isWaitingPullback = (item.RecommendedBuyPrice > 0 && item.CurrentPrice > item.RecommendedBuyPrice * 1.035m) ||
+                                                 (item.RecommendedBuyPrice <= 0 && item.TimingBadge != null && item.TimingBadge.Contains("눌림목 대기")) ||
+                                                 (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
 
                         if (isWaitingPullback)
                         {
