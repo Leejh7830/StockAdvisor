@@ -1057,7 +1057,8 @@ namespace GateHelper.StockAdvisor
                 if ((_filterMode == StockFilterMode.HoldingOnly && matchedItem.IsWatchlist) ||
                     (_filterMode == StockFilterMode.WatchlistOnly && !matchedItem.IsWatchlist) ||
                     (_filterMode == StockFilterMode.BuyRecommendedOnly && !StockVerdictHelper.Evaluate(matchedItem).CanBuy) ||
-                    (_filterMode == StockFilterMode.BrokerUnsetOnly && (matchedItem.IsWatchlist || matchedItem.IsBrokerOrderSet)))
+                    (_filterMode == StockFilterMode.BrokerUnsetOnly && (matchedItem.IsWatchlist || matchedItem.IsBrokerOrderSet)) ||
+                    (_filterMode == StockFilterMode.PlungeOnly && (!matchedItem.IsPriceScrapeSuccess || matchedItem.ChangeRate > -4.0m)))
                 {
                     SetFilterMode(StockFilterMode.All);
                 }

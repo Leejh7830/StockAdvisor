@@ -47,6 +47,7 @@ namespace GateHelper.StockAdvisor
             int orderSetCount = 0;
             int buyRecCount = 0;
             int brokerUnsetCount = 0;
+            int plungeCount = 0;
             foreach (var item in _portfolio.Items)
             {
                 if (item.IsBrokerOrderSet) orderSetCount++;
@@ -59,6 +60,7 @@ namespace GateHelper.StockAdvisor
                     totalBuy += item.TotalBuyAmount;
                 }
                 if (!item.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(item.StockName) && StockVerdictHelper.Evaluate(item).CanBuy) buyRecCount++;
+                if (item.IsPriceScrapeSuccess && item.ChangeRate <= -4.0m) plungeCount++;
             }
             foreach (var item in _portfolio.Items)
             {
@@ -71,6 +73,7 @@ namespace GateHelper.StockAdvisor
             if (_btnFilterWatchlist != null) _btnFilterWatchlist.Text = $"★ 관심 ({watchlistCount})";
             if (_btnFilterBuyOnly != null) _btnFilterBuyOnly.Text = $"🟢 매수추천 ({buyRecCount})";
             if (_btnFilterUnsetOnly != null) _btnFilterUnsetOnly.Text = $"⚠ 앱미설정 ({brokerUnsetCount})";
+            if (_btnFilterPlungeOnly != null) _btnFilterPlungeOnly.Text = $"🔻 급락 ({plungeCount})";
             if (_lblFilterSummary != null) _lblFilterSummary.Text = $"보유 {holdingCount}종목 | 관심 {watchlistCount}종목 | 앱 주문설정 {orderSetCount}건";
             UpdateFilterButtonStyles();
 
@@ -94,6 +97,7 @@ namespace GateHelper.StockAdvisor
                     if (_filterMode == StockFilterMode.HoldingOnly && item.IsWatchlist) continue;
                     if (_filterMode == StockFilterMode.WatchlistOnly && !item.IsWatchlist) continue;
                     if (_filterMode == StockFilterMode.BrokerUnsetOnly && (item.IsWatchlist || item.IsBrokerOrderSet)) continue;
+                    if (_filterMode == StockFilterMode.PlungeOnly && (!item.IsPriceScrapeSuccess || item.ChangeRate > -4.0m)) continue;
 
                     // AI 참모 최종 결론 및 행동 판정 평가
                     StockVerdictInfo verdict = StockVerdictHelper.Evaluate(item);
@@ -304,12 +308,20 @@ namespace GateHelper.StockAdvisor
             UpdateButtonTabStyle(_btnFilterWatchlist, StockFilterMode.WatchlistOnly);
             UpdateButtonTabStyle(_btnFilterBuyOnly, StockFilterMode.BuyRecommendedOnly);
             UpdateButtonTabStyle(_btnFilterUnsetOnly, StockFilterMode.BrokerUnsetOnly);
+            UpdateButtonTabStyle(_btnFilterPlungeOnly, StockFilterMode.PlungeOnly);
         }
 
         private void UpdateButtonTabStyle(Button btn, StockFilterMode mode)
         {
             if (btn == null) return;
             bool active = _filterMode == mode;
+            if (mode == StockFilterMode.PlungeOnly && active)
+            {
+                btn.BackColor = Color.FromArgb(62, 22, 32);
+                btn.ForeColor = Color.FromArgb(255, 110, 120);
+                btn.FlatAppearance.BorderColor = Color.FromArgb(255, 95, 110);
+                return;
+            }
             btn.BackColor = active ? Color.FromArgb(18, 52, 74) : Color.FromArgb(24, 28, 38);
             btn.ForeColor = active ? Color.FromArgb(0, 216, 255) : Color.FromArgb(140, 160, 185);
             btn.FlatAppearance.BorderColor = active ? Color.FromArgb(0, 216, 255) : Color.FromArgb(42, 54, 72);

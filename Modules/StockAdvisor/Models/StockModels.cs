@@ -207,7 +207,8 @@ namespace GateHelper.StockAdvisor.Models
         HoldingOnly,        // 보유 종목 (수량 > 0)
         WatchlistOnly,      // 🎯 관심 종목 (수량 == 0, 매수 타점 대기)
         BuyRecommendedOnly, // 🟢 지금 매수추천 종목만 (CanBuy == true)
-        BrokerUnsetOnly     // ⚠ 보유 중 증권앱 주문 미설정 종목만
+        BrokerUnsetOnly,    // ⚠ 보유 중 증권앱 주문 미설정 종목만
+        PlungeOnly          // 🔻 당일 급락 종목만 (등락률 -4.0% 이하)
     }
 
     public enum OverallRiskLevel

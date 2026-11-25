@@ -48,6 +48,7 @@ namespace GateHelper.StockAdvisor
         private Button _btnFilterWatchlist;
         private Button _btnFilterBuyOnly;
         private Button _btnFilterUnsetOnly;
+        private Button _btnFilterPlungeOnly;
         private Label _lblFilterSummary;
         private StockFilterMode _filterMode = StockFilterMode.All;
         private ListView _lvStocks;

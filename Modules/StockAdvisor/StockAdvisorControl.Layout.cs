@@ -521,12 +521,14 @@ namespace GateHelper.StockAdvisor
             _btnFilterWatchlist = CreateFilterTabButton("★ 관심 (0)", StockFilterMode.WatchlistOnly);
             _btnFilterBuyOnly = CreateFilterTabButton("🟢 매수추천 (0)", StockFilterMode.BuyRecommendedOnly);
             _btnFilterUnsetOnly = CreateFilterTabButton("⚠ 앱미설정 (0)", StockFilterMode.BrokerUnsetOnly);
+            _btnFilterPlungeOnly = CreateFilterTabButton("🔻 급락 (0)", StockFilterMode.PlungeOnly);
 
             flpFilter.Controls.Add(_btnFilterAll);
             flpFilter.Controls.Add(_btnFilterHolding);
             flpFilter.Controls.Add(_btnFilterWatchlist);
             flpFilter.Controls.Add(_btnFilterBuyOnly);
             flpFilter.Controls.Add(_btnFilterUnsetOnly);
+            flpFilter.Controls.Add(_btnFilterPlungeOnly);
 
             _lblFilterSummary = new Label
             {
