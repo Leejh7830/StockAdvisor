@@ -320,6 +320,17 @@ namespace GateHelper.StockAdvisor
                         var matched = _portfolio.Items.Find(x => x.StockCode.TrimStart('0') == itemDiag.StockCode.TrimStart('0'));
                         if (matched != null)
                         {
+                            // [429/503 폴백 보호 인터락] API 한도 초과·통신 실패로 폴백이 발생했더라도,
+                            // 최근 24시간 내에 정상 수집해 둔 실제 Gemini AI 진단이 이미 있다면 덮어쓰지 않고 보존!
+                            // (실패 한 번으로 기존 AI 뉴스 점수 및 매수추천 판정이 흔들리는 현상 원천 차단)
+                            bool hasFreshRealAiDiag = matched.LastDiagnosis != null &&
+                                                      !matched.LastDiagnosis.IsFallbackRule &&
+                                                      (DateTime.Now - matched.LastDiagnosis.DiagnosedAt).TotalHours <= 24.0;
+                            if (itemDiag.IsFallbackRule && hasFreshRealAiDiag)
+                            {
+                                continue;
+                            }
+
                             matched.LastDiagnosis = itemDiag;
                             matched.NewsScore = itemDiag.NewsScore;
                             matched.FinalScore = itemDiag.FinalScore;
