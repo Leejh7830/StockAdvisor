@@ -281,21 +281,40 @@ namespace GateHelper.StockAdvisor
                 Height = 84
             };
 
-            _lblTimingGuide = new Label
+            _pnlTimingGuideScroll = new Panel
             {
-                Text = "[타이밍 지침]\n진단 대기 중",
-                Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
-                ForeColor = Color.FromArgb(255, 220, 100),
                 BackColor = Color.FromArgb(36, 32, 24),
                 BorderStyle = BorderStyle.FixedSingle,
                 Dock = DockStyle.Fill,
-                Padding = new Padding(10),
-                Margin = new Padding(0, 6, 0, 0),
+                AutoScroll = true,
+                Padding = new Padding(8),
+                Margin = new Padding(0, 6, 0, 0)
+            };
+
+            _lblTimingGuide = new Label
+            {
+                Text = "[타이밍 지침]\n진단 대기 중",
+                Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(255, 220, 100),
+                BackColor = Color.FromArgb(36, 32, 24),
+                BorderStyle = BorderStyle.None,
+                AutoSize = true,
+                Location = new Point(8, 8),
+                MaximumSize = new Size(280, 0),
                 TextAlign = ContentAlignment.TopLeft
             };
 
+            _pnlTimingGuideScroll.Resize += (s, e) =>
+            {
+                if (_lblTimingGuide != null && !_lblTimingGuide.IsDisposed)
+                {
+                    _lblTimingGuide.MaximumSize = new Size(Math.Max(180, _pnlTimingGuideScroll.ClientSize.Width - 24), 0);
+                }
+            };
+            _pnlTimingGuideScroll.Controls.Add(_lblTimingGuide);
+
             // 도킹 역순: 맨 위 타이틀(lblCardTitle)을 가장 마지막에 Add
-            card.Controls.Add(_lblTimingGuide);
+            card.Controls.Add(_pnlTimingGuideScroll);
             card.Controls.Add(_lblTechnicalFacts);
             card.Controls.Add(_lblThreeScores);
             card.Controls.Add(_lblGradeBadge);

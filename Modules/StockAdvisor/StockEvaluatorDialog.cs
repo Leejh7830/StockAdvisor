@@ -33,6 +33,7 @@ namespace GateHelper.StockAdvisor
         private Label _lblGradeBadge;
         private Label _lblThreeScores;
         private Label _lblTechnicalFacts;
+        private Panel _pnlTimingGuideScroll;
         private Label _lblTimingGuide;
 
         // 중앙: 외인·기관 수급 & 재무·공시 지뢰 카드
@@ -295,6 +296,11 @@ namespace GateHelper.StockAdvisor
             _lblTimingGuide.Text = $"{verdict.TitleText}\n{verdict.GuideText}\n\n【 청산/방어 지침 : {tech.ExitTimingBadge} 】\n{exitGuide}{aiSection}";
             _lblTimingGuide.BackColor = verdict.BackColor;
             _lblTimingGuide.ForeColor = verdict.ForeColor;
+            if (_pnlTimingGuideScroll != null)
+            {
+                _pnlTimingGuideScroll.BackColor = verdict.BackColor;
+                _lblTimingGuide.MaximumSize = new Size(Math.Max(180, _pnlTimingGuideScroll.ClientSize.Width - 24), 0);
+            }
 
             // 카드 2 갱신
             var supInfo = SupplyHelper.GetSupplyInfo(intel.SupplyBadge);
