@@ -284,17 +284,20 @@ namespace GateHelper.StockAdvisor
             decimal upside1 = (price.CurrentPrice > 0 && tech.RecommendedTargetPrice > price.CurrentPrice)
                 ? ((tech.RecommendedTargetPrice - price.CurrentPrice) / price.CurrentPrice * 100m) : 0m;
 
+            // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드 + Gemini AI 단건 의견 통합)
+            StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
+
             decimal entryRef = tech.RecommendedBuyPrice > 0 ? tech.RecommendedBuyPrice : price.CurrentPrice;
-            var sizing = PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash);
+            string sizingLine = verdict.CanBuy
+                ? PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash).SummaryText
+                : "• 권장 수량: 0주 (매수 금지 종목)";
 
             _lblTechnicalFacts.Text = $"• 14일 RSI: {tech.Rsi:F1} | 5일 거래량: {tech.VolumeRatio:F0}%\n" +
                                        $"• 20일 지지선: {(tech.SupportPrice > 0 ? $"{tech.SupportPrice:N0}원" : "-")} (하방 -{tech.DownsideRiskPercent:F1}%)\n" +
                                        $"• 1차 매수가: {buyPriceStr}{secBuyStr} (방어선: {stopPriceStr})\n" +
                                        $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]\n" +
-                                       $"{sizing.SummaryText}";
+                                       $"{sizingLine}";
 
-            // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드 + Gemini AI 단건 의견 통합)
-            StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
             string exitGuide = !string.IsNullOrEmpty(tech.ExitTimingGuide) ? tech.ExitTimingGuide : tech.ExitTimingBadge;
             string aiSection = aiDiag != null
                 ? $"\n\n【 🤖 {aiDiag.DiagnosisSource} 】\n• {aiDiag.RecommendedAction}\n• {aiDiag.ReasonSummary}"
