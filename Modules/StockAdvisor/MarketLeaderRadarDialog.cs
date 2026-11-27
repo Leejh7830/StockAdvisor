@@ -29,12 +29,13 @@ namespace GateHelper.StockAdvisor
         private CheckBox _chkIncludeEtf;
         private CheckBox _chkMaxPrice;
         private TextBox _txtMaxPriceMan;
-        private static bool _savedUseMaxPrice = false;
-        private static string _savedMaxPriceManText = "30";
+        public static bool SavedExcludeEtf { get; set; } = true;
+        public static bool SavedUseMaxPrice { get; set; } = false;
+        public static string SavedMaxPriceManText { get; set; } = "30";
+        public static Action OnFilterOptionsChanged { get; set; }
         private ListView _lvRadar;
         private Label _lblGuideBanner;
         private Button _btnRefresh;
-        private Button _btnBulkAddAB;
         private Button _btnClose;
 
         private static readonly Font BoldFont = new Font("Segoe UI", 9.2f, FontStyle.Bold);
@@ -66,6 +67,7 @@ namespace GateHelper.StockAdvisor
                 this.ActiveControl = _btnClose;
                 await ScanRadarAsync(false);
             };
+            this.FormClosed += (s, e) => OnFilterOptionsChanged?.Invoke();
         }
 
         private void InitializeCustomUi()
@@ -154,13 +156,13 @@ namespace GateHelper.StockAdvisor
                 Text = "",
                 AutoSize = true,
                 Location = new Point(4, 6),
-                Checked = _savedUseMaxPrice,
+                Checked = SavedUseMaxPrice,
                 Cursor = Cursors.Hand
             };
 
             _txtMaxPriceMan = new TextBox
             {
-                Text = _savedMaxPriceManText,
+                Text = SavedMaxPriceManText,
                 Location = new Point(22, 3),
                 Size = new Size(44, 22),
                 TextAlign = HorizontalAlignment.Right,
@@ -191,14 +193,15 @@ namespace GateHelper.StockAdvisor
 
             _chkMaxPrice.CheckedChanged += (s, e) =>
             {
-                _savedUseMaxPrice = _chkMaxPrice.Checked;
+                SavedUseMaxPrice = _chkMaxPrice.Checked;
+                OnFilterOptionsChanged?.Invoke();
                 UpdateTabCounters();
                 RenderCurrentTabItems();
             };
             _txtMaxPriceMan.TextChanged += (s, e) =>
             {
-                _savedMaxPriceManText = _txtMaxPriceMan.Text.Trim();
-                if (!string.IsNullOrEmpty(_savedMaxPriceManText) && !_chkMaxPrice.Checked)
+                SavedMaxPriceManText = _txtMaxPriceMan.Text.Trim();
+                if (!string.IsNullOrEmpty(SavedMaxPriceManText) && !_chkMaxPrice.Checked)
                 {
                     _chkMaxPrice.Checked = true;
                     return;
@@ -214,11 +217,13 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.FromArgb(200, 220, 245),
                 Location = new Point(165, 5),
                 Size = new Size(115, 22),
-                Checked = false,
+                Checked = !SavedExcludeEtf,
                 Cursor = Cursors.Hand
             };
             _chkIncludeEtf.CheckedChanged += (s, e) =>
             {
+                SavedExcludeEtf = !_chkIncludeEtf.Checked;
+                OnFilterOptionsChanged?.Invoke();
                 UpdateTabCounters();
                 RenderCurrentTabItems();
             };
@@ -354,24 +359,8 @@ namespace GateHelper.StockAdvisor
             _btnRefresh.FlatAppearance.BorderColor = Color.FromArgb(50, 130, 200);
             _btnRefresh.Click += async (s, e) => await ScanRadarAsync(true);
 
-            _btnBulkAddAB = new Button
-            {
-                Text = "+ A·B등급 일괄 담기",
-                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
-                Size = new Size(148, 32),
-                Dock = DockStyle.Right,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(16, 52, 38),
-                ForeColor = Color.FromArgb(0, 230, 145),
-                Cursor = Cursors.Hand,
-                Margin = new Padding(0, 0, 8, 0)
-            };
-            _btnBulkAddAB.FlatAppearance.BorderColor = Color.FromArgb(0, 170, 110);
-            _btnBulkAddAB.Click += (s, e) => BulkAddABLeadersToWatchlist();
-
             // WinForms 도킹 순서: Right 버튼들 먼저 추가 후 Fill 레이블 추가
             pnlFooter.Controls.Add(_lblGuideBanner);
-            pnlFooter.Controls.Add(_btnBulkAddAB);
             pnlFooter.Controls.Add(_btnRefresh);
             pnlFooter.Controls.Add(_btnClose);
 
@@ -429,7 +418,7 @@ namespace GateHelper.StockAdvisor
             _btnRefresh.Enabled = false;
             _pbScan.Visible = true;
             _pbScan.Value = 10;
-            _lblStatus.Text = "코스피 100 + 코스닥 50 주도주 시세 및 기술적 퀀트 스캔 중...";
+            _lblStatus.Text = "코스피 100 + 코스닥 50 주도주 전 종목 시세 및 퀀트 정밀 스캔 중...";
 
             var prog = new Progress<int>(pct =>
             {
@@ -541,7 +530,7 @@ namespace GateHelper.StockAdvisor
                     break;
                 case RadarStrategyType.AllLeaders:
                 default:
-                    targets = basePool.Take(100);
+                    targets = basePool;
                     break;
             }
 
@@ -658,71 +647,6 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void BulkAddABLeadersToWatchlist()
-        {
-            if (_lvRadar == null || _lvRadar.Items.Count == 0)
-            {
-                ToastNotification.Show("현재 목록에 스캔된 주도주가 없습니다.", "일괄 담기", ToastIcon.Info);
-                return;
-            }
-
-            var targetLvis = new List<ListViewItem>();
-            foreach (ListViewItem lvi in _lvRadar.Items)
-            {
-                if (lvi.Tag is MarketLeaderItem itm &&
-                    !itm.IsAlreadyInPortfolio &&
-                    !itm.HasCriticalLandmine &&
-                    (itm.Grade == PositionGrade.A || itm.Grade == PositionGrade.B))
-                {
-                    targetLvis.Add(lvi);
-                }
-            }
-
-            if (targetLvis.Count == 0)
-            {
-                ToastNotification.Show("현재 화면에 새로 추가할 A·B등급(무지뢰) 주도주가 없습니다.", "일괄 담기", ToastIcon.Info);
-                return;
-            }
-
-            var previewNames = targetLvis
-                .Select(x => (x.Tag as MarketLeaderItem)?.StockName)
-                .Where(n => !string.IsNullOrEmpty(n))
-                .Take(8)
-                .ToList();
-            string preview = string.Join(", ", previewNames) + (targetLvis.Count > 8 ? $" 외 {targetLvis.Count - 8}종목" : "");
-
-            var confirm = MessageBox.Show(
-                $"현재 필터 조건에 표시된 미등록 A·B등급(무지뢰) 주도주 {targetLvis.Count}종목을 관심종목에 일괄 추가할까요?\n\n• 대상: {preview}",
-                "A·B등급 주도주 일괄 관심추가",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-
-            if (confirm != DialogResult.Yes) return;
-
-            int addedCount = 0;
-            foreach (var lvi in targetLvis)
-            {
-                var itm = lvi.Tag as MarketLeaderItem;
-                if (itm == null) continue;
-                try
-                {
-                    _onAddWatchlist?.Invoke(itm.StockCode, itm.StockName, itm.CurrentPrice);
-                    itm.IsAlreadyInPortfolio = true;
-                    _existingCodes.Add(itm.StockCode);
-                    lvi.SubItems[11].Text = "★ 등록됨";
-                    lvi.SubItems[11].ForeColor = Color.FromArgb(0, 216, 255);
-                    addedCount++;
-                }
-                catch { }
-            }
-
-            if (addedCount > 0)
-            {
-                _lblGuideBanner.Text = $"[완료] A·B등급 주도주 {addedCount}종목을 관심종목에 일괄 등록했습니다.";
-                ToastNotification.Show($"A·B등급 주도주 {addedCount}종목이 관심종목에 일괄 등록되었습니다.", "일괄 등록 완료", ToastIcon.Success);
-            }
-        }
-
         private void AddLeaderItemToWatchlist(ListViewItem lvi)
         {
             if (lvi == null) return;
@@ -739,7 +663,7 @@ namespace GateHelper.StockAdvisor
             {
                 _onAddWatchlist?.Invoke(itm.StockCode, itm.StockName, itm.CurrentPrice);
                 itm.IsAlreadyInPortfolio = true;
-                _existingCodes.Add(itm.StockCode);
+                _existingCodes.Add(itm.StockCode.TrimStart('0'));
 
                 lvi.SubItems[11].Text = "★ 등록됨";
                 lvi.SubItems[11].ForeColor = Color.FromArgb(0, 216, 255);

@@ -654,6 +654,11 @@ namespace GateHelper.StockAdvisor.Models
         // 하락장(공포 34.5℃ 미만) 방어 및 반등 재진입(35.5℃ 이상 회복) 시그널 추적
         public bool WasInFearMarket { get; set; } = false;
         public string LastReEntryAlertDate { get; set; } = string.Empty;
+
+        // 주도주 레이더 · 일괄관리 공통 필터 설정 (재실행 시 유지)
+        public bool RadarExcludeEtf { get; set; } = true;
+        public bool RadarUseMaxPrice { get; set; } = false;
+        public string RadarMaxPriceMan { get; set; } = "30";
     }
 
     public enum ToastAlertType

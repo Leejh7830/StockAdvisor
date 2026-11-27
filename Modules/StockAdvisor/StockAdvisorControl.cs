@@ -49,7 +49,9 @@ namespace GateHelper.StockAdvisor
         private Button _btnFilterBuyOnly;
         private Button _btnFilterUnsetOnly;
         private Button _btnFilterPlungeOnly;
-        private Button _btnCleanFGrade;
+        private Button _btnBulkManage;
+        private ToolStripDropDown _bulkManageDropDown;
+        private bool _isBulkAddingLeaders = false;
         private Label _lblFilterSummary;
         private StockFilterMode _filterMode = StockFilterMode.All;
         private ListView _lvStocks;
@@ -257,6 +259,12 @@ namespace GateHelper.StockAdvisor
                 _portfolio = new PortfolioData();
             }
 
+            // 저장된 주도주·일괄관리 공통 필터 복원 및 영구 저장 콜백 연결
+            MarketLeaderRadarDialog.SavedExcludeEtf = _portfolio.RadarExcludeEtf;
+            MarketLeaderRadarDialog.SavedUseMaxPrice = _portfolio.RadarUseMaxPrice;
+            MarketLeaderRadarDialog.SavedMaxPriceManText = string.IsNullOrWhiteSpace(_portfolio.RadarMaxPriceMan) ? "30" : _portfolio.RadarMaxPriceMan;
+            MarketLeaderRadarDialog.OnFilterOptionsChanged = PersistRadarFilterOptions;
+
             UpdateDiagnoseButtonStatus(false);
             UpdatePriceRefreshButtonStatus(false);
         }
@@ -345,6 +353,26 @@ namespace GateHelper.StockAdvisor
         private void UpdateDiagnoseButtonText(string customStatus = null)
         {
             UpdateDiagnoseButtonStatus(false, customStatus);
+        }
+
+        private void PersistRadarFilterOptions()
+        {
+            if (_portfolio == null) return;
+            bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
+            bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
+            string maxPriceMan = (MarketLeaderRadarDialog.SavedMaxPriceManText ?? string.Empty).Trim();
+
+            if (_portfolio.RadarExcludeEtf == excludeEtf &&
+                _portfolio.RadarUseMaxPrice == useMaxPrice &&
+                string.Equals(_portfolio.RadarMaxPriceMan ?? string.Empty, maxPriceMan, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            _portfolio.RadarExcludeEtf = excludeEtf;
+            _portfolio.RadarUseMaxPrice = useMaxPrice;
+            _portfolio.RadarMaxPriceMan = maxPriceMan;
+            SavePortfolio();
         }
 
         private void SavePortfolio()
@@ -927,28 +955,132 @@ namespace GateHelper.StockAdvisor
             UpdateUi();
         }
 
-        private void CleanFGradeWatchlistStocks()
+        private async Task BulkAddRecommendedLeadersAsync()
+        {
+            if (_portfolio == null || _isBulkAddingLeaders) return;
+
+            _isBulkAddingLeaders = true;
+            string prevBtnText = _btnBulkManage?.Text ?? "⚙ 일괄관리 ▾";
+            if (_btnBulkManage != null)
+            {
+                _btnBulkManage.Enabled = false;
+                _btnBulkManage.Text = "⏳ 주도주 스캔 중...";
+            }
+
+            try
+            {
+                var leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false);
+                if (leaders == null || leaders.Count == 0)
+                {
+                    ToastNotification.Show("주도주 시세 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.", "매수추천 일괄 등록", ToastIcon.Warning);
+                    return;
+                }
+
+                bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
+                bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
+                decimal maxPriceMan = 0m;
+                if (useMaxPrice)
+                {
+                    decimal.TryParse((MarketLeaderRadarDialog.SavedMaxPriceManText ?? string.Empty).Trim(), out maxPriceMan);
+                }
+
+                var existingCodes = new HashSet<string>(
+                    _portfolio.Items.Select(x => x.StockCode.TrimStart('0')),
+                    StringComparer.OrdinalIgnoreCase);
+
+                IEnumerable<MarketLeaderItem> q = leaders;
+                if (excludeEtf) q = q.Where(x => !x.IsEtf);
+                if (useMaxPrice && maxPriceMan > 0m)
+                {
+                    decimal maxWon = maxPriceMan * 10000m;
+                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+                }
+
+                var targets = q.Where(x =>
+                        x.IsScanned &&
+                        !existingCodes.Contains(x.StockCode.TrimStart('0')) &&
+                        !x.HasCriticalLandmine &&
+                        x.CanBuy &&
+                        x.ChangeRate > StockVerdictHelper.PlungeThresholdPercent &&
+                        (x.Grade == PositionGrade.A || x.Grade == PositionGrade.B))
+                    .ToList();
+
+                string filterDesc = (excludeEtf ? "[ETF 제외]" : "[ETF 포함]") +
+                                    (useMaxPrice && maxPriceMan > 0m ? $" [{maxPriceMan:N0}만원 이하]" : "");
+
+                if (targets.Count == 0)
+                {
+                    ToastNotification.Show($"현재 조건({filterDesc})에서 새로 등록할 매수추천 주도주가 없습니다.", "매수추천 일괄 등록", ToastIcon.Info);
+                    return;
+                }
+
+                string preview = string.Join(", ", targets.Take(10).Select(x => $"{x.StockName}({x.Grade}·{x.FinalScore}점)"));
+                if (targets.Count > 10) preview += $" 외 {targets.Count - 10}종목";
+
+                var confirm = MessageBox.Show(
+                    $"전체 주도주 중 미등록 매수추천(A·B등급 · 6중 안전벨트 통과) {targets.Count}종목을 관심종목에 일괄 등록할까요?\n\n" +
+                    $"• 적용 필터: {filterDesc}\n" +
+                    $"• 대상: {preview}",
+                    "매수추천 주도주 일괄 등록",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question);
+
+                if (confirm != DialogResult.Yes) return;
+
+                int addedCount = 0;
+                foreach (var itm in targets)
+                {
+                    try
+                    {
+                        AddStockToWatchlist(itm.StockCode, itm.StockName, itm.CurrentPrice);
+                        addedCount++;
+                    }
+                    catch { }
+                }
+
+                if (addedCount > 0)
+                {
+                    ToastNotification.Show($"매수추천 주도주 {addedCount}종목을 관심종목에 일괄 등록했습니다.", "매수추천 일괄 등록 완료", ToastIcon.Success);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.BulkAddRecommendedLeadersAsync");
+                ToastNotification.Show($"주도주 스캔 중 오류가 발생했습니다: {ex.Message}", "매수추천 일괄 등록", ToastIcon.Error);
+            }
+            finally
+            {
+                _isBulkAddingLeaders = false;
+                if (_btnBulkManage != null && !_btnBulkManage.IsDisposed)
+                {
+                    _btnBulkManage.Enabled = true;
+                    _btnBulkManage.Text = prevBtnText;
+                }
+            }
+        }
+
+        private void CleanDoNotBuyWatchlistStocks()
         {
             if (_portfolio?.Items == null || _portfolio.Items.Count == 0) return;
 
             var targets = _portfolio.Items
-                .Where(x => x.IsWatchlist && x.Grade == PositionGrade.F)
+                .Where(x => x.IsWatchlist && StockVerdictHelper.Evaluate(x).Type == ActionVerdictType.AvoidOrReduce)
                 .ToList();
 
             if (targets.Count == 0)
             {
-                ToastNotification.Show("정리할 F등급 관심종목이 없습니다. (보유 종목은 안전하게 보호됩니다)", "F등급 정리", ToastIcon.Info);
+                ToastNotification.Show("제외할 매수금지 관심종목이 없습니다. (보유 종목은 안전하게 보호됩니다)", "매수금지 일괄 제외", ToastIcon.Info);
                 return;
             }
 
-            string preview = string.Join(", ", targets.Take(8).Select(x => x.StockName));
-            if (targets.Count > 8) preview += $" 외 {targets.Count - 8}종목";
+            string preview = string.Join(", ", targets.Take(10).Select(x => $"{x.StockName}({x.Grade})"));
+            if (targets.Count > 10) preview += $" 외 {targets.Count - 10}종목";
 
             var confirm = MessageBox.Show(
-                $"관심종목 중 F등급(지뢰/하락위험) {targets.Count}종목을 목록에서 일괄 제외할까요?\n\n" +
+                $"내 관심종목 중 [매수금지] 판정 {targets.Count}종목을 목록에서 일괄 제외할까요?\n\n" +
                 $"• 대상: {preview}\n" +
                 $"• 실제 보유 종목(수량 1주 이상)은 절대 삭제되지 않습니다.",
-                "F등급 관심종목 일괄 정리",
+                "매수금지 종목 일괄 제외",
                 MessageBoxButtons.YesNo,
                 MessageBoxIcon.Question);
 
@@ -961,7 +1093,7 @@ namespace GateHelper.StockAdvisor
 
             SavePortfolio();
             UpdateUi();
-            ToastNotification.Show($"F등급 관심종목 {targets.Count}종목을 깔끔하게 정리했습니다.", "F등급 일괄 정리 완료", ToastIcon.Success);
+            ToastNotification.Show($"매수금지 관심종목 {targets.Count}종목을 깔끔하게 제외했습니다.", "매수금지 일괄 제외 완료", ToastIcon.Success);
         }
 
         private void ShowTradeJournalDialog()
@@ -980,6 +1112,15 @@ namespace GateHelper.StockAdvisor
         {
             if (_portfolio == null || _portfolio.Items.Count == 0) { MessageBox.Show("현재 포트폴리오에 등록된 종목이 없습니다.", "장마감 결산", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
             using (var dlg = new MarketCloseReportDialog(_portfolio.Items, _macroSnapshot)) dlg.ShowDialog(this);
+        }
+
+        private void ShowMoneyFlowLeaderDialog()
+        {
+            var existingCodes = new HashSet<string>(_portfolio.Items.Select(x => x.StockCode.TrimStart('0')), StringComparer.OrdinalIgnoreCase);
+            using (var dlg = new MoneyFlowLeaderDialog(existingCodes, AddStockToWatchlist, (code, owner) => ShowStockEvaluatorDialog(code, owner)))
+            {
+                dlg.ShowDialog(this);
+            }
         }
 
         private void ShowMarketLeaderRadarDialog(string initialSelectCode = null)

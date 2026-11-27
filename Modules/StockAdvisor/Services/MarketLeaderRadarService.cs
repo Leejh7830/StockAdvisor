@@ -46,7 +46,7 @@ namespace GateHelper.StockAdvisor.Services
         public int SupplyFinanceScore { get; set; } = 0;
         public int RiskScore { get; set; } = 0;
         public int FinalScore { get; set; } = 0;
-        public PositionGrade Grade { get; set; } = PositionGrade.B;
+        public PositionGrade Grade { get; set; } = PositionGrade.C;
         public bool HasCriticalLandmine { get; set; } = false;
         public bool CanBuy { get; set; } = false;
         public string SupplyBadge { get; set; } = "수급대기";
@@ -132,13 +132,16 @@ namespace GateHelper.StockAdvisor.Services
 
             if (rawLeaders.Count == 0) return new List<MarketLeaderItem>();
 
-            // 거래대금 내림차순 정렬
+            // 거래대금 내림차순 정렬 (순위 기준 유지)
             rawLeaders = rawLeaders.OrderByDescending(x => x.TradingValueRaw).ToList();
 
-            // 거래대금 최상위 종목 상위 85개 정밀 분석
+            // 수집된 주도주 풀 전량 정밀 분석 (개별주 우선 병렬 처리 — 미분석 '-' 누락 방지)
             // (기술적 지표 + 외인·기관 수급 + 재무·지뢰 4대 팩터, 세마포어 병렬 스캔)
-            int scanTargetCount = Math.Min(85, rawLeaders.Count);
-            var scanTargets = rawLeaders.Take(scanTargetCount).ToList();
+            var scanTargets = rawLeaders
+                .OrderBy(x => x.IsEtf ? 1 : 0)
+                .ThenByDescending(x => x.TradingValueRaw)
+                .ToList();
+            int scanTargetCount = scanTargets.Count;
 
             using (var sem = new SemaphoreSlim(12))
             {

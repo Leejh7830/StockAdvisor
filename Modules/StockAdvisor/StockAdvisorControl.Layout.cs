@@ -88,7 +88,7 @@ namespace GateHelper.StockAdvisor
             _lblMarketThermometer.Click += (s, e) => ShowMarketThermometerDialog();
 
             var ttThermo = new ToolTip();
-            ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 코스피 20일선 이격도 및 시장 체온계 상세 대응 가이드가 열립니다.");
+            ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피 체온계 · 글로벌 공포탐욕 · 국내 개미지수)가 열립니다.");
 
             pnlLeft.Controls.Add(lblHeaderTitle);
             pnlLeft.Controls.Add(_lblTrafficLight);
@@ -197,6 +197,8 @@ namespace GateHelper.StockAdvisor
 
             // 부가 도구 드롭다운 메뉴 (공간 절약 및 사용자 맞춤 메뉴화 - 불필요한 이모지 및 중복 메뉴 제거)
             var cmsMoreTools = new ContextMenuStrip();
+            var mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 & 섹터·테마 대장주");
+            mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
             var mnuKeyStock = new ToolStripMenuItem("중요 종목 요약 브리핑");
             mnuKeyStock.Click += (s, e) => ShowKeyStockSummaryDialog();
             var mnuPanicExit = new ToolStripMenuItem("비상 탈출 (패닉셀 방어) 시뮬레이터");
@@ -214,6 +216,8 @@ namespace GateHelper.StockAdvisor
             var mnuHelpScore = new ToolStripMenuItem("AI 종목 종합 평가 점수 산출 기준 안내");
             mnuHelpScore.Click += (s, e) => ShowScoreHelpDialog();
 
+            cmsMoreTools.Items.Add(mnuMoneyFlow);
+            cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuKeyStock);
             cmsMoreTools.Items.Add(mnuPanicExit);
             cmsMoreTools.Items.Add(mnuOrderCompare);
@@ -523,21 +527,22 @@ namespace GateHelper.StockAdvisor
             _btnFilterUnsetOnly = CreateFilterTabButton("⚠ 앱미설정 (0)", StockFilterMode.BrokerUnsetOnly);
             _btnFilterPlungeOnly = CreateFilterTabButton("🔻 급락 (0)", StockFilterMode.PlungeOnly);
 
-            _btnCleanFGrade = new Button
+            _btnBulkManage = new Button
             {
-                Text = "🧹 F등급 정리",
+                Text = "⚙ 일괄관리 ▾",
                 Font = new Font("Malgun Gothic", 8.3f, FontStyle.Bold),
                 AutoSize = true,
                 Height = 25,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.FromArgb(40, 22, 26),
-                ForeColor = Color.FromArgb(255, 130, 140),
+                BackColor = Color.FromArgb(24, 34, 52),
+                ForeColor = Color.FromArgb(145, 220, 255),
                 Cursor = Cursors.Hand,
                 Margin = new Padding(8, 0, 0, 0),
                 Padding = new Padding(6, 0, 6, 0)
             };
-            _btnCleanFGrade.FlatAppearance.BorderColor = Color.FromArgb(140, 55, 65);
-            _btnCleanFGrade.Click += (s, e) => CleanFGradeWatchlistStocks();
+            _btnBulkManage.FlatAppearance.BorderColor = Color.FromArgb(65, 115, 170);
+            _btnBulkManage.FlatAppearance.MouseOverBackColor = Color.FromArgb(34, 48, 72);
+            InitializeBulkManageDropDown();
 
             flpFilter.Controls.Add(_btnFilterAll);
             flpFilter.Controls.Add(_btnFilterHolding);
@@ -545,7 +550,7 @@ namespace GateHelper.StockAdvisor
             flpFilter.Controls.Add(_btnFilterBuyOnly);
             flpFilter.Controls.Add(_btnFilterUnsetOnly);
             flpFilter.Controls.Add(_btnFilterPlungeOnly);
-            flpFilter.Controls.Add(_btnCleanFGrade);
+            flpFilter.Controls.Add(_btnBulkManage);
 
             _lblFilterSummary = new Label
             {
@@ -735,6 +740,256 @@ namespace GateHelper.StockAdvisor
             this.Controls.Add(_pnlHeader);
 
             this.ResumeLayout(false);
+        }
+
+        private void InitializeBulkManageDropDown()
+        {
+            const string defaultDesc = "원하는 일괄 작업에 마우스를 올리면 상세 설명이 표시됩니다.";
+            const string buyAddDesc = "전체 주도주 중 매수추천 종목을 일괄 등록합니다.";
+            const string excludeDesc = "내 종목 리스트에서 매수금지 종목을 일괄 제외합니다.";
+
+            var pnlPopup = new Panel
+            {
+                Size = new Size(420, 146),
+                BackColor = Color.FromArgb(18, 24, 36),
+                Padding = new Padding(1)
+            };
+            pnlPopup.Paint += (s, e) =>
+            {
+                ControlPaint.DrawBorder(e.Graphics, pnlPopup.ClientRectangle, Color.FromArgb(65, 115, 175), ButtonBorderStyle.Solid);
+            };
+
+            // 상단 호버 설명 바 (고DPI 환경에서도 텍스트 잘림 0% 여유 폭 확보)
+            var lblDesc = new Label
+            {
+                Text = defaultDesc,
+                Location = new Point(12, 10),
+                Size = new Size(396, 30),
+                BackColor = Color.FromArgb(26, 34, 50),
+                ForeColor = Color.FromArgb(175, 200, 230),
+                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
+                TextAlign = ContentAlignment.MiddleCenter
+            };
+            lblDesc.Paint += (s, e) =>
+            {
+                ControlPaint.DrawBorder(e.Graphics, lblDesc.ClientRectangle, Color.FromArgb(48, 66, 94), ButtonBorderStyle.Solid);
+            };
+
+            // 좌측: 매수추천 등록 버튼
+            var btnBuyAdd = new Button
+            {
+                Text = "🟢 매수추천 등록",
+                Location = new Point(12, 48),
+                Size = new Size(192, 36),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(16, 48, 36),
+                ForeColor = Color.FromArgb(60, 235, 155),
+                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnBuyAdd.FlatAppearance.BorderColor = Color.FromArgb(0, 165, 105);
+            btnBuyAdd.FlatAppearance.MouseOverBackColor = Color.FromArgb(22, 66, 48);
+
+            // 우측: 매수금지 제외 버튼
+            var btnExclude = new Button
+            {
+                Text = "🚫 매수금지 제외",
+                Location = new Point(216, 48),
+                Size = new Size(192, 36),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(52, 22, 28),
+                ForeColor = Color.FromArgb(255, 130, 145),
+                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            btnExclude.FlatAppearance.BorderColor = Color.FromArgb(170, 60, 75);
+            btnExclude.FlatAppearance.MouseOverBackColor = Color.FromArgb(72, 30, 38);
+
+            // 좌측 매수추천 등록 하단 옵션 체크 (주도주 레이더 옵션과 실시간 1:1 연동)
+            bool isSyncingOptions = false;
+
+            var chkIncludeEtf = new CheckBox
+            {
+                Text = "ETF/ETN 포함",
+                Location = new Point(14, 92),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(195, 215, 240),
+                Font = new Font("Malgun Gothic", 8.5f),
+                Checked = !MarketLeaderRadarDialog.SavedExcludeEtf,
+                Cursor = Cursors.Hand
+            };
+
+            var chkMaxPrice = new CheckBox
+            {
+                Text = "",
+                Location = new Point(14, 117),
+                AutoSize = true,
+                Checked = MarketLeaderRadarDialog.SavedUseMaxPrice,
+                Cursor = Cursors.Hand
+            };
+
+            var txtMaxPriceMan = new TextBox
+            {
+                Text = MarketLeaderRadarDialog.SavedMaxPriceManText,
+                Location = new Point(32, 114),
+                Size = new Size(46, 22),
+                TextAlign = HorizontalAlignment.Right,
+                BackColor = Color.FromArgb(26, 34, 50),
+                ForeColor = Color.FromArgb(0, 230, 255),
+                Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold),
+                BorderStyle = BorderStyle.FixedSingle,
+                MaxLength = 4
+            };
+            txtMaxPriceMan.KeyPress += (s, e) =>
+            {
+                if (!char.IsControl(e.KeyChar) && !char.IsDigit(e.KeyChar))
+                {
+                    e.Handled = true;
+                }
+            };
+
+            var lblMaxPriceUnit = new Label
+            {
+                Text = "만원 이하",
+                Location = new Point(82, 116),
+                AutoSize = true,
+                ForeColor = Color.FromArgb(195, 215, 240),
+                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            lblMaxPriceUnit.Click += (s, e) => chkMaxPrice.Checked = !chkMaxPrice.Checked;
+
+            chkIncludeEtf.CheckedChanged += (s, e) =>
+            {
+                if (isSyncingOptions) return;
+                MarketLeaderRadarDialog.SavedExcludeEtf = !chkIncludeEtf.Checked;
+            };
+            chkMaxPrice.CheckedChanged += (s, e) =>
+            {
+                if (isSyncingOptions) return;
+                MarketLeaderRadarDialog.SavedUseMaxPrice = chkMaxPrice.Checked;
+            };
+            txtMaxPriceMan.TextChanged += (s, e) =>
+            {
+                if (isSyncingOptions) return;
+                string val = txtMaxPriceMan.Text.Trim();
+                MarketLeaderRadarDialog.SavedMaxPriceManText = val;
+                if (!string.IsNullOrEmpty(val) && !chkMaxPrice.Checked)
+                {
+                    chkMaxPrice.Checked = true;
+                }
+            };
+
+            // 우측 매수금지 제외 하단 보호 안내
+            var lblExcludeHint = new Label
+            {
+                Text = "• 보유 종목(1주 이상)은\n  절대 제외되지 않습니다.",
+                Location = new Point(218, 95),
+                Size = new Size(190, 40),
+                ForeColor = Color.FromArgb(135, 155, 185),
+                Font = new Font("Malgun Gothic", 8.2f)
+            };
+
+            // 호버 시 상단 설명 실시간 전환
+            Action showBuyDesc = () =>
+            {
+                lblDesc.Text = buyAddDesc;
+                lblDesc.ForeColor = Color.FromArgb(75, 240, 165);
+            };
+            Action showExcludeDesc = () =>
+            {
+                lblDesc.Text = excludeDesc;
+                lblDesc.ForeColor = Color.FromArgb(255, 145, 155);
+            };
+            Action resetDesc = () =>
+            {
+                lblDesc.Text = defaultDesc;
+                lblDesc.ForeColor = Color.FromArgb(175, 200, 230);
+            };
+
+            btnBuyAdd.MouseEnter += (s, e) => showBuyDesc();
+            btnBuyAdd.MouseLeave += (s, e) => resetDesc();
+            chkIncludeEtf.MouseEnter += (s, e) => showBuyDesc();
+            chkMaxPrice.MouseEnter += (s, e) => showBuyDesc();
+            txtMaxPriceMan.MouseEnter += (s, e) => showBuyDesc();
+            lblMaxPriceUnit.MouseEnter += (s, e) => showBuyDesc();
+
+            btnExclude.MouseEnter += (s, e) => showExcludeDesc();
+            btnExclude.MouseLeave += (s, e) => resetDesc();
+            lblExcludeHint.MouseEnter += (s, e) => showExcludeDesc();
+
+            pnlPopup.Controls.Add(lblDesc);
+            pnlPopup.Controls.Add(btnBuyAdd);
+            pnlPopup.Controls.Add(btnExclude);
+            pnlPopup.Controls.Add(chkIncludeEtf);
+            pnlPopup.Controls.Add(chkMaxPrice);
+            pnlPopup.Controls.Add(txtMaxPriceMan);
+            pnlPopup.Controls.Add(lblMaxPriceUnit);
+            pnlPopup.Controls.Add(lblExcludeHint);
+
+            var host = new ToolStripControlHost(pnlPopup)
+            {
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                AutoSize = false,
+                Size = pnlPopup.Size
+            };
+
+            DateTime lastClosedUtc = DateTime.MinValue;
+
+            _bulkManageDropDown = new ToolStripDropDown
+            {
+                Padding = Padding.Empty,
+                Margin = Padding.Empty,
+                AutoClose = true,
+                BackColor = Color.FromArgb(18, 24, 36)
+            };
+            _bulkManageDropDown.Items.Add(host);
+            _bulkManageDropDown.Closed += (s, e) =>
+            {
+                lastClosedUtc = DateTime.UtcNow;
+                PersistRadarFilterOptions();
+            };
+
+            btnBuyAdd.Click += async (s, e) =>
+            {
+                _bulkManageDropDown.Close();
+                await BulkAddRecommendedLeadersAsync();
+            };
+
+            btnExclude.Click += (s, e) =>
+            {
+                _bulkManageDropDown.Close();
+                CleanDoNotBuyWatchlistStocks();
+            };
+
+            _btnBulkManage.Click += (s, e) =>
+            {
+                // 열린 상태에서 버튼 재클릭 시 AutoClose 직후 다시 열리는 현상 방지 (정확한 열기/닫기 토글)
+                if (_bulkManageDropDown.Visible)
+                {
+                    _bulkManageDropDown.Close();
+                    return;
+                }
+                if ((DateTime.UtcNow - lastClosedUtc).TotalMilliseconds < 250)
+                {
+                    return;
+                }
+
+                isSyncingOptions = true;
+                try
+                {
+                    chkIncludeEtf.Checked = !MarketLeaderRadarDialog.SavedExcludeEtf;
+                    chkMaxPrice.Checked = MarketLeaderRadarDialog.SavedUseMaxPrice;
+                    txtMaxPriceMan.Text = MarketLeaderRadarDialog.SavedMaxPriceManText;
+                    resetDesc();
+                }
+                finally
+                {
+                    isSyncingOptions = false;
+                }
+                _bulkManageDropDown.Show(_btnBulkManage, new Point(0, _btnBulkManage.Height + 2));
+            };
         }
 
         private void AutoFitLastColumn()
