@@ -300,8 +300,12 @@ namespace GateHelper.StockAdvisor.Services
             foreach (var item in batch)
             {
                 string role = item.IsLongTermEtf ? "장기ETF" : (item.IsWatchlist ? "관심" : $"보유({item.ProfitRate:+0.0;-0.0}%)");
-                string mine = item.HasCriticalLandmine ? $"치명지뢰({item.LandmineBadge})" : item.LandmineBadge;
-                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{item.CurrentPrice:N0}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 지뢰:{mine}, 지지선:{item.SupportPrice:N0}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
+                string mine = item.HasCriticalLandmine
+                    ? $"치명지뢰({item.LandmineBadge})"
+                    : (item.LandmineBadge != null && item.LandmineBadge.Contains("주주환원")
+                        ? "없음(호재:주주환원)"
+                        : (item.LandmineBadge != null && item.LandmineBadge.Contains("클린") ? "없음(안전)" : item.LandmineBadge));
+                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{item.CurrentPrice:N0}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 재무지뢰:{mine}, 지지선:{item.SupportPrice:N0}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
             }
 
             sbPrompt.AppendLine();

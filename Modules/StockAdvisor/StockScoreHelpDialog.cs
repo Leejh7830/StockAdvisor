@@ -47,7 +47,7 @@ namespace GateHelper.StockAdvisor
             };
             var lblSubtitle = new Label
             {
-                Text = "차트(30%) · 수급·재무(25%) · 뉴스·공시(25%) · 손익비(20%) 4대 팩터 공식 및 수급·지뢰·최종액션 용어 해설",
+                Text = "100% 실시간 정량 팩트 독립 산출 공식(Gemini AI 무관) · 6중 안전벨트 · 수급·지뢰·최종액션 용어 해설",
                 Font = new Font("Segoe UI", 9f),
                 ForeColor = Color.FromArgb(150, 165, 185),
                 Location = new Point(2, 30),
@@ -97,14 +97,15 @@ namespace GateHelper.StockAdvisor
 
             // [카드 1] 4대 퀀트 진단 점수 산출 공식
             var card1 = new HelpCardPanel(
-                "■ [1. 4대 퀀트 진단 점수 산출 공식] (10점 만점 / 4대 정량 팩터)",
+                "■ [1. 정량 퀀트 점수 산출 공식] (10점 만점 / Gemini AI 토큰·오류와 100% 독립)",
                 Color.FromArgb(0, 216, 255), Color.FromArgb(18, 28, 42), Color.FromArgb(0, 160, 220), cardWidth);
-            card1.AddFullLine("• 최종 산출 공식: [차트 × 30%] + [수급·재무 × 25%] + [뉴스·공시 × 25%] + [손익비 × 20%]", Color.FromArgb(0, 216, 255), true);
-            card1.AddItem("①", Color.FromArgb(0, 216, 255), "차트 점수 (30%): ", Color.FromArgb(0, 216, 255), "20일 이평선 정배열(+3.0점), 거래량 실린 양봉(+1.5점), RSI 45~65 안정 탄력(+1.0점), 역배열 하락 추세 감점(-2.5점)");
-            card1.AddItem("②", Color.FromArgb(0, 230, 118), "수급·재무 점수 (25%): ", Color.FromArgb(0, 230, 118), "메이저 매수(+2.0점), 외인/기관 순매수(+1.0점), 주주환원 친화(+2.0점), 부채 100% 이하(+1.0점), 메이저 매도(-2.0점), 부채 250% 초과(-1.0점), 2년 연속 영업적자(-2.0점)");
-            card1.AddItem("③", Color.FromArgb(200, 130, 255), "뉴스·공시 점수 (25%): ", Color.FromArgb(200, 130, 255), "DART 전자공시 및 Gemini AI 팩트 검증. 실적 서프라이즈/장기계약(10점) ~ 중립(5점) ~ 유증/CB/제재 악재(1~3점)");
-            card1.AddItem("④", Color.FromArgb(100, 200, 255), "손익비 점수 (20%): ", Color.FromArgb(100, 200, 255), "20일 최저가(지지선)까지의 거리. -3% 이내 최상(10점) ~ -4.5%(8~9점) ~ -11% 이상 위험(1~3점)");
-            card1.AddFullLine("  ※ 종합 등급: [A 등급 (초록)] 8~10점 | [B 등급 (노랑)] 6~7점 | [C 등급 (주황)] 4~5점 | [F 등급 (빨강)] 1~3점", Color.FromArgb(240, 200, 80));
+            card1.AddFullLine("• 기본 공식 (중립 공시 시 3대 정량 재정규화): [차트 × 40%] + [수급·재무 × 33%] + [손익비 × 27%]", Color.FromArgb(0, 216, 255), true);
+            card1.AddFullLine("• 유의미한 DART 공시 시그널 발생 시 (4대 팩터): [차트 30%] + [수급·재무 25%] + [뉴스·공시 25%] + [손익비 20%]", Color.FromArgb(155, 220, 255));
+            card1.AddItem("①", Color.FromArgb(0, 216, 255), "차트 점수: ", Color.FromArgb(0, 216, 255), "20일 이평선 정배열(+3.0점), 거래량 실린 양봉(+1.5점), RSI 45~65 안정 탄력(+1.0점), 역배열 하락 추세 감점(-2.5점)");
+            card1.AddItem("②", Color.FromArgb(0, 230, 118), "수급·재무 점수: ", Color.FromArgb(0, 230, 118), "메이저 매수(+2점), 외인/기관 순매수(+1점), 주주환원(+2점), 부채 100%↓(+1점) / 메이저 매도(-2점), 개미홀로매수(-1점), 부채 250%↑(-1점), 2년 연속적자(-2점)");
+            card1.AddItem("③", Color.FromArgb(200, 130, 255), "뉴스·공시 점수: ", Color.FromArgb(200, 130, 255), "DART 전자공시 정량 필터 (배당/자사주취득/공급계약/호실적 +1점, 적자/소송/손실/감자 -2점). ※ Gemini AI는 순수 해설 전용으로 점수 불변");
+            card1.AddItem("④", Color.FromArgb(100, 200, 255), "손익비 점수: ", Color.FromArgb(100, 200, 255), "우상향 정배열(현재가>MA20>MA60, MA5>MA20)은 MA20 동적 지지선, 그 외는 20일 최저가 지지선 대비 하방 리스크 기준");
+            card1.AddFullLine("  ※ 종합 등급: [A 등급 (초록)] 8~10점 | [B 등급 (노랑)] 6~7점 | [C 등급 (주황)] 3~5점 | [F 등급 (빨강)] 1~2점", Color.FromArgb(240, 200, 80));
             card1.FinishLayout();
 
             // [카드 2] 수급(외인·기관) 5대 지표 및 용어 해설
@@ -126,20 +127,22 @@ namespace GateHelper.StockAdvisor
             card3.AddItem("●", Color.FromArgb(0, 230, 118), "안전: ", Color.FromArgb(0, 230, 118), "부채비율 250% 미만 건전 + 최근 CB/BW/유상증자/적자 등 악재 지뢰 0건 기본 클린 종목");
             card3.AddItem("●", Color.FromArgb(255, 170, 50), "주의: ", Color.FromArgb(255, 170, 50), "부채비율 250% 이상 과다 (재무 건전성 및 이자 부담 점검 필요)");
             card3.AddItem("●", Color.FromArgb(255, 75, 75), "위험: ", Color.FromArgb(255, 75, 75), "3년 연속 영업손실, 전환사채(CB)/신주인수권(BW) 발행, 대규모 유상증자, 감사의견거절, 횡령배임 등 치명적 지뢰 발생");
-            card3.AddFullLine("  ※ '위험' 지뢰 탐지 시 종합 점수 1점 강제 처리 및 신규 매수 금지 발동!", Color.FromArgb(255, 110, 110), true);
+            card3.AddFullLine("  ※ '위험' 지뢰 탐지 시 수급·재무 1점 + 종합 점수 최대 2점 캡(F등급 강제 강등) 및 신규 매수 금지 발동!", Color.FromArgb(255, 110, 110), true);
             card3.FinishLayout();
 
-            // [카드 4] 최종 액션 6대 실전 매매 지침
+            // [카드 4] 최종 액션 실전 매매 지침 & 6중 안전벨트
             var card4 = new HelpCardPanel(
-                "■ [4. 최종 액션 6대 실전 매매 지침] (AI 참모 결론)",
+                "■ [4. 최종 액션 실전 매매 지침 & 6중 안전벨트] (보수적 포지션 사이징 연동)",
                 Color.FromArgb(0, 230, 130), Color.FromArgb(16, 30, 24), Color.FromArgb(0, 180, 100), cardWidth);
-            card4.AddItem("●", Color.FromArgb(0, 230, 118), "매수추천: ", Color.FromArgb(0, 230, 118), "20일 눌림목 안착 or 과매도 반등 지지선 매수/추매 적극 권고 (보유자/미보유자 공통)");
-            card4.AddItem("●", Color.FromArgb(0, 230, 118), "상승추세: ", Color.FromArgb(0, 230, 118), "종합 우량주 주가 상승 랠리 구간 (수익 극대화 홀딩 유지, 추가 추매 자제)");
+            card4.AddFullLine("• 매수추천 6중 안전벨트: ① A·B등급(6점↑) ② 지뢰 0건 ③ 급락(-4.0%) 차단 ④ 과열(RSI 68↑) 차단 ⑤ 20일선 이격(+3.5%↑) 차단 ⑥ 공포장(체온 34.5℃ 미만) 브레이크", Color.FromArgb(120, 245, 185), true);
+            card4.AddItem("●", Color.FromArgb(0, 230, 118), "매수추천: ", Color.FromArgb(0, 230, 118), "6중 안전벨트를 모두 통과한 최적 분할 매수 구간 (매수추천 종목만 권장 수량 산출, 그 외 0주 고정)");
+            card4.AddItem("●", Color.FromArgb(0, 230, 118), "상승추세: ", Color.FromArgb(0, 230, 118), "종합 우량주 주가 상승 랠리 구간 (수익 극대화 홀딩 유지, 추가 추격 매수 자제)");
             card4.AddItem("●", Color.FromArgb(70, 190, 255), "과열주의: ", Color.FromArgb(70, 190, 255), "14일 RSI 68+ 단기 급등 (보유자는 30~50% 분할 익절, 미보유자는 추격 매수 금지)");
-            card4.AddItem("●", Color.FromArgb(240, 200, 80), "관망: ", Color.FromArgb(240, 200, 80), "B등급 중립 지지선 공방 중 (방향성 안착 확인 전까지 섣부른 매매 자제 및 관망 대기)");
-            card4.AddItem("●", Color.FromArgb(255, 160, 60), "급락주의: ", Color.FromArgb(255, 160, 60), "당일 -4.0% 초과 급락 발생 (떨어지는 칼날 성급한 물타기 절대 금지)");
-            card4.AddItem("●", Color.FromArgb(255, 75, 75), "비중축소: ", Color.FromArgb(255, 75, 75), "[보유자 전용] C/F등급 또는 지뢰 종목 (반등 시 40~50% 손절 및 비중 축소 탈출)");
+            card4.AddItem("●", Color.FromArgb(240, 200, 80), "관망: ", Color.FromArgb(240, 200, 80), "이격 과다·방향성 탐색·공포장 브레이크 등 진입 보류 구간 (안착 확인 전까지 대기)");
+            card4.AddItem("●", Color.FromArgb(255, 160, 60), "급락주의: ", Color.FromArgb(255, 160, 60), "당일 -4.0% 이하 급락 발생 (떨어지는 칼날 성급한 물타기 절대 금지)");
+            card4.AddItem("●", Color.FromArgb(255, 75, 75), "비중축소: ", Color.FromArgb(255, 75, 75), "[보유자 전용] C/F등급·지뢰·손절선 이탈 종목 (반등 시 비중 축소 및 리스크 관리)");
             card4.AddItem("●", Color.FromArgb(255, 75, 75), "매수금지: ", Color.FromArgb(255, 75, 75), "[미보유자 전용] 리스크/지뢰 종목 신규 진입 절대 금지");
+            card4.AddFullLine("  ※ 권장 수량 3중 상한: 계좌 리스크 1.0% / 1종목 최대 비중 10.0% / 가용 예수금 이내 (장기/ETF 모드는 단기 칼손절 제외)", Color.FromArgb(180, 210, 235));
             card4.FinishLayout();
 
             // [카드 5] 주요 보조지표 색상 변화 기준
@@ -154,9 +157,9 @@ namespace GateHelper.StockAdvisor
             card5.AddItem("  ●", Color.FromArgb(0, 230, 200), "140% 이상: ", Color.FromArgb(0, 230, 200), "최근 5일 평균 대비 거래량 급증 / 수급 유입");
             card5.AddItem("  ●", Color.FromArgb(200, 215, 235), "140% 미만: ", Color.FromArgb(200, 215, 235), "통상적인 평이한 거래량");
             card5.AddFullLine("• 종합점수 (10점 만점)", Color.FromArgb(170, 185, 205), true);
-            card5.AddItem("  ●", Color.FromArgb(255, 215, 0), "8~10점: ", Color.FromArgb(255, 215, 0), "차트·수급·재무 완성된 최우량 S/A급 주도주");
-            card5.AddItem("  ●", Color.FromArgb(235, 240, 255), "4~7점: ", Color.FromArgb(235, 240, 255), "일반적인 B/C급 평이한 종목");
-            card5.AddItem("  ●", Color.FromArgb(255, 110, 110), "1~3점: ", Color.FromArgb(255, 110, 110), "결함/지뢰 많은 부실 위험 F급 종목");
+            card5.AddItem("  ●", Color.FromArgb(255, 215, 0), "8~10점 (A등급): ", Color.FromArgb(255, 215, 0), "차트·수급·재무가 균형 있게 우수한 최우량 주도주");
+            card5.AddItem("  ●", Color.FromArgb(235, 240, 255), "6~7점 (B등급) / 3~5점 (C등급): ", Color.FromArgb(235, 240, 255), "B등급은 조건 충족 시 매수 후보, C등급은 중립·관망 구간");
+            card5.AddItem("  ●", Color.FromArgb(255, 110, 110), "1~2점 (F등급): ", Color.FromArgb(255, 110, 110), "치명적 지뢰 또는 추세 붕괴 위험 종목 (매수 금지)");
             card5.FinishLayout();
 
             _flpBody.Controls.Add(card1);

@@ -163,6 +163,7 @@ namespace GateHelper.StockAdvisor
             var lblGuideTitle = new Label
             {
                 Text = "【 현재 장세 종합 진단 & 권고 행동 요령 】",
+                UseMnemonic = false,
                 Font = new Font("Malgun Gothic", 9.8f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 255),
                 Dock = DockStyle.Top,

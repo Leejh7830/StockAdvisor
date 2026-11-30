@@ -281,21 +281,40 @@ namespace GateHelper.StockAdvisor
             string buyPriceStr = tech.RecommendedBuyPrice > 0 ? $"{tech.RecommendedBuyPrice:N0}원" : "시장가 분할";
             string secBuyStr = tech.SecondaryBuyPrice > 0 ? $" | 2차: {tech.SecondaryBuyPrice:N0}원" : "";
             string stopPriceStr = tech.TargetStopPrice > 0 ? $"{tech.TargetStopPrice:N0}원" : "20일선 이탈";
-            decimal upside1 = (price.CurrentPrice > 0 && tech.RecommendedTargetPrice > price.CurrentPrice)
-                ? ((tech.RecommendedTargetPrice - price.CurrentPrice) / price.CurrentPrice * 100m) : 0m;
+            decimal entryRef = tech.RecommendedBuyPrice > 0 ? tech.RecommendedBuyPrice : price.CurrentPrice;
+            decimal upside1 = (entryRef > 0 && tech.RecommendedTargetPrice > 0)
+                ? ((tech.RecommendedTargetPrice - entryRef) / entryRef * 100m) : 0m;
 
             // AI 참모 최종 결론 & 행동 판정 (미보유 종목 전용 객관적 진입/관망 가이드 + Gemini AI 단건 의견 통합)
             StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
 
-            decimal entryRef = tech.RecommendedBuyPrice > 0 ? tech.RecommendedBuyPrice : price.CurrentPrice;
             string sizingLine = verdict.CanBuy
                 ? PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash).SummaryText
                 : "• 권장 수량: 0주 (매수 금지 종목)";
+
+            string consensusLine = "• 증권사 목표가: 컨센서스 없음 (참고)";
+            if (quant != null && quant.ConsensusTargetPrice > 0m)
+            {
+                decimal cUpside = price.CurrentPrice > 0m
+                    ? ((quant.ConsensusTargetPrice - price.CurrentPrice) / price.CurrentPrice * 100m)
+                    : 0m;
+                string cSign = cUpside >= 0m ? "+" : "";
+                string recommPart = string.Empty;
+                if (quant.ConsensusRecommMean > 0m)
+                {
+                    string opin = quant.ConsensusRecommMean >= 4.3m ? "강력매수"
+                        : (quant.ConsensusRecommMean >= 3.6m ? "매수"
+                        : (quant.ConsensusRecommMean >= 2.6m ? "중립" : "비중축소"));
+                    recommPart = $" | 의견 {quant.ConsensusRecommMean:F2}/5 [{opin}]";
+                }
+                consensusLine = $"• 증권사 목표가: {quant.ConsensusTargetPrice:N0}원 ({cSign}{cUpside:F1}%){recommPart}";
+            }
 
             _lblTechnicalFacts.Text = $"• 14일 RSI: {tech.Rsi:F1} | 5일 거래량: {tech.VolumeRatio:F0}%\n" +
                                        $"• 20일 지지선: {(tech.SupportPrice > 0 ? $"{tech.SupportPrice:N0}원" : "-")} (하방 -{tech.DownsideRiskPercent:F1}%)\n" +
                                        $"• 1차 매수가: {buyPriceStr}{secBuyStr} (방어선: {stopPriceStr})\n" +
                                        $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]\n" +
+                                       $"{consensusLine}\n" +
                                        $"{sizingLine}";
 
             string exitGuide = !string.IsNullOrEmpty(tech.ExitTimingGuide) ? tech.ExitTimingGuide : tech.ExitTimingBadge;

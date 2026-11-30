@@ -274,11 +274,11 @@ namespace GateHelper.StockAdvisor
 
             _lblTechnicalFacts = new Label
             {
-                Text = "• 14일 RSI: - | 5일 거래량: -\n• 20일 지지선: -원 (하방 -%)\n• 1차 매수가: -원 (방어선: -원)\n• 1차 목표가: -원 (2차: -원)\n• 권장 수량: -",
+                Text = "• 14일 RSI: - | 5일 거래량: -\n• 20일 지지선: -원 (하방 -%)\n• 1차 매수가: -원 (방어선: -원)\n• 1차 목표가: -원 (2차: -원)\n• 증권사 목표가: - (참고)\n• 권장 수량: -",
                 Font = new Font("Malgun Gothic", 8.6f),
                 ForeColor = Color.FromArgb(170, 205, 245),
                 Dock = DockStyle.Top,
-                Height = 104
+                Height = 124
             };
 
             _pnlTimingGuideScroll = new Panel

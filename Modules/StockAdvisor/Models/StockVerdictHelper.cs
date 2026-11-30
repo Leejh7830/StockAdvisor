@@ -39,6 +39,39 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public const decimal PlungeThresholdPercent = -4.0m;
 
+        /// <summary>
+        /// 스팩(SPAC · 기업인수목적회사) 여부 판별
+        /// </summary>
+        public static bool IsSpacStock(string stockName)
+        {
+            if (string.IsNullOrWhiteSpace(stockName)) return false;
+            return stockName.Contains("스팩") || stockName.ToUpperInvariant().Contains("SPAC");
+        }
+
+        /// <summary>
+        /// 국내 우선주 여부 판별 (KRX 6자리 코드 끝자리 '0' 제외 + 종목명 끝 '우/우B/우C/우(전환)')
+        /// </summary>
+        public static bool IsPreferredStock(string stockCode, string stockName)
+        {
+            if (string.IsNullOrWhiteSpace(stockCode) || string.IsNullOrWhiteSpace(stockName)) return false;
+            string code = stockCode.Trim();
+            string name = stockName.Trim();
+            if (code.Length != 6 || code[5] == '0') return false;
+
+            return name.EndsWith("우", StringComparison.Ordinal) ||
+                   name.EndsWith("우B", StringComparison.OrdinalIgnoreCase) ||
+                   name.EndsWith("우C", StringComparison.OrdinalIgnoreCase) ||
+                   name.EndsWith("우(전환)", StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// 일반 스윙 매매 대상에서 자동 제외할 특수 종목(스팩·우선주) 여부
+        /// </summary>
+        public static bool IsExcludedSpecialStock(string stockCode, string stockName)
+        {
+            return IsSpacStock(stockName) || IsPreferredStock(stockCode, stockName);
+        }
+
         public static StockVerdictInfo Evaluate(StockHoldingItem item)
         {
             if (item == null)
@@ -150,6 +183,26 @@ namespace GateHelper.StockAdvisor.Models
             bool isHeld = item.Quantity > 0;
             bool isStopBreached = isHeld && stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice;
 
+            // [스팩(SPAC) · 우선주 자동 매수 제외 인터락] 미보유 스팩·우선주는 정량 착시 매수추천 원천 차단
+            if (!isHeld && IsExcludedSpecialStock(item.StockCode, item.StockName))
+            {
+                bool isSpac = IsSpacStock(item.StockName);
+                string kindName = isSpac ? "스팩(SPAC)" : "우선주";
+                info.Type = ActionVerdictType.AvoidOrReduce;
+                info.BadgeText = "매수금지";
+                info.TitleText = $"[ AI 참모 최종 결론 : {kindName} 신규 매수 제외 ]";
+                info.GuideText = isSpac
+                    ? "스팩(SPAC)은 실제 사업이 없는 합병 목적 페이퍼컴퍼니입니다. 정량 착시 진입을 방지하기 위해 매수추천에서 자동 제외됩니다."
+                    : "우선주는 보통주 대비 거래량이 적고 호가가 얇아 급등락·슬리피지 위험이 큽니다. 일반 보통주 중심 매매를 위해 자동 제외됩니다.";
+                info.BuyPriceText = $"• 매수가: [매수 제외] ({kindName} 자동 차단 — 일괄관리 '매수금지 제외'로 정리 가능)";
+                info.BackColor = Color.FromArgb(48, 18, 26);
+                info.ForeColor = Color.FromArgb(255, 110, 125);
+                info.BorderColor = Color.FromArgb(220, 60, 80);
+                info.ListBadgeColor = Color.FromArgb(255, 95, 110);
+                info.CanBuy = false;
+                return info;
+            }
+
             // 과매도 반등: RSI 36.5 이하 침체권 + 손익비/안전 우수(RiskScore >= 7) + 악재/지뢰 없음 + 단기 급락(-4% 초과) 아님
             bool isOversold = item.Rsi <= 36.5m && item.Rsi > 0m && item.RiskScore >= 7 && !item.HasCriticalLandmine && !isSharpDrop;
 
@@ -165,9 +218,14 @@ namespace GateHelper.StockAdvisor.Models
             // (Gemini AI 토큰 소진/통신 실패 여부와 무관하게 100% 동일한 객관 판정 유지)
             bool isAvoid = (item.Grade == PositionGrade.F || item.FinalScore <= 4 || item.HasCriticalLandmine || isStopBreached);
 
-            bool isOverheat = item.Rsi >= 68.0m || (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
+            // 보유 종목 손절가 이탈 또는 치명적 지뢰는 당일 급락(-4%)보다 최우선으로 비중축소/매수금지 경보 발령
+            bool isHardAvoid = item.HasCriticalLandmine || isStopBreached;
 
-            if (isSharpDrop)
+            bool isOverheat = item.Rsi >= 68.0m || (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
+            decimal targetPriceForVerdict = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
+            bool isTargetReached = isHeld && targetPriceForVerdict > 0m && item.CurrentPrice >= targetPriceForVerdict && item.ProfitRate > 0m;
+
+            if (isSharpDrop && !isHardAvoid)
             {
                 info.Type = ActionVerdictType.SharpDropAlert;
                 if (isHeld)
@@ -247,15 +305,25 @@ namespace GateHelper.StockAdvisor.Models
                 info.ListBadgeColor = Color.FromArgb(255, 95, 110);
                 info.CanBuy = false;
             }
-            else if (isOverheat)
+            else if (isOverheat || isTargetReached)
             {
                 if (isHeld)
                 {
                     info.Type = ActionVerdictType.TakeProfit;
-                    info.BadgeText = "과열주의";
-                    info.TitleText = "[ AI 참모 최종 결론 : 단기 과열 구간 / 분할 익절 및 수익 확정 권고 ]";
-                    info.GuideText = "단기 과열 슈팅 구간! 욕심을 줄이고 보유 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
-                    info.BuyPriceText = $"• 매수가: [추격 금지] (20일 눌림목 대기선: {buy1Str} 도달 시에만 검토)";
+                    if (isTargetReached && !isOverheat)
+                    {
+                        info.BadgeText = "목표도달";
+                        info.TitleText = "[ AI 참모 최종 결론 : 목표가 도달! 분할 익절 및 수익 확정 권고 ]";
+                        info.GuideText = $"현재가가 1차 목표가({targetPriceForVerdict:N0}원)에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 보유 물량의 30~50% 분할 익절로 수익을 확정하세요.";
+                        info.BuyPriceText = $"• 매수가: [익절 구간] (1차 목표가 {targetPriceForVerdict:N0}원 도달 — 추가 매수 금지)";
+                    }
+                    else
+                    {
+                        info.BadgeText = "과열주의";
+                        info.TitleText = "[ AI 참모 최종 결론 : 단기 과열 구간 / 분할 익절 및 수익 확정 권고 ]";
+                        info.GuideText = "단기 과열 슈팅 구간! 욕심을 줄이고 보유 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
+                        info.BuyPriceText = $"• 매수가: [추격 금지] (20일 눌림목 대기선: {buy1Str} 도달 시에만 검토)";
+                    }
                     info.BackColor = Color.FromArgb(16, 32, 54);
                     info.ForeColor = Color.FromArgb(100, 215, 255);
                     info.BorderColor = Color.FromArgb(50, 130, 210);
@@ -286,6 +354,26 @@ namespace GateHelper.StockAdvisor.Models
                     info.TitleText = $"[ 공포장 방어 모드 (체온 {CurrentMarketTemperature:F1}℃) : 현금 관망 권고 ]";
                     info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 체온이 공포(34.5℃ 미만) 구간입니다. 현금 비중을 유지하고 체온 34.5℃ 이상(조정/정상) 회복 시 진입을 검토하세요.";
                     info.BuyPriceText = $"• 매수가: [공포장 진입 보류] (반등 확인 후 기준선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(40, 28, 22);
+                    info.ForeColor = Color.FromArgb(255, 195, 110);
+                    info.BorderColor = Color.FromArgb(180, 110, 45);
+                    info.ListBadgeColor = Color.FromArgb(245, 180, 90);
+                    info.CanBuy = false;
+                    return info;
+                }
+
+                // [메이저 매도(외인·기관 동시 투매) 차단 인터락]
+                // 차트·재무(주주환원 등)가 우수해도 외인·기관 쌍끌이 매도 중에는 신규 진입 보류(관망)
+                bool isMajorSell = !string.IsNullOrEmpty(item.MajorSupplyBadge) &&
+                                   (item.MajorSupplyBadge.Contains("쌍끌이매도") ||
+                                    (item.MajorSupplyBadge.Contains("메이저") && item.MajorSupplyBadge.Contains("매도")));
+                if (isMajorSell)
+                {
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "관망";
+                    info.TitleText = "[ AI 참모 최종 결론 : 메이저(외인·기관) 동시 매도 / 수급 진정 대기 ]";
+                    info.GuideText = $"종합 점수({item.FinalScore}점)는 우수하나 외국인·기관 동시 매도(메이저 매도)가 진행 중입니다. 수급 이탈이 진정될 때까지 진입을 보류하고 관망하세요.";
+                    info.BuyPriceText = $"• 매수가: [수급 진정 대기] (메이저 매도 종료 시 기준선: {buy1Str})";
                     info.BackColor = Color.FromArgb(40, 28, 22);
                     info.ForeColor = Color.FromArgb(255, 195, 110);
                     info.BorderColor = Color.FromArgb(180, 110, 45);
@@ -416,11 +504,11 @@ namespace GateHelper.StockAdvisor.Models
                     else
                     {
                         // [관심 종목 진입 타점 인터락]
-                        // 우량주(isBuy)라도 현재가가 권고 매수가보다 3.5% 이상 높으면(골든 눌림목 +3.5% 기준 통일)
-                        // 시장가 추격 매수 방지를 위해 최종 액션을 '관망'으로 전환하고 눌림목 안착 대기 유도
+                        // 우량주(isBuy)라도 권고 매수가 +3.5% 초과, RSI 65 이상(과열 직전), 또는 타이밍 배지가 '눌림목 대기/과열'이면
+                        // 좌·우 컬럼 모순 및 추격 매수 방지를 위해 최종 액션을 '관망'으로 통일
                         bool isWaitingPullback = (item.RecommendedBuyPrice > 0 && item.CurrentPrice > item.RecommendedBuyPrice * 1.035m) ||
-                                                 (item.RecommendedBuyPrice <= 0 && item.TimingBadge != null && item.TimingBadge.Contains("눌림목 대기")) ||
-                                                 (item.TimingBadge != null && item.TimingBadge.Contains("과열"));
+                                                 item.Rsi >= 65.0m ||
+                                                 (item.TimingBadge != null && (item.TimingBadge.Contains("눌림목 대기") || item.TimingBadge.Contains("과열")));
 
                         if (isWaitingPullback)
                         {
@@ -474,7 +562,7 @@ namespace GateHelper.StockAdvisor.Models
         {
             if (string.IsNullOrEmpty(badgeText)) return 0;
             if (badgeText.Contains("매수추천")) return 5;
-            if (badgeText.Contains("과열주의") || badgeText.Contains("ETF과열")) return 4;
+            if (badgeText.Contains("과열주의") || badgeText.Contains("목표도달") || badgeText.Contains("ETF과열")) return 4;
             if (badgeText.Contains("관망") || badgeText.Contains("ETF적립") || badgeText.Contains("ETF보유")) return 3;
             if (badgeText.Contains("급락주의")) return 2;
             if (badgeText.Contains("비중축소") || badgeText.Contains("매수금지")) return 1;

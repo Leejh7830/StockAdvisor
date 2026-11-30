@@ -294,10 +294,10 @@ namespace GateHelper.StockAdvisor.Services
 
         private static void CalculateAntIndex(MarketSentimentSnapshot snap)
         {
-            // 개인 순매수(+)와 스마트머니(외인+기관) 순매도(-)의 괴리를 0~100점으로 정규화
-            // 기준: 10,000억원(1조원) 괴리 시 약 ±40점 변동
+            // 개인 순매수(+)와 스마트머니(외인+기관) 순매도(-)의 괴리를 tanh 곡선으로 0~100점 정규화
+            // (±6,000억 → 약 23/77점, ±1조 → 약 12/88점, ±1.5조 → 약 5/95점 — 극단 수급에서도 강도 차이 유지)
             double divergence = (snap.TotalPersonal - snap.TotalSmartMoney) / 2.0; // 억원
-            double rawScore = 50.0 + (divergence / 250.0);
+            double rawScore = 50.0 + (50.0 * Math.Tanh(divergence / 10000.0));
             int score = Math.Max(0, Math.Min(100, (int)Math.Round(rawScore)));
             snap.AntIndexScore = score;
 

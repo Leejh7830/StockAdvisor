@@ -726,6 +726,11 @@ namespace GateHelper.StockAdvisor.Models
         public List<QuantFilterItem> Items { get; set; } = new List<QuantFilterItem>();
 
         public decimal PassPercent => (TotalCount > 0) ? ((decimal)PassCount / TotalCount * 100m) : 0m;
+
+        // 증권사 애널리스트 컨센서스 (순수 참고용 — 매수추천·점수 판정 로직 미반영)
+        public decimal ConsensusTargetPrice { get; set; } = 0m;
+        public decimal ConsensusRecommMean { get; set; } = 0m;
+        public string ConsensusDate { get; set; } = string.Empty;
     }
 
     /// <summary>

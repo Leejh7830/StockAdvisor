@@ -419,17 +419,22 @@ namespace GateHelper.StockAdvisor
             }
 
             // 3. 핵심 가격 타점 (목표가 / 손절가 / 권고 매수가 단일 3단 표시)
+            // 기준가: 보유 종목은 내 평단가, 미보유 관심종목은 권고 매수가(미산출 시 현재가) 기준으로 수익/손절률 산출
+            decimal pctBasePrice = (!item.IsWatchlist && item.BuyPrice > 0m)
+                ? item.BuyPrice
+                : (item.RecommendedBuyPrice > 0m ? item.RecommendedBuyPrice : item.CurrentPrice);
+
             decimal targetPrice = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
-            decimal targetUp = (item.CurrentPrice > 0 && targetPrice > 0)
-                ? ((targetPrice - item.CurrentPrice) / item.CurrentPrice * 100m) : 0m;
+            decimal targetUp = (pctBasePrice > 0 && targetPrice > 0)
+                ? ((targetPrice - pctBasePrice) / pctBasePrice * 100m) : 0m;
             string targetStr = targetPrice > 0 ? $"{targetPrice:N0}원 ({targetUp:+0.0;-0.0;0.0}%)" : "-";
 
             // 손절가 단일화 (TechnicalIndicatorService에서 산출된 TargetStopPrice 기준 단일가)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
             stopPrice = Math.Round(stopPrice, 0);
-            decimal stopDown = (item.CurrentPrice > 0 && stopPrice > 0)
-                ? ((stopPrice - item.CurrentPrice) / item.CurrentPrice * 100m) : 0m;
-            string stopStr = stopPrice > 0 ? $"{stopPrice:N0}원 ({stopDown:F1}%)" : "-";
+            decimal stopDown = (pctBasePrice > 0 && stopPrice > 0)
+                ? ((stopPrice - pctBasePrice) / pctBasePrice * 100m) : 0m;
+            string stopStr = stopPrice > 0 ? $"{stopPrice:N0}원 ({stopDown:+0.0;-0.0;0.0}%)" : "-";
 
             // 보수적 권장 매수 수량 자동 계산 (매수추천일 때만 산출, 그 외는 일괄 0주 매수 금지 고정)
             string sizingLine;

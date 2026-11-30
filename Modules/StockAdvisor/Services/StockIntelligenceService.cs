@@ -403,6 +403,26 @@ namespace GateHelper.StockAdvisor.Services
                 var integ = integrationTask.Result;
                 var finDict = financeTask.Result;
 
+                // 증권사 애널리스트 컨센서스 추출 (순수 참고용 — 퀀트 통과율/점수에 미반영)
+                if (integ.TryGetValue("__consensusTarget", out string cTargetStr) && !string.IsNullOrWhiteSpace(cTargetStr))
+                {
+                    if (decimal.TryParse(cTargetStr.Replace(",", "").Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal cTarget) && cTarget > 0m)
+                    {
+                        result.ConsensusTargetPrice = cTarget;
+                    }
+                }
+                if (integ.TryGetValue("__consensusRecomm", out string cRecommStr) && !string.IsNullOrWhiteSpace(cRecommStr))
+                {
+                    if (decimal.TryParse(cRecommStr.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out decimal cRecomm) && cRecomm > 0m)
+                    {
+                        result.ConsensusRecommMean = cRecomm;
+                    }
+                }
+                if (integ.TryGetValue("__consensusDate", out string cDateStr) && !string.IsNullOrWhiteSpace(cDateStr))
+                {
+                    result.ConsensusDate = cDateStr;
+                }
+
                 // 1. 시가총액 (10,000억원 = 1조원 이상)
                 string capRaw = integ.ContainsKey("시총") ? integ["시총"] : "-";
                 result.MarketCapText = capRaw;
@@ -600,6 +620,17 @@ namespace GateHelper.StockAdvisor.Services
                         string v = item["value"]?.ToString() ?? string.Empty;
                         if (!string.IsNullOrEmpty(k)) dict[k] = v;
                     }
+                }
+
+                var consensus = root["consensusInfo"] as JObject;
+                if (consensus != null)
+                {
+                    string targetMean = consensus["priceTargetMean"]?.ToString();
+                    string recommMean = consensus["recommMean"]?.ToString();
+                    string createDate = consensus["createDate"]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(targetMean)) dict["__consensusTarget"] = targetMean;
+                    if (!string.IsNullOrWhiteSpace(recommMean)) dict["__consensusRecomm"] = recommMean;
+                    if (!string.IsNullOrWhiteSpace(createDate)) dict["__consensusDate"] = createDate;
                 }
             }
             catch { }

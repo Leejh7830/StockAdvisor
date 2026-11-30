@@ -180,6 +180,7 @@ namespace GateHelper.StockAdvisor.Services
                                 RecommendedBuyPrice = ind.RecommendedBuyPrice,
                                 SecondaryBuyPrice = ind.SecondaryBuyPrice,
                                 TimingBadge = ind.TimingBadge,
+                                MajorSupplyBadge = intel.SupplyBadge,
                                 HasCriticalLandmine = intel.HasCriticalLandmine
                             };
                             var verdict = StockVerdictHelper.Evaluate(tempItem);
@@ -351,6 +352,9 @@ namespace GateHelper.StockAdvisor.Services
                     string code = s["itemCode"]?.ToString();
                     string name = s["stockName"]?.ToString();
                     if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(name)) continue;
+
+                    // 스팩(SPAC) · 우선주는 주도주 스캔 및 매수추천 등록 풀에서 원천 제외
+                    if (StockVerdictHelper.IsExcludedSpecialStock(code, name)) continue;
 
                     string closeStr = s["closePriceRaw"]?.ToString() ?? s["closePrice"]?.ToString();
                     string changeStr = s["fluctuationsRatio"]?.ToString();

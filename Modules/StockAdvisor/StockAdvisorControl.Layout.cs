@@ -211,7 +211,7 @@ namespace GateHelper.StockAdvisor
             mnuTradeJournal.Click += (s, e) => ShowTradeJournalDialog();
             var mnuImport = new ToolStripMenuItem("증권사 계좌 잔고 가져오기 (엑셀/CSV)");
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
-            var mnuKbSec = new ToolStripMenuItem("KB증권 Open API 실시간 잔고 연동 설정");
+            var mnuKbSec = new ToolStripMenuItem("[미사용] KB증권 Open API 실시간 잔고 연동 설정");
             mnuKbSec.Click += (s, e) => ShowKbSettingDialog();
             var mnuHelpScore = new ToolStripMenuItem("AI 종목 종합 평가 점수 산출 기준 안내");
             mnuHelpScore.Click += (s, e) => ShowScoreHelpDialog();
