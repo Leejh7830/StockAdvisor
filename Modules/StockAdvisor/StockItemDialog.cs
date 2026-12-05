@@ -26,6 +26,7 @@ namespace GateHelper.StockAdvisor
         private StockSearchPopup _searchPopup;
 
         private bool _isPriceVerified = false;
+        private decimal _verifiedCurrentPrice = 0m;
 
         public StockHoldingItem Item { get; private set; }
 
@@ -53,6 +54,7 @@ namespace GateHelper.StockAdvisor
                 txtMemo.Text = existingItem.Memo;
                 chkBrokerOrder.Checked = existingItem.IsBrokerOrderSet;
                 lblPreviewPrice.Text = $"현재가: {existingItem.CurrentPrice:N0}원 ({existingItem.ChangeRate:+0.00;-0.00}%)";
+                _verifiedCurrentPrice = existingItem.CurrentPrice;
                 _isPriceVerified = true;
 
                 if (existingItem.IsWatchlist)
@@ -491,6 +493,7 @@ namespace GateHelper.StockAdvisor
                     }
 
                     string currency = priceInfo.IsForeign ? "$" : "원";
+                    _verifiedCurrentPrice = priceInfo.CurrentPrice;
                     lblPreviewPrice.Text = $"✔ 조회 성공: {txtName.Text} | 현재가 {priceInfo.CurrentPrice:N0}{currency} ({priceInfo.ChangeRate:+0.00;-0.00}%)";
                     lblPreviewPrice.ForeColor = Color.FromArgb(70, 230, 140);
                     _isPriceVerified = true;
@@ -543,6 +546,84 @@ namespace GateHelper.StockAdvisor
                         MessageBoxIcon.Warning);
                     txtSearchQuery.Focus();
                     return;
+                }
+            }
+
+            // 보유 종목 수량·평단 오입력 방어 인터락 (수량↔평단 뒤바뀜 및 비정상 금액 원천 방지)
+            if (!rdoWatchlist.Checked)
+            {
+                int qty = (int)numQuantity.Value;
+                decimal buyPrice = numBuyPrice.Value;
+
+                if (qty <= 0)
+                {
+                    MessageBox.Show("보유 종목의 수량은 1주 이상이어야 합니다.\n(0주 관심종목으로 등록하려면 '★ 관심 종목'을 선택하세요.)", "수량 입력 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    numQuantity.Focus();
+                    return;
+                }
+
+                if (buyPrice <= 0m)
+                {
+                    MessageBox.Show("보유 종목의 매수 평단가를 입력해주세요.", "평단가 입력 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    numBuyPrice.Focus();
+                    return;
+                }
+
+                decimal totalBuyAmount = qty * buyPrice;
+                var warnings = new System.Collections.Generic.List<string>();
+
+                if (qty >= 1000 && buyPrice <= 100m)
+                {
+                    warnings.Add("🚨 [수량 ↔ 평단가 뒤바뀜 강력 의심!] 수량이 매우 크고 평단가가 매우 작습니다.");
+                }
+                if (buyPrice <= 100m)
+                {
+                    warnings.Add($"• 매수 평단가가 100원 이하({buyPrice:N0}원)로 비정상적으로 낮습니다.");
+                }
+                if (qty > 100)
+                {
+                    warnings.Add($"• 보유 수량이 100주를 초과({qty:N0}주)했습니다.");
+                }
+                if (_verifiedCurrentPrice > 0m)
+                {
+                    decimal diffRatio = Math.Abs(buyPrice - _verifiedCurrentPrice) / _verifiedCurrentPrice;
+                    if (diffRatio >= 0.50m)
+                    {
+                        warnings.Add($"• 입력 평단({buyPrice:N0}원)이 현재가({_verifiedCurrentPrice:N0}원)와 {diffRatio * 100m:F0}% 이상 차이납니다.");
+                    }
+                }
+                if (totalBuyAmount >= 30000000m)
+                {
+                    warnings.Add($"• 1종목 총 매수금액이 {totalBuyAmount:N0}원(3,000만원 이상)입니다.");
+                }
+
+                if (warnings.Count > 0)
+                {
+                    string currentPriceInfo = _verifiedCurrentPrice > 0m ? $" (현재가: {_verifiedCurrentPrice:N0}원)" : string.Empty;
+                    string msg =
+                        "입력하신 보유 수량 또는 매수 평단가에 이상 징후가 감지되었습니다.\n" +
+                        "수량과 평단가가 반대로 입력되지 않았는지 반드시 확인해 주세요!\n\n" +
+                        string.Join("\n", warnings) + "\n\n" +
+                        $"─────────────────────────\n" +
+                        $"• 입력 수량 : {qty:N0}주\n" +
+                        $"• 입력 평단 : {buyPrice:N0}원{currentPriceInfo}\n" +
+                        $"• 총 매수금 : {totalBuyAmount:N0}원\n" +
+                        $"─────────────────────────\n\n" +
+                        "정말 이대로 저장하시겠습니까?";
+
+                    var confirm = MessageBox.Show(
+                        msg,
+                        "⚠️ 수량·평단 오입력 방지 확인",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning,
+                        MessageBoxDefaultButton.Button2);
+
+                    if (confirm != DialogResult.Yes)
+                    {
+                        if (buyPrice <= 100m) numBuyPrice.Focus();
+                        else numQuantity.Focus();
+                        return;
+                    }
                 }
             }
 

@@ -8,10 +8,11 @@ namespace GateHelper.StockAdvisor
 {
     /// <summary>
     /// 보유 종목 목표가/손절가 또는 관심 종목 적정 매수가 도달 시 화면 우측 하단에 표시되는 다크 네온 토스트 알림
-    /// (Sticky 모드: 사용자가 직접 클릭 또는 닫기[✕]할 때까지 화면에 영구 유지되어 중요한 타점을 놓치지 않음)
+    /// (클릭·닫기[✕] 또는 10분 경과 시 자동 종료되어 화면 잔류 방지)
     /// </summary>
     public class StockToastNotification : Form
     {
+        private const int AutoCloseDurationMs = 10 * 60 * 1000; // 10분 후 자동 닫힘
         private static readonly List<StockToastNotification> _openToasts = new List<StockToastNotification>();
         public static event Action<StockAlertLogItem> AlertLogged;
 
@@ -34,6 +35,7 @@ namespace GateHelper.StockAdvisor
 
         private readonly Action _onClickAction;
         private readonly ToastAlertType _alertType;
+        private readonly Timer _autoCloseTimer;
 
         public StockToastNotification(
             string stockName,
@@ -183,11 +185,24 @@ namespace GateHelper.StockAdvisor
 
             this.FormClosed += (s, e) =>
             {
+                _autoCloseTimer?.Stop();
                 lock (_openToasts)
                 {
                     _openToasts.Remove(this);
                 }
             };
+
+            // 10분 후 자동 닫힘 타이머 (클릭 없이 장시간 화면에 방치되는 현상 방지)
+            _autoCloseTimer = new Timer { Interval = AutoCloseDurationMs };
+            _autoCloseTimer.Tick += (s, e) =>
+            {
+                _autoCloseTimer.Stop();
+                if (!this.IsDisposed)
+                {
+                    this.Close();
+                }
+            };
+            _autoCloseTimer.Start();
         }
 
         private void HandleClick()
@@ -243,6 +258,8 @@ namespace GateHelper.StockAdvisor
         {
             if (disposing)
             {
+                _autoCloseTimer?.Stop();
+                _autoCloseTimer?.Dispose();
                 lock (_openToasts)
                 {
                     _openToasts.Remove(this);
