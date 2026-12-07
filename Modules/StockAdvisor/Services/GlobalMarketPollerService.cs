@@ -271,8 +271,9 @@ namespace GateHelper.StockAdvisor.Services
             tasks.Add(FetchStockNewsAsync("NVDA.O", "엔비디아 (NVDA)", 10));
             tasks.Add(FetchFederalRegisterNewsAsync());
 
-            // 2. 사용자 보유 종목이 있는 경우: 등록된 종목들의 뉴스를 동적으로 병렬 수집
+            // 2. 사용자 보유 종목이 있는 경우: 동시 HTTP 폭주 방지를 위해 SemaphoreSlim(10)으로 안전 스로틀링
             var holdingCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var throttledTargets = new List<(string Code, string Name)>();
             if (userHoldings != null)
             {
                 foreach (var h in userHoldings)
@@ -282,7 +283,7 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         string targetCode = h.StockCode;
                         string targetName = !string.IsNullOrWhiteSpace(h.StockName) ? h.StockName : targetCode;
-                        tasks.Add(FetchHoldingNewsWrapperAsync(targetCode, targetName));
+                        throttledTargets.Add((targetCode, targetName));
                     }
                 }
             }
@@ -299,7 +300,27 @@ namespace GateHelper.StockAdvisor.Services
 
             try
             {
-                await Task.WhenAll(tasks).ConfigureAwait(false);
+                using (var sem = new System.Threading.SemaphoreSlim(10))
+                {
+                    foreach (var tgt in throttledTargets)
+                    {
+                        var captured = tgt;
+                        tasks.Add(Task.Run(async () =>
+                        {
+                            await sem.WaitAsync().ConfigureAwait(false);
+                            try
+                            {
+                                return await FetchHoldingNewsWrapperAsync(captured.Code, captured.Name).ConfigureAwait(false);
+                            }
+                            finally
+                            {
+                                sem.Release();
+                            }
+                        }));
+                    }
+
+                    await Task.WhenAll(tasks).ConfigureAwait(false);
+                }
 
                 foreach (var t in tasks)
                 {

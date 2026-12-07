@@ -110,11 +110,11 @@ namespace GateHelper.StockAdvisor.Services
                 // 진짜 돈이 몰린 핵심 주도 기준: 거래대금 500억 이상 & 상승(+) & 상승비율 55% 이상
                 grp.IsCoreLeader = grp.TotalTradingValueRaw >= 50000000000L && grp.ChangeRate > 0m && grp.RiseRatio >= 55m;
 
-                if (grp.TotalTradingValueRaw >= 500000000000L && grp.RiseRatio >= 65m)
+                if (grp.IsCoreLeader && grp.TotalTradingValueRaw >= 500000000000L && grp.RiseRatio >= 65m)
                 {
                     grp.PowerBadge = "🔥 핵심주도";
                 }
-                else if (grp.TotalTradingValueRaw >= 100000000000L && grp.RiseRatio >= 60m)
+                else if (grp.IsCoreLeader && grp.TotalTradingValueRaw >= 100000000000L && grp.RiseRatio >= 60m)
                 {
                     grp.PowerBadge = "💰 자금집중";
                 }

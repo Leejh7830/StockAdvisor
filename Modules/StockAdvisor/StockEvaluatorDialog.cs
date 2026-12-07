@@ -262,6 +262,7 @@ namespace GateHelper.StockAdvisor
         private void RenderResults(StockPriceDto price, TechnicalIndicatorService.IndicatorAnalysisResult tech, SupplyAndLandmineDto intel, QuantAnalysisResult quant, int finalScore, PositionGrade grade, StockRiskDiagnosis aiDiag = null)
         {
             // 카드 1 갱신
+            _lblStockHeader.UseMnemonic = false;
             _lblStockHeader.Text = $"{price.StockName} ({price.StockCode})";
             string chgPrefix = price.ChangeRate > 0 ? "+" : "";
             _lblPriceAndRate.Text = $"현재가: {price.CurrentPrice:N0}원 ({chgPrefix}{price.ChangeRate:F2}%)";
@@ -317,11 +318,11 @@ namespace GateHelper.StockAdvisor
                                        $"{consensusLine}\n" +
                                        $"{sizingLine}";
 
-            string exitGuide = !string.IsNullOrEmpty(tech.ExitTimingGuide) ? tech.ExitTimingGuide : tech.ExitTimingBadge;
-            string aiSection = aiDiag != null
-                ? $"\n\n【 🤖 {aiDiag.DiagnosisSource} 】\n• {aiDiag.RecommendedAction}\n• {aiDiag.ReasonSummary}"
+            // 좌측 하단 결론 박스 2단 압축 (중복되는 청산/방어 지침 및 AI 액션 반복 제거 → 스크롤 없이 한눈에 파악)
+            string aiSection = (aiDiag != null && !string.IsNullOrWhiteSpace(aiDiag.ReasonSummary))
+                ? $"\n\n【 🤖 {aiDiag.DiagnosisSource} 】\n{aiDiag.ReasonSummary}"
                 : string.Empty;
-            _lblTimingGuide.Text = $"{verdict.TitleText}\n{verdict.GuideText}\n\n【 청산/방어 지침 : {tech.ExitTimingBadge} 】\n{exitGuide}{aiSection}";
+            _lblTimingGuide.Text = $"{verdict.TitleText}\n{verdict.GuideText}{aiSection}";
             _lblTimingGuide.BackColor = verdict.BackColor;
             _lblTimingGuide.ForeColor = verdict.ForeColor;
             if (_pnlTimingGuideScroll != null)

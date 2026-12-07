@@ -392,14 +392,13 @@ namespace GateHelper.StockAdvisor
             return btn;
         }
 
+        private static readonly Pen PenHeaderBorder = new Pen(Color.FromArgb(0, 180, 220), 1f);
+
         private void ApplyCyberGlowTheme()
         {
             _pnlHeader.Paint += (s, e) =>
             {
-                using (var pen = new Pen(Color.FromArgb(0, 180, 220), 1))
-                {
-                    e.Graphics.DrawLine(pen, 0, _pnlHeader.Height - 1, _pnlHeader.Width, _pnlHeader.Height - 1);
-                }
+                e.Graphics.DrawLine(PenHeaderBorder, 0, _pnlHeader.Height - 1, _pnlHeader.Width, _pnlHeader.Height - 1);
             };
         }
 

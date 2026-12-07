@@ -55,7 +55,8 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Malgun Gothic", 12f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 180),
                 Location = new Point(20, y),
-                AutoSize = true
+                AutoSize = true,
+                UseMnemonic = false
             };
             this.Controls.Add(lblHeader);
             y += 30;

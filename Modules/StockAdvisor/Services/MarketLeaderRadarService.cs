@@ -77,7 +77,9 @@ namespace GateHelper.StockAdvisor.Services
         private static readonly HttpClient _httpClient;
         private static List<MarketLeaderItem> _cachedLeaders = null;
         private static DateTime _lastFetchedTime = DateTime.MinValue;
+        private static Task<List<MarketLeaderItem>> _inFlightScanTask = null;
         private static readonly object _cacheLock = new object();
+        private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(3);
 
         static MarketLeaderRadarService()
         {
@@ -94,17 +96,37 @@ namespace GateHelper.StockAdvisor.Services
 
         /// <summary>
         /// 코스피 100 + 코스닥 50 주도주 풀을 스캔하고 기술적 지표를 병렬 분석하여 반환합니다.
+        /// (Single-Flight: 진행 중 스캔이 있으면 중복 HTTP 요청 없이 기존 Task 결과를 공유, 3분 램 캐시)
         /// </summary>
         public static async Task<List<MarketLeaderItem>> ScanMarketLeadersAsync(bool forceRefresh = false, IProgress<int> progress = null)
         {
+            Task<List<MarketLeaderItem>> sharedTask;
             lock (_cacheLock)
             {
-                if (!forceRefresh && _cachedLeaders != null && (DateTime.Now - _lastFetchedTime).TotalSeconds < 60)
+                if (!forceRefresh && _cachedLeaders != null && (DateTime.Now - _lastFetchedTime) < CacheDuration)
                 {
+                    progress?.Report(100);
                     return new List<MarketLeaderItem>(_cachedLeaders);
+                }
+
+                if (!forceRefresh && _inFlightScanTask != null && !_inFlightScanTask.IsCompleted)
+                {
+                    sharedTask = _inFlightScanTask;
+                }
+                else
+                {
+                    sharedTask = ExecuteScanInternalAsync(progress);
+                    _inFlightScanTask = sharedTask;
                 }
             }
 
+            var result = await sharedTask.ConfigureAwait(false);
+            progress?.Report(100);
+            return result != null ? new List<MarketLeaderItem>(result) : new List<MarketLeaderItem>();
+        }
+
+        private static async Task<List<MarketLeaderItem>> ExecuteScanInternalAsync(IProgress<int> progress)
+        {
             var rawLeaders = new List<MarketLeaderItem>();
 
             // 1. 시가총액 상위 (코스피 100 + 코스닥 50) + 당일 거래대금 최상위 (코스피 40 + 코스닥 40) 병렬 수집

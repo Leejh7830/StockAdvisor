@@ -197,7 +197,7 @@ namespace GateHelper.StockAdvisor
 
             // 부가 도구 드롭다운 메뉴 (공간 절약 및 사용자 맞춤 메뉴화 - 불필요한 이모지 및 중복 메뉴 제거)
             var cmsMoreTools = new ContextMenuStrip();
-            var mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 & 섹터·테마 대장주");
+            var mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 && 섹터·테마 대장주");
             mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
             var mnuKeyStock = new ToolStripMenuItem("중요 종목 요약 브리핑");
             mnuKeyStock.Click += (s, e) => ShowKeyStockSummaryDialog();
@@ -205,9 +205,9 @@ namespace GateHelper.StockAdvisor
             mnuPanicExit.Click += (s, e) => ShowPanicExitDialog();
             var mnuOrderCompare = new ToolStripMenuItem("MTS/HTS 자동청산(익절·손절) 설정 대조기");
             mnuOrderCompare.Click += (s, e) => ShowBrokerOrderComparisonDialog();
-            var mnuAllocationChart = new ToolStripMenuItem("📊 계좌 섹터 & 현금 비중 분석 차트");
+            var mnuAllocationChart = new ToolStripMenuItem("📊 계좌 섹터 && 현금 비중 분석 차트");
             mnuAllocationChart.Click += (s, e) => ShowAccountAllocationChartDialog();
-            var mnuTradeJournal = new ToolStripMenuItem("📓 매매 복기 & 전략 승률 일지");
+            var mnuTradeJournal = new ToolStripMenuItem("📓 매매 복기 && 전략 승률 일지");
             mnuTradeJournal.Click += (s, e) => ShowTradeJournalDialog();
             var mnuImport = new ToolStripMenuItem("증권사 계좌 잔고 가져오기 (엑셀/CSV)");
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
@@ -468,14 +468,15 @@ namespace GateHelper.StockAdvisor
                         ? "✓ 증권앱 주문 설정됨 (체크 해제)"
                         : (selItm.IsWatchlist ? "증권앱 예약매수 걸림으로 체크" : "증권앱 자동청산 걸림으로 체크");
 
+                    string safeName = (selItm.StockName ?? string.Empty).Replace("&", "&&");
                     mnuToggleAlertMute.Text = selItm.IsAlertMuted
-                        ? $"🔔 [{selItm.StockName}] 실시간 알림 다시 켜기"
-                        : $"🔕 [{selItm.StockName}] 실시간 알림 끄기 (Mute)";
+                        ? $"🔔 [{safeName}] 실시간 알림 다시 켜기"
+                        : $"🔕 [{safeName}] 실시간 알림 끄기 (Mute)";
                     mnuToggleAlertMute.ForeColor = selItm.IsAlertMuted ? Color.FromArgb(0, 220, 120) : Color.FromArgb(255, 120, 130);
 
                     mnuToggleLongTermEtf.Text = selItm.IsLongTermEtf
-                        ? $"✓ [{selItm.StockName}] 장기/ETF 적립 모드 해제 (일반 스윙)"
-                        : $"🛡️ [{selItm.StockName}] 장기/ETF 적립 모드 켜기 (칼손절 제외)";
+                        ? $"✓ [{safeName}] 장기/ETF 적립 모드 해제 (일반 스윙)"
+                        : $"🛡️ [{safeName}] 장기/ETF 적립 모드 켜기 (칼손절 제외)";
                     mnuToggleLongTermEtf.ForeColor = selItm.IsLongTermEtf ? Color.FromArgb(0, 225, 185) : SystemColors.ControlText;
                 }
                 else
@@ -588,6 +589,7 @@ namespace GateHelper.StockAdvisor
             _lblDetailTitle = new Label
             {
                 Text = "선택된 종목이 없습니다",
+                UseMnemonic = false,
                 Font = new Font("Malgun Gothic", 10.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(140, 200, 255),
                 Dock = DockStyle.Top,
@@ -599,6 +601,7 @@ namespace GateHelper.StockAdvisor
             _lblFinalVerdict = new Label
             {
                 Text = "[ AI 참모 최종 결론 : 좌측 목록에서 종목을 선택하세요 ]\n종목을 선택하시면 단일화된 최종 행동 결론이 표시됩니다.",
+                UseMnemonic = false,
                 Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(255, 220, 90),
                 BackColor = Color.FromArgb(36, 32, 20),

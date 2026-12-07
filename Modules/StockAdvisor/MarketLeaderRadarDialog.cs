@@ -424,13 +424,18 @@ namespace GateHelper.StockAdvisor
             {
                 if (this.IsHandleCreated && !this.IsDisposed)
                 {
-                    this.BeginInvoke(new Action(() => _pbScan.Value = Math.Min(100, Math.Max(10, pct))));
+                    this.BeginInvoke(new Action(() =>
+                    {
+                        if (this.IsDisposed || _pbScan == null || _pbScan.IsDisposed) return;
+                        _pbScan.Value = Math.Min(100, Math.Max(10, pct));
+                    }));
                 }
             });
 
             try
             {
                 var leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh, prog);
+                if (this.IsDisposed || this.Disposing) return;
                 _allLeaders = leaders ?? new List<MarketLeaderItem>();
 
                 // 이미 포트폴리오에 존재하는지 체크
@@ -457,12 +462,15 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
-                _lblStatus.Text = $"스캔 실패: {ex.Message}";
+                if (!this.IsDisposed && _lblStatus != null) _lblStatus.Text = $"스캔 실패: {ex.Message}";
             }
             finally
             {
-                _btnRefresh.Enabled = true;
-                _pbScan.Visible = false;
+                if (!this.IsDisposed)
+                {
+                    if (_btnRefresh != null) _btnRefresh.Enabled = true;
+                    if (_pbScan != null) _pbScan.Visible = false;
+                }
             }
         }
 

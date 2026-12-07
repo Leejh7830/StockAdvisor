@@ -46,7 +46,7 @@ namespace GateHelper.StockAdvisor
 
             _lblStatus = new Label
             {
-                Text = "• [⚡ KB 실시간 연동]을 눌러 설정 후 잔고를 불러오거나, HTS 복사 후 [클립보드 붙여넣기]를 누르세요.",
+                Text = "• 증권사 HTS 잔고 표를 복사(Ctrl+C) 후 [클립보드 붙여넣기]하거나 [CSV 파일 열기]를 이용하세요.",
                 ForeColor = Color.FromArgb(170, 185, 210),
                 TextAlign = ContentAlignment.MiddleLeft,
                 Dock = DockStyle.Fill,

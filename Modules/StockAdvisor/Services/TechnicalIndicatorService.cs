@@ -86,6 +86,12 @@ namespace GateHelper.StockAdvisor.Services
                     return result;
                 }
 
+                // 시세 조회 실패 등으로 currentPrice가 0이면 최근 종가로 안전 폴백 (0원 지표 오염 원천 차단)
+                if (currentPrice <= 0m && candles[0].Close > 0m)
+                {
+                    currentPrice = candles[0].Close;
+                }
+
                 // 1. 지지선(최근 20일 최저가) & 저항선(최고가)
                 decimal minLow = decimal.MaxValue;
                 decimal maxHigh = decimal.MinValue;
@@ -170,10 +176,16 @@ namespace GateHelper.StockAdvisor.Services
                         decimal avgVol = (decimal)prevSum / prevCount;
                         result.VolumeRatio = Math.Round(((decimal)candles[0].Volume / avgVol) * 100m, 1);
 
-                        // [장중 시간 보정 환산 거래량] 오전장에서도 평소 대비 페이스가 140% 이상 폭발하는지 정확히 포착 (09:00~15:30 = 390분)
+                        // [장중 시간 보정 환산 거래량] 국내 정규장 개장일(오늘 날짜 캔들)에만 장중 페이스 환산 적용 (공휴일·미국주 19.5배 뻥튀기 방지)
                         DateTime now = DateTime.Now;
+                        string cleanCodeForVol = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
+                        bool isOverseasForVol = cleanCodeForVol.EndsWith(".O") || cleanCodeForVol.EndsWith(".N") || cleanCodeForVol.EndsWith(".A") ||
+                                                System.Text.RegularExpressions.Regex.IsMatch(cleanCodeForVol, @"^[A-Z]{1,5}$");
                         decimal timeFactor = 1.0m;
-                        if (now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday)
+                        if (!isOverseasForVol &&
+                            candles[0].Date.Date == now.Date &&
+                            now.DayOfWeek != DayOfWeek.Saturday &&
+                            now.DayOfWeek != DayOfWeek.Sunday)
                         {
                             var t = now.TimeOfDay;
                             if (t >= TimeSpan.FromHours(9) && t < TimeSpan.FromMinutes(15 * 60 + 30))
@@ -340,8 +352,8 @@ namespace GateHelper.StockAdvisor.Services
                 }
 
                 // [돌파 히스테리시스 필터]
-                // 현재가가 저항선을 완전히 돌파 안착(저항선 +0.8% 이상 돌파)했을 때만 상향 목표 적용
-                if (currentPrice >= baseTarget * 1.008m)
+                // 현재가가 저항선을 완전히 돌파 안착(저항선 +2.0% 이상)했을 때만 상향 목표 적용 (1차 목표가 도달·익절 알림 선행 상향 누락 방지)
+                if (result.ResistancePrice > 0 && currentPrice >= result.ResistancePrice * 1.02m)
                 {
                     baseTarget = Math.Max(baseTarget, currentPrice * 1.05m);
                 }
@@ -466,16 +478,28 @@ namespace GateHelper.StockAdvisor.Services
                 ? (cleanCode.Contains(".") ? $"https://api.stock.naver.com/stock/{cleanCode}/price?pageSize=60&page=1" : $"https://api.stock.naver.com/stock/{cleanCode}.O/price?pageSize=60&page=1")
                 : $"https://m.stock.naver.com/api/stock/{cleanCode}/price?pageSize=60&page=1";
 
-            var response = await _httpClient.GetAsync(url).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode && isOverseas && !cleanCode.Contains("."))
+            string json = null;
+            using (var response = await _httpClient.GetAsync(url).ConfigureAwait(false))
             {
-                // .O 실패 시 .N 시도
-                response = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cleanCode}.N/price?pageSize=60&page=1").ConfigureAwait(false);
+                if (response.IsSuccessStatusCode)
+                {
+                    json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                }
             }
 
-            if (!response.IsSuccessStatusCode) return list;
+            if (json == null && isOverseas && !cleanCode.Contains("."))
+            {
+                // .O 실패 시 .N 시도
+                using (var fallbackResp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cleanCode}.N/price?pageSize=60&page=1").ConfigureAwait(false))
+                {
+                    if (fallbackResp.IsSuccessStatusCode)
+                    {
+                        json = await fallbackResp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+                }
+            }
 
-            string json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json)) return list;
             var token = JToken.Parse(json);
 
             // 네이버 응답이 JArray이거나 JObject 내 "value" 키에 배열이 들어있는 경우 둘 다 처리

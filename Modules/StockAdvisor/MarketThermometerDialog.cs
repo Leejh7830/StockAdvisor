@@ -398,6 +398,7 @@ namespace GateHelper.StockAdvisor
                 _sentiment = tSent.Result ?? _sentiment;
                 if (!this.IsDisposed) UpdateUi();
             }
+            catch { }
             finally
             {
                 if (!this.IsDisposed)
@@ -445,6 +446,13 @@ namespace GateHelper.StockAdvisor
                 _lblFgBadge.ForeColor = _sentiment.VixColor;
                 _lblFgDetail.Text = "• CNN 공포·탐욕 지수 일시 미응답\n• CBOE VIX 기준으로 변동성 경계 수준을 참고하세요.";
             }
+            else if (_sentiment != null && _sentiment.UpdatedAt > DateTime.MinValue)
+            {
+                _lblFgScore.Text = "수신 대기";
+                _lblFgScore.ForeColor = Color.FromArgb(160, 180, 205);
+                _lblFgBadge.Text = "[일시 미응답]";
+                _lblFgDetail.Text = "• 글로벌 심리 데이터 수신 지연 중입니다.\n• 잠시 후 하단 [전체 동기화]를 눌러 다시 시도해 주세요.";
+            }
 
             // 우측 카드: 국내 개미지수
             if (_sentiment != null && _sentiment.HasDomesticSupply)
@@ -458,6 +466,13 @@ namespace GateHelper.StockAdvisor
                     $"• KOSPI  개인 {FmtEok(_sentiment.KospiPersonal)} | 외인 {FmtEok(_sentiment.KospiForeign)} | 기관 {FmtEok(_sentiment.KospiInst)}\n" +
                     $"• KOSDAQ 개인 {FmtEok(_sentiment.KosdaqPersonal)} | 외인 {FmtEok(_sentiment.KosdaqForeign)} | 기관 {FmtEok(_sentiment.KosdaqInst)}\n" +
                     $"• 합산 : 개인 {FmtEok(_sentiment.TotalPersonal)}  vs  스마트머니(외+기) {FmtEok(_sentiment.TotalSmartMoney)}";
+            }
+            else if (_sentiment != null && _sentiment.UpdatedAt > DateTime.MinValue)
+            {
+                _lblAntScore.Text = "수신 대기";
+                _lblAntScore.ForeColor = Color.FromArgb(160, 180, 205);
+                _lblAntBadge.Text = "[일시 미응답]";
+                _lblAntDetail.Text = "• 국내 투자자별 수급 데이터 수신 지연 중입니다.\n• 잠시 후 하단 [전체 동기화]를 눌러 다시 시도해 주세요.";
             }
 
             _pnlFgGauge.Invalidate();

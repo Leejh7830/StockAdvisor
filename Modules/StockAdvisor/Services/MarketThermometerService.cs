@@ -122,7 +122,7 @@ namespace GateHelper.StockAdvisor.Services
                         }
                     }
 
-                    if (closePrices.Count == 0)
+                    if (closePrices.Count == 0 || curPrice <= 0m)
                     {
                         res.ErrorMessage = "종가 파싱 실패";
                         return res;

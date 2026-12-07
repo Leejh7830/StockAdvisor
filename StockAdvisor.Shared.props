@@ -88,6 +88,9 @@
     <Compile Include="Modules\StockAdvisor\MoneyFlowLeaderDialog.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Modules\StockAdvisor\BulkStockSelectionDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Modules\StockAdvisor\StockAlertHistoryDialog.cs">
       <SubType>Form</SubType>
     </Compile>

@@ -14,6 +14,14 @@ namespace GateHelper
 
     public class ToastNotification : Form
     {
+        private static readonly Font FontTitle = new Font("Malgun Gothic", 10, FontStyle.Bold);
+        private static readonly Font FontMessage = new Font("Malgun Gothic", 9, FontStyle.Regular);
+        private static readonly Font FontHint = new Font("Malgun Gothic", 8, FontStyle.Regular);
+        private static readonly Bitmap IconWarning = SystemIcons.Warning.ToBitmap();
+        private static readonly Bitmap IconError = SystemIcons.Error.ToBitmap();
+        private static readonly Bitmap IconInfo = SystemIcons.Information.ToBitmap();
+        private static readonly Bitmap IconSuccess = SystemIcons.Asterisk.ToBitmap();
+
         private Timer _animationTimer;
         private Timer _autoCloseTimer;
         private bool _isClosing = false;
@@ -31,8 +39,16 @@ namespace GateHelper
             this.Opacity = 0.0;
             this.Padding = new Padding(15);
             
-            // To make it rounded
-            this.Region = System.Drawing.Region.FromHrgn(CreateRoundRectRgn(0, 0, Width, Height, 15, 15));
+            // 네이티브 HRGN 핸들 누수 방지 (DeleteObject 필수 호출)
+            IntPtr hrgn = CreateRoundRectRgn(0, 0, Width, Height, 15, 15);
+            try
+            {
+                this.Region = System.Drawing.Region.FromHrgn(hrgn);
+            }
+            finally
+            {
+                if (hrgn != IntPtr.Zero) DeleteObject(hrgn);
+            }
 
             // Icon
             PictureBox pbIcon = new PictureBox();
@@ -43,24 +59,23 @@ namespace GateHelper
             switch (iconType)
             {
                 case ToastIcon.Warning:
-                    pbIcon.Image = SystemIcons.Warning.ToBitmap();
+                    pbIcon.Image = IconWarning;
                     break;
                 case ToastIcon.Error:
-                    pbIcon.Image = SystemIcons.Error.ToBitmap();
+                    pbIcon.Image = IconError;
                     break;
                 case ToastIcon.Info:
-                    pbIcon.Image = SystemIcons.Information.ToBitmap();
+                    pbIcon.Image = IconInfo;
                     break;
                 case ToastIcon.Success:
-                    // Using asterisk as a fallback for success if no specific icon exists
-                    pbIcon.Image = SystemIcons.Asterisk.ToBitmap();
+                    pbIcon.Image = IconSuccess;
                     break;
             }
 
             // Title
             Label lblTitle = new Label();
             lblTitle.Text = $"[StockAdvisor] {title}";
-            lblTitle.Font = new Font("Malgun Gothic", 10, FontStyle.Bold);
+            lblTitle.Font = FontTitle;
             lblTitle.Location = new Point(60, 15);
             lblTitle.AutoSize = true;
             lblTitle.ForeColor = Color.FromArgb(255, 215, 0); // Gold/Yellowish for visibility
@@ -68,7 +83,7 @@ namespace GateHelper
             // Message
             Label lblMessage = new Label();
             lblMessage.Text = message;
-            lblMessage.Font = new Font("Malgun Gothic", 9, FontStyle.Regular);
+            lblMessage.Font = FontMessage;
             lblMessage.Location = new Point(60, 38);
             lblMessage.Size = new Size(325, 48);
             lblMessage.ForeColor = Color.FromArgb(220, 220, 220);
@@ -76,7 +91,7 @@ namespace GateHelper
             // Close Hint (3초 후 자동 닫힘 안내)
             Label lblCloseHint = new Label();
             lblCloseHint.Text = (autoCloseMs > 0) ? "3초 후 자동 닫힘" : "클릭하여 닫기";
-            lblCloseHint.Font = new Font("Malgun Gothic", 8, FontStyle.Regular);
+            lblCloseHint.Font = FontHint;
             lblCloseHint.ForeColor = Color.Gray;
             lblCloseHint.AutoSize = true;
             lblCloseHint.Location = new Point(this.Width - 95, 10);
@@ -211,5 +226,8 @@ namespace GateHelper
             int nWidthEllipse, // width of ellipse
             int nHeightEllipse // height of ellipse
         );
+
+        [System.Runtime.InteropServices.DllImport("Gdi32.dll", EntryPoint = "DeleteObject")]
+        private static extern bool DeleteObject(IntPtr hObject);
     }
 }

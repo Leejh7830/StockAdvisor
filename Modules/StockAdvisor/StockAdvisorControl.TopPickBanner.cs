@@ -223,13 +223,16 @@ namespace GateHelper.StockAdvisor
                 // 시장 전체 코스피 100 + 코스닥 50 주도주 풀 스캔
                 var leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh).ConfigureAwait(false);
 
-                // 초엄격 알짜 필터링
+                // 초엄격 알짜 필터링 (A등급 8점↑ + 무지뢰(주주환원 포함) + 메이저 매수 전용 + 6중 안전벨트 CanBuy 통과, 최대 3종목)
                 var topPicks = (leaders ?? new List<MarketLeaderItem>())
-                    .Where(x => !x.IsEtf) // ETF/ETN 제외, 순수 알짜 주도주
-                    .Where(x => x.FinalScore >= 8) // 8점 이상 A/S급 우량주
-                    .Where(x => !x.HasCriticalLandmine && (x.LandmineBadge.Contains("안전") || x.LandmineBadge.Contains("우수") || x.LandmineBadge.Contains("클린"))) // 지뢰 0건
-                    .Where(x => x.SupplyBadge.Contains("메이저") || x.SupplyBadge.Contains("쌍끌이")) // 외인+기관 동시 대량 매집
-                    .Where(x => x.CanBuy || x.IsGoldenPullback || x.IsOversoldBounce || x.IsVolumeBreakout) // 매수 가능 신호
+                    .Where(x => x.IsScanned && !x.IsEtf) // 스캔 완료 + 순수 개별 주도주
+                    .Where(x => x.FinalScore >= 8) // 8점 이상 A급 최우량주
+                    .Where(x => !x.HasCriticalLandmine &&
+                                !string.IsNullOrEmpty(x.LandmineBadge) &&
+                                (x.LandmineBadge.Contains("안전") || x.LandmineBadge.Contains("우수") || x.LandmineBadge.Contains("클린") || x.LandmineBadge.Contains("주주환원"))) // 지뢰 0건 (주주환원 호재 포함)
+                    .Where(x => !string.IsNullOrEmpty(x.SupplyBadge) &&
+                                (x.SupplyBadge.Contains("쌍끌이매수") || (x.SupplyBadge.Contains("메이저") && x.SupplyBadge.Contains("매수")))) // 외인+기관 동시 매수 전용 (메이저 매도 차단)
+                    .Where(x => x.CanBuy) // 6중 안전벨트 매수추천 통과 종목만 (과열·이격·급락·공포장 차단)
                     .OrderByDescending(x => x.FinalScore)
                     .ThenByDescending(x => x.ChartScore + x.SupplyFinanceScore)
                     .ThenByDescending(x => x.TradingValueRaw)
@@ -260,7 +263,12 @@ namespace GateHelper.StockAdvisor
             _discoveredTopPickCount = (topPicks != null) ? topPicks.Count : 0;
 
             _flpTopPickCards.SuspendLayout();
-            _flpTopPickCards.Controls.Clear();
+            while (_flpTopPickCards.Controls.Count > 0)
+            {
+                var oldCtrl = _flpTopPickCards.Controls[0];
+                _flpTopPickCards.Controls.RemoveAt(0);
+                oldCtrl.Dispose();
+            }
 
             if (topPicks == null || topPicks.Count == 0)
             {
@@ -457,9 +465,6 @@ namespace GateHelper.StockAdvisor
             };
             lblSupply.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
 
-            var tt = new ToolTip();
-            tt.SetToolTip(pnlCard, $"클릭 시 {stock.StockName} 종목의 AI 정밀 진단 팝업을 엽니다.\n오른쪽 [+ 담기]를 누르면 내 관심종목 리스트에 즉시 추가됩니다.");
-
             pnlCard.Controls.Add(lblRank);
             pnlCard.Controls.Add(lblName);
             pnlCard.Controls.Add(btnAdd);
@@ -485,27 +490,7 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            var newItem = new StockHoldingItem
-            {
-                StockCode = leader.StockCode,
-                StockName = leader.StockName,
-                Quantity = 0, // 관심종목
-                BuyPrice = 0m,
-                CurrentPrice = leader.CurrentPrice,
-                ChangeRate = leader.ChangeRate,
-                FinalScore = leader.FinalScore,
-                ChartScore = leader.ChartScore,
-                SupplyFinanceScore = leader.SupplyFinanceScore,
-                MajorSupplyBadge = leader.SupplyBadge,
-                LandmineBadge = leader.LandmineBadge,
-                HasCriticalLandmine = leader.HasCriticalLandmine,
-                TimingBadge = leader.PrimaryStrategyBadge,
-                Memo = $"[AI 시장 알짜 추천] {leader.PrimaryStrategyBadge} 발굴 등록"
-            };
-
-            _portfolio.Items.Add(newItem);
-            SavePortfolio();
-            UpdateUi();
+            AddStockToWatchlist(leader.StockCode, leader.StockName, leader.CurrentPrice);
 
             // 모달 팝업 대신 3초 뒤 자동으로 사라지는 세련된 우측 하단 토스트 알림 연동
             string toastMsg = $"[{leader.StockName}] 관심종목 등록 완료!\n• 현재가: {leader.CurrentPrice:N0}원 ({leader.ChangeRate:+0.00;-0.00}%)\n• 종합점수: {leader.FinalScore}점 ({leader.PrimaryStrategyBadge})";

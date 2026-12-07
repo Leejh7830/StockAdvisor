@@ -378,13 +378,18 @@ namespace GateHelper.StockAdvisor
             {
                 if (this.IsHandleCreated && !this.IsDisposed)
                 {
-                    this.BeginInvoke(new Action(() => _pbScan.Value = Math.Min(100, Math.Max(15, pct))));
+                    this.BeginInvoke(new Action(() =>
+                    {
+                        if (this.IsDisposed || _pbScan == null || _pbScan.IsDisposed) return;
+                        _pbScan.Value = Math.Min(100, Math.Max(15, pct));
+                    }));
                 }
             });
 
             try
             {
                 _allGroups = await MoneyFlowLeaderService.FetchCoreMoneyFlowAsync(forceRefresh, prog);
+                if (this.IsDisposed || this.Disposing) return;
                 foreach (var grp in _allGroups)
                 {
                     foreach (var m in grp.Members)
@@ -403,12 +408,15 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
-                _lblStatus.Text = $"수집 실패: {ex.Message}";
+                if (!this.IsDisposed && _lblStatus != null) _lblStatus.Text = $"수집 실패: {ex.Message}";
             }
             finally
             {
-                _btnRefresh.Enabled = true;
-                _pbScan.Visible = false;
+                if (!this.IsDisposed)
+                {
+                    if (_btnRefresh != null) _btnRefresh.Enabled = true;
+                    if (_pbScan != null) _pbScan.Visible = false;
+                }
             }
         }
 

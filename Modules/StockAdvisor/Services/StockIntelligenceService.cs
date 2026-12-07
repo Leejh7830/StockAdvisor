@@ -106,6 +106,12 @@ namespace GateHelper.StockAdvisor.Services
                     result.LandmineBadge = "3년연속적자";
                     result.LandmineDetail = $"[재무지뢰] 3개년 연속 영업손실 (관리종목/상폐 위험)";
                 }
+                else if (discData.HasOverheatWarning)
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "과열경고";
+                    result.LandmineDetail = $"[과열주의] {discData.OverheatDetail} (기업 부실 아님 · 단기 급등 추격 금지)";
+                }
                 else if (finData.DebtRatio >= 250m)
                 {
                     result.HasCriticalLandmine = false;
@@ -251,16 +257,34 @@ namespace GateHelper.StockAdvisor.Services
 
                     if (title == "영업이익")
                     {
-                        // 최근 연도별 적자(cx == "minus") 카운트
-                        int minusCount = 0;
+                        // 확정 결산 연도의 최근 연속 적자(cx == "minus")만 정밀 집계 (미래 추정치(E) 제외, 흑자 전환 시 연속 카운트 초기화)
+                        int consecutiveLoss = 0;
+                        int currentYear = DateTime.Now.Year;
                         foreach (var prop in cols.Properties())
                         {
-                            if (prop.Value["cx"]?.ToString() == "minus")
+                            string key = prop.Name ?? string.Empty;
+                            var cell = prop.Value as JObject;
+                            if (cell == null) continue;
+
+                            // 미래 컨센서스 추정치 컬럼 제외 (예: "(E)" 또는 현재 연도 이상 추정치)
+                            if (key.Contains("E") || cell["isConsensus"]?.ToString() == "Y") continue;
+                            if (key.Length >= 4 && int.TryParse(key.Substring(0, 4), out int fy) && fy >= currentYear) continue;
+
+                            string valStr = cell["value"]?.ToString()?.Replace(",", "").Trim();
+                            if (string.IsNullOrEmpty(valStr) || valStr == "-") continue;
+
+                            bool isMinus = cell["cx"]?.ToString() == "minus" ||
+                                           (decimal.TryParse(valStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal opVal) && opVal < 0m);
+                            if (isMinus)
                             {
-                                minusCount++;
+                                consecutiveLoss++;
+                            }
+                            else
+                            {
+                                consecutiveLoss = 0;
                             }
                         }
-                        res.ConsecutiveLossYears = minusCount;
+                        res.ConsecutiveLossYears = consecutiveLoss;
                     }
                     else if (title == "부채비율")
                     {
@@ -289,6 +313,9 @@ namespace GateHelper.StockAdvisor.Services
             public string CriticalBadge { get; set; } = string.Empty;
             public string CriticalDetail { get; set; } = string.Empty;
 
+            public bool HasOverheatWarning { get; set; } = false;
+            public string OverheatDetail { get; set; } = string.Empty;
+
             public bool HasShareholderFriendly { get; set; } = false;
             public string ShareholderDetail { get; set; } = string.Empty;
 
@@ -309,37 +336,51 @@ namespace GateHelper.StockAdvisor.Services
                 for (int i = 0; i < checkCount; i++)
                 {
                     string title = arr[i]["title"]?.ToString() ?? string.Empty;
+                    bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") || title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
 
-                    // 1. 치명적 지뢰 공시 키워드 필터
-                    if (title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행"))
+                    // 1. 치명적 지뢰 공시 키워드 필터 (상환·소각·해제·단기과열 예고 오탐 방지)
+                    bool isCbBwKeyword = title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행");
+                    if (isCbBwKeyword && !title.Contains("취득") && !title.Contains("소각") && !title.Contains("상환") && !isResolvedOrCancelled)
                     {
-                        res.HasCriticalLandmine = true;
-                        res.CriticalBadge = "CB/BW발행";
-                        res.CriticalDetail = title;
-                        break;
+                        if (title.Contains("발행") || title.Contains("결정"))
+                        {
+                            res.HasCriticalLandmine = true;
+                            res.CriticalBadge = "CB/BW발행";
+                            res.CriticalDetail = title;
+                            break;
+                        }
                     }
-                    if (title.Contains("유상증자 결정"))
+                    if (title.Contains("유상증자 결정") && !isResolvedOrCancelled)
                     {
                         res.HasCriticalLandmine = true;
                         res.CriticalBadge = "유상증자";
                         res.CriticalDetail = title;
                         break;
                     }
-                    if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정")))
+                    if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정")) && !isResolvedOrCancelled)
                     {
                         res.HasCriticalLandmine = true;
                         res.CriticalBadge = "감사의견거절";
                         res.CriticalDetail = title;
                         break;
                     }
-                    if (title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지"))
+                    if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열"))
+                    {
+                        if (!res.HasOverheatWarning && !isResolvedOrCancelled)
+                        {
+                            res.HasOverheatWarning = true;
+                            res.OverheatDetail = title;
+                        }
+                        continue;
+                    }
+                    if ((title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지")) && !isResolvedOrCancelled && !title.Contains("예고"))
                     {
                         res.HasCriticalLandmine = true;
                         res.CriticalBadge = "관리종목위기";
                         res.CriticalDetail = title;
                         break;
                     }
-                    if (title.Contains("횡령") || title.Contains("배임"))
+                    if ((title.Contains("횡령") || title.Contains("배임")) && !isResolvedOrCancelled)
                     {
                         res.HasCriticalLandmine = true;
                         res.CriticalBadge = "횡령배임발생";

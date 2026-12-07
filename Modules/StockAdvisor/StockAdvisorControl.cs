@@ -265,6 +265,15 @@ namespace GateHelper.StockAdvisor
             MarketLeaderRadarDialog.SavedMaxPriceManText = string.IsNullOrWhiteSpace(_portfolio.RadarMaxPriceMan) ? "30" : _portfolio.RadarMaxPriceMan;
             MarketLeaderRadarDialog.OnFilterOptionsChanged = PersistRadarFilterOptions;
 
+            // 30분 이내 기존 AI 진단 결과를 공유 캐시에 시딩 (재실행 직후 종목평가 열람 시에도 0토큰 재사용)
+            if (_portfolio?.Items != null)
+            {
+                foreach (var itm in _portfolio.Items)
+                {
+                    if (itm?.LastDiagnosis != null) GeminiRiskAdvisorService.SeedCache(itm.LastDiagnosis);
+                }
+            }
+
             UpdateDiagnoseButtonStatus(false);
             UpdatePriceRefreshButtonStatus(false);
         }
@@ -375,16 +384,22 @@ namespace GateHelper.StockAdvisor
             SavePortfolio();
         }
 
+        private readonly object _savePortfolioLock = new object();
+        private bool _isOpeningThermometer = false;
+
         private void SavePortfolio()
         {
-            try
+            lock (_savePortfolioLock)
             {
-                string json = JsonConvert.SerializeObject(_portfolio, Formatting.Indented);
-                DpapiHelper.SaveEncryptedFile(SaveFilePath, json);
-            }
-            catch (Exception ex)
-            {
-                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.SavePortfolio");
+                try
+                {
+                    string json = JsonConvert.SerializeObject(_portfolio, Formatting.Indented);
+                    DpapiHelper.SaveEncryptedFile(SaveFilePath, json);
+                }
+                catch (Exception ex)
+                {
+                    LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.SavePortfolio");
+                }
             }
         }
 
@@ -445,8 +460,17 @@ namespace GateHelper.StockAdvisor
                     if (existing != null)
                     {
                         bool wasWatchlist = existing.Quantity <= 0;
-                        existing.Quantity += dlg.Item.Quantity;
-                        existing.BuyPrice = dlg.Item.BuyPrice;
+                        if (existing.Quantity > 0 && existing.BuyPrice > 0m && dlg.Item.Quantity > 0 && dlg.Item.BuyPrice > 0m)
+                        {
+                            decimal totalCost = (existing.Quantity * existing.BuyPrice) + (dlg.Item.Quantity * dlg.Item.BuyPrice);
+                            existing.Quantity += dlg.Item.Quantity;
+                            existing.BuyPrice = Math.Round(totalCost / existing.Quantity, 0);
+                        }
+                        else
+                        {
+                            existing.Quantity += dlg.Item.Quantity;
+                            if (dlg.Item.BuyPrice > 0m) existing.BuyPrice = dlg.Item.BuyPrice;
+                        }
                         existing.Memo = dlg.Item.Memo;
                         if (wasWatchlist && existing.Quantity > 0 && string.IsNullOrWhiteSpace(existing.EntryStrategy))
                         {
@@ -846,21 +870,28 @@ namespace GateHelper.StockAdvisor
 
         private async void ShowMarketThermometerDialog()
         {
-            if (_marketTemperature == null || (DateTime.Now - _marketTemperature.UpdatedAt).TotalSeconds > 15)
+            if (_isOpeningThermometer) return;
+            _isOpeningThermometer = true;
+            try
             {
-                var fresh = await MarketThermometerService.GetMarketTemperatureAsync(true).ConfigureAwait(true);
-                _marketTemperature = fresh;
-                if (_lblMarketThermometer != null && fresh.IsSuccess)
+                if (_marketTemperature == null || (DateTime.Now - _marketTemperature.UpdatedAt).TotalSeconds > 15)
                 {
-                    _lblMarketThermometer.Text = fresh.BadgeText;
-                    _lblMarketThermometer.ForeColor = fresh.BadgeForeColor;
-                    _lblMarketThermometer.BackColor = fresh.BadgeBackColor;
+                    await RefreshMarketThermometerAsync();
+                }
+
+                if (this.IsDisposed || this.Disposing) return;
+                using (var dlg = new MarketThermometerDialog(_marketTemperature))
+                {
+                    dlg.ShowDialog(this);
                 }
             }
-
-            using (var dlg = new MarketThermometerDialog(_marketTemperature))
+            catch (Exception ex)
             {
-                dlg.ShowDialog(this);
+                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.ShowMarketThermometerDialog");
+            }
+            finally
+            {
+                _isOpeningThermometer = false;
             }
         }
 
@@ -889,8 +920,17 @@ namespace GateHelper.StockAdvisor
                     {
                         if (newItem.Quantity > 0)
                         {
-                            existing.BuyPrice = newItem.BuyPrice;
-                            existing.Quantity += newItem.Quantity;
+                            if (existing.Quantity > 0 && existing.BuyPrice > 0m && newItem.BuyPrice > 0m)
+                            {
+                                decimal totalCost = (existing.Quantity * existing.BuyPrice) + (newItem.Quantity * newItem.BuyPrice);
+                                existing.Quantity += newItem.Quantity;
+                                existing.BuyPrice = Math.Round(totalCost / existing.Quantity, 0);
+                            }
+                            else
+                            {
+                                existing.BuyPrice = newItem.BuyPrice;
+                                existing.Quantity += newItem.Quantity;
+                            }
                         }
                         existing.CurrentPrice = newItem.CurrentPrice;
                         existing.ChangeRate = newItem.ChangeRate;
@@ -1014,33 +1054,42 @@ namespace GateHelper.StockAdvisor
                     return;
                 }
 
-                string preview = string.Join(", ", targets.Take(10).Select(x => $"{x.StockName}({x.Grade}·{x.FinalScore}점)"));
-                if (targets.Count > 10) preview += $" 외 {targets.Count - 10}종목";
-
-                var confirm = MessageBox.Show(
-                    $"전체 주도주 중 미등록 매수추천(A·B등급 · 6중 안전벨트 통과) {targets.Count}종목을 관심종목에 일괄 등록할까요?\n\n" +
-                    $"• 적용 필터: {filterDesc}\n" +
-                    $"• 대상: {preview}",
-                    "매수추천 주도주 일괄 등록",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Question);
-
-                if (confirm != DialogResult.Yes) return;
-
-                int addedCount = 0;
-                foreach (var itm in targets)
+                var rows = targets.Select(x => new BulkSelectRow
                 {
-                    try
+                    StockCode = x.StockCode,
+                    StockName = x.StockName,
+                    CurrentPrice = x.CurrentPrice,
+                    ChangeRate = x.ChangeRate,
+                    GradeScoreText = $"{x.Grade} · {x.FinalScore}점",
+                    SupplyBadge = x.SupplyBadge,
+                    ReasonOrStrategy = x.PrimaryStrategyBadge,
+                    TagObject = x
+                }).ToList();
+
+                using (var dlg = new BulkStockSelectionDialog(
+                    isAddMode: true,
+                    title: $"🟢 매수추천 주도주 선택 등록 ({rows.Count}종목)",
+                    subtitle: $"적용 필터: {filterDesc} | 전체 주도주 중 6중 안전벨트를 통과한 미등록 종목입니다.",
+                    rows: rows,
+                    onEvaluateStock: (code, owner) => ShowStockEvaluatorDialog(code, owner)))
+                {
+                    if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedRows.Count == 0) return;
+
+                    int addedCount = 0;
+                    foreach (var row in dlg.SelectedRows)
                     {
-                        AddStockToWatchlist(itm.StockCode, itm.StockName, itm.CurrentPrice);
-                        addedCount++;
+                        try
+                        {
+                            AddStockToWatchlist(row.StockCode, row.StockName, row.CurrentPrice);
+                            addedCount++;
+                        }
+                        catch { }
                     }
-                    catch { }
-                }
 
-                if (addedCount > 0)
-                {
-                    ToastNotification.Show($"매수추천 주도주 {addedCount}종목을 관심종목에 일괄 등록했습니다.", "매수추천 일괄 등록 완료", ToastIcon.Success);
+                    if (addedCount > 0)
+                    {
+                        ToastNotification.Show($"선택한 매수추천 주도주 {addedCount}종목을 관심종목에 등록했습니다.", "매수추천 선택 등록 완료", ToastIcon.Success);
+                    }
                 }
             }
             catch (Exception ex)
@@ -1073,27 +1122,52 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            string preview = string.Join(", ", targets.Take(10).Select(x => $"{x.StockName}({x.Grade})"));
-            if (targets.Count > 10) preview += $" 외 {targets.Count - 10}종목";
-
-            var confirm = MessageBox.Show(
-                $"내 관심종목 중 [매수금지] 판정 {targets.Count}종목을 목록에서 일괄 제외할까요?\n\n" +
-                $"• 대상: {preview}\n" +
-                $"• 실제 보유 종목(수량 1주 이상)은 절대 삭제되지 않습니다.",
-                "매수금지 종목 일괄 제외",
-                MessageBoxButtons.YesNo,
-                MessageBoxIcon.Question);
-
-            if (confirm != DialogResult.Yes) return;
-
-            foreach (var t in targets)
+            var rows = targets.Select(x =>
             {
-                _portfolio.Items.Remove(t);
-            }
+                var v = StockVerdictHelper.Evaluate(x);
+                string reason = x.HasCriticalLandmine
+                    ? $"[지뢰] {x.LandmineBadge}"
+                    : (StockVerdictHelper.IsSpacStock(x.StockName) ? "스팩(SPAC) 자동 제외"
+                    : (StockVerdictHelper.IsPreferredStock(x.StockCode, x.StockName) ? "우선주 자동 제외"
+                    : v.GuideText));
+                return new BulkSelectRow
+                {
+                    StockCode = x.StockCode,
+                    StockName = x.StockName,
+                    CurrentPrice = x.CurrentPrice,
+                    ChangeRate = x.ChangeRate,
+                    GradeScoreText = $"{x.Grade} · {x.FinalScore}점",
+                    SupplyBadge = x.MajorSupplyBadge,
+                    ReasonOrStrategy = reason,
+                    TagObject = x
+                };
+            }).ToList();
 
-            SavePortfolio();
-            UpdateUi();
-            ToastNotification.Show($"매수금지 관심종목 {targets.Count}종목을 깔끔하게 제외했습니다.", "매수금지 일괄 제외 완료", ToastIcon.Success);
+            using (var dlg = new BulkStockSelectionDialog(
+                isAddMode: false,
+                title: $"🚫 매수금지 관심종목 선택 제외 ({rows.Count}종목)",
+                subtitle: "체크된 관심종목만 목록에서 제외됩니다. (실제 보유 종목 1주 이상은 절대 제외되지 않습니다)",
+                rows: rows,
+                onEvaluateStock: (code, owner) => ShowStockEvaluatorDialog(code, owner)))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK || dlg.SelectedRows.Count == 0) return;
+
+                int removedCount = 0;
+                foreach (var row in dlg.SelectedRows)
+                {
+                    if (row.TagObject is StockHoldingItem item && _portfolio.Items.Remove(item))
+                    {
+                        removedCount++;
+                    }
+                }
+
+                if (removedCount > 0)
+                {
+                    SavePortfolio();
+                    UpdateUi();
+                    ToastNotification.Show($"선택한 매수금지 관심종목 {removedCount}종목을 목록에서 제외했습니다.", "매수금지 선택 제외 완료", ToastIcon.Success);
+                }
+            }
         }
 
         private void ShowTradeJournalDialog()
@@ -1178,7 +1252,7 @@ namespace GateHelper.StockAdvisor
                     var ind = indTask.Result;
                     var intel = intelTask.Result;
 
-                    if (ind != null)
+                    if (ind != null && ind.IsSuccess)
                     {
                         newItem.Rsi = ind.Rsi;
                         newItem.VolumeRatio = ind.VolumeRatio;
@@ -1206,7 +1280,7 @@ namespace GateHelper.StockAdvisor
                         newItem.DebtRatio = intel.DebtRatio;
                         newItem.ConsecutiveLossYears = intel.ConsecutiveLossYears;
                     }
-                    if (ind != null && intel != null)
+                    if (ind != null && ind.IsSuccess && intel != null)
                     {
                         var unifiedScore = StockIntelligenceService.CalculateUnifiedScores(ind, intel, 0);
                         newItem.ChartScore = unifiedScore.ChartScore;
@@ -1216,10 +1290,14 @@ namespace GateHelper.StockAdvisor
                         newItem.FinalScore = unifiedScore.FinalScore;
                     }
 
-                    SavePortfolio();
                     if (this.IsHandleCreated && !this.IsDisposed)
                     {
-                        this.BeginInvoke(new Action(UpdateUi));
+                        this.BeginInvoke(new Action(() =>
+                        {
+                            if (this.IsDisposed) return;
+                            SavePortfolio();
+                            UpdateUi();
+                        }));
                     }
                 }
                 catch { }

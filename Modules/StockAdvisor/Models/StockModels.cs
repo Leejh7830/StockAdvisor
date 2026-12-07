@@ -91,7 +91,7 @@ namespace GateHelper.StockAdvisor.Models
             {
                 return ("위험", Color.FromArgb(255, 75, 75), true);
             }
-            if (raw.Contains("부채") || item.DebtRatio >= 250m)
+            if (raw.Contains("부채") || raw.Contains("과열") || item.DebtRatio >= 250m)
             {
                 return ("주의", Color.FromArgb(255, 170, 50), true);
             }

@@ -61,7 +61,8 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Malgun Gothic", 11f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 255),
                 Dock = DockStyle.Top,
-                Height = 24
+                Height = 24,
+                UseMnemonic = false
             };
 
             _lblStatsMain = new Label

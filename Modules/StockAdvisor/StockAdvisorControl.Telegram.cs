@@ -11,11 +11,14 @@ namespace GateHelper.StockAdvisor
     {
         #region [Telegram Two-Way Remote Query Bot]
 
+        private bool _isPollingTelegram = false;
+
         private void SetupTelegramPollTimer()
         {
             _telegramPollTimer = new Timer { Interval = 5000 }; // 기본 5초 경량 폴링 (심야 자동 20초 절전)
             _telegramPollTimer.Tick += async (s, e) =>
             {
+                if (_isPollingTelegram) return;
                 if (_portfolio == null || !_portfolio.EnableMobilePushAlert) return;
                 if (string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) || string.IsNullOrWhiteSpace(_portfolio.TelegramChatId)) return;
 
@@ -27,7 +30,16 @@ namespace GateHelper.StockAdvisor
                     _telegramPollTimer.Interval = targetInterval;
                 }
 
-                await MobilePushAlertService.PollAndHandleTelegramCommandsAsync(_portfolio, HandleTelegramCommand);
+                _isPollingTelegram = true;
+                try
+                {
+                    await MobilePushAlertService.PollAndHandleTelegramCommandsAsync(_portfolio, HandleTelegramCommand);
+                }
+                catch { }
+                finally
+                {
+                    _isPollingTelegram = false;
+                }
             };
             _telegramPollTimer.Start();
         }

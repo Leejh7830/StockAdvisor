@@ -186,16 +186,6 @@ namespace GateHelper.StockAdvisor
         private static readonly Font GuideFont = new Font("Malgun Gothic", 9.2f);
         private static readonly Font BadgeFont = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
 
-        private static readonly SolidBrush TextWhiteBrush = new SolidBrush(Color.White);
-        private static readonly SolidBrush TextMutedBrush = new SolidBrush(Color.FromArgb(170, 185, 210));
-        private static readonly SolidBrush TextCyanBrush = new SolidBrush(Color.FromArgb(0, 230, 255));
-        private static readonly SolidBrush TextGoldBrush = new SolidBrush(Color.FromArgb(255, 215, 64));
-        private static readonly SolidBrush TextGreenBrush = new SolidBrush(Color.FromArgb(0, 230, 118));
-        private static readonly SolidBrush TextRedBrush = new SolidBrush(Color.FromArgb(255, 95, 110));
-
-        private static readonly Pen PenBorder = new Pen(Color.FromArgb(42, 54, 74), 1f);
-        private static readonly Pen PenActiveCard = new Pen(Color.FromArgb(0, 216, 255), 1.2f);
-
         #endregion
 
         #region UI Fields
@@ -520,7 +510,7 @@ namespace GateHelper.StockAdvisor
                 if (parts.Length < 6) continue;
 
                 // 헤더 라인 감지
-                if (line.Contains("종목코드") || line.Contains("손실제한") || line.Contains("이익목표") || line.Contains("합꼐"))
+                if (line.Contains("종목코드") || line.Contains("손실제한") || line.Contains("이익목표") || line.Contains("합계"))
                 {
                     // 동적 헤더 인덱스 매핑
                     for (int i = 0; i < parts.Length; i++)
@@ -604,10 +594,11 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            // 코드 또는 이름으로 매칭
+            // 코드(앞자리 0 제거 정규화) 또는 이름으로 매칭
+            string normItemCode = (item.StockCode ?? string.Empty).Trim().TrimStart('0');
             var held = _portfolio.Items.FirstOrDefault(x =>
-                x.StockCode.Equals(item.StockCode, StringComparison.OrdinalIgnoreCase) ||
-                x.StockName.Equals(item.StockName, StringComparison.OrdinalIgnoreCase));
+                (!string.IsNullOrEmpty(normItemCode) && (x.StockCode ?? string.Empty).Trim().TrimStart('0').Equals(normItemCode, StringComparison.OrdinalIgnoreCase)) ||
+                (x.StockName ?? string.Empty).Equals(item.StockName, StringComparison.OrdinalIgnoreCase));
 
             if (held != null)
             {
@@ -636,7 +627,7 @@ namespace GateHelper.StockAdvisor
                 // 1) 손절가: 장기/ETF 적립 모드는 단기 칼손절 대조 제외.
                 //    일반 종목은 이미 설정된 HTS 손절가가 AI 손절가보다 높으면(더 안전하면) 하향 금지 래칫 보호로 '적합' 처리!
                 //    AI 손절가가 더 높을 때만 ±1.5% 초과 시 트레일링 상향 권고
-                bool stopOk = held.IsLongTermEtf;
+                bool stopOk = held.IsLongTermEtf || item.AiStopPrice <= 0;
                 item.IsStopProtectedByRatchet = false;
                 item.IsStopWithinTolerance = false;
                 if (!held.IsLongTermEtf && item.HtsStopLossPrice > 0 && item.AiStopPrice > 0)
@@ -657,8 +648,8 @@ namespace GateHelper.StockAdvisor
                     }
                 }
 
-                // 2) 목표가: ±1.5% 이내 미세 변동은 오차 허용(유지)으로 처리해 잦은 HTS 수정 피로 제거
-                bool targetOk = false;
+                // 2) 목표가: ±1.5% 이내 미세 변동은 오차 허용(유지)으로 처리해 잦은 HTS 수정 피로 제거 (AI 목표가 미수신 시 오탐 방지)
+                bool targetOk = (item.AiTargetPrice <= 0);
                 item.IsTargetWithinTolerance = false;
                 if (item.HtsTargetPrice > 0 && item.AiTargetPrice > 0)
                 {

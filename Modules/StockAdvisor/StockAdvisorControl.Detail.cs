@@ -193,8 +193,8 @@ namespace GateHelper.StockAdvisor
                     bool isDangerAction = verdict.BadgeText.Contains("급락") || verdict.BadgeText.Contains("매수금지") || verdict.BadgeText.Contains("비중축소");
 
                     // 8: 수급 (외인·기관) - 메이저 매수(연초록), 외인/기관(하늘색), 수급공방(노란색), 개미홀로(주황색), 메이저 매도(빨간색)
-                    // 만약 최종 액션이 위험(급락/매수금지/비중축소)이면 수급이 양호해도 톤다운(뮤트)하여 뇌동매매 유인 차단!
-                    if (isDangerAction && (supplyInfo.Text.Contains("매수") || supplyInfo.Text.Contains("메이저")))
+                    // 만약 최종 액션이 위험(급락/매수금지/비중축소)이면 양호한 매수 수급만 톤다운(메이저 매도 빨간 경고는 유지!)
+                    if (isDangerAction && supplyInfo.Text.Contains("매수") && !supplyInfo.Text.Contains("개미"))
                     {
                         lvi.SubItems[8].ForeColor = Color.FromArgb(120, 150, 175);
                     }
@@ -231,7 +231,7 @@ namespace GateHelper.StockAdvisor
                     else if (tb.Contains("골든")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(130, 165, 175) : Color.FromArgb(0, 230, 118);
                     else if (tb.Contains("눌림목")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(160, 155, 130) : Color.FromArgb(255, 210, 60);
                     else if (tb.Contains("과매도")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(130, 165, 175) : Color.FromArgb(0, 230, 118);
-                    else if (tb.Contains("보유불필요")) lvi.SubItems[13].ForeColor = Color.FromArgb(255, 90, 90);
+                    else if (tb.Contains("비중축소") || tb.Contains("보유불필요")) lvi.SubItems[13].ForeColor = Color.FromArgb(255, 90, 90);
                     else lvi.SubItems[13].ForeColor = Color.FromArgb(190, 200, 215);
 
                     // 14: 최종 액션 (신호등 뱃지)
@@ -363,12 +363,13 @@ namespace GateHelper.StockAdvisor
                         else watchCount++;
 
                         var v = StockVerdictHelper.Evaluate(p);
-                        if (v.BadgeText.Contains("매수추천"))
+                        if (!p.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(p.StockName) && v.CanBuy)
                         {
                             buyCount++;
                             if (topPick == null) topPick = p;
                         }
-                        else if (v.BadgeText.Contains("급락") || v.BadgeText.Contains("비중축소") || v.BadgeText.Contains("매수금지") || p.ChangeRate <= -3.0m)
+                        else if (v.BadgeText.Contains("급락") || v.BadgeText.Contains("비중축소") || v.BadgeText.Contains("매수금지") ||
+                                 (p.IsPriceScrapeSuccess && p.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent))
                         {
                             dangerCount++;
                         }

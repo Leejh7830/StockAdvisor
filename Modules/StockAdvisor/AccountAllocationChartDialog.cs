@@ -399,7 +399,7 @@ namespace GateHelper.StockAdvisor
             // 시장 체온 연동 현금 방어력 진단 (체온 문구 중복 제거 및 1줄 피팅)
             string advice;
             Color adviceColor;
-            if (_thermoScore <= 34.0m)
+            if (_thermoScore < 34.5m)
             {
                 if (cashPct >= 30m)
                 {

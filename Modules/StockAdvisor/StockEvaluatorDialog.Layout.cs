@@ -36,6 +36,7 @@ namespace GateHelper.StockAdvisor
             var lblTitle = new Label
             {
                 Text = "종목 AI 즉시 진단 & 정통 퀀트 8대 우량주 스캐너",
+                UseMnemonic = false,
                 Font = new Font("Malgun Gothic", 12f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 255),
                 Dock = DockStyle.Top,
@@ -331,6 +332,7 @@ namespace GateHelper.StockAdvisor
             var lblCardTitle = new Label
             {
                 Text = "【 2. 메이저 수급 & 재무·지뢰 검증 】",
+                UseMnemonic = false,
                 Font = new Font("Malgun Gothic", 10.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 216, 255),
                 Dock = DockStyle.Top,

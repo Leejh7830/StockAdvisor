@@ -419,6 +419,7 @@ namespace GateHelper.StockAdvisor
 
                 string orderTypeName = _rbMarketOrder.Checked ? "시장가" : "최유리 지정가";
                 string orderNumber = string.Empty;
+                bool orderFailed = false;
 
                 if (kbClient != null)
                 {
@@ -436,12 +437,19 @@ namespace GateHelper.StockAdvisor
                     }
                     catch (Exception ex)
                     {
+                        orderFailed = true;
                         orderNumber = "ERR: " + ex.Message;
                     }
                 }
                 else
                 {
                     orderNumber = "SIM-" + DateTime.Now.ToString("HHmmssfff");
+                }
+
+                if (orderFailed)
+                {
+                    executedList.Add($"[주문 실패·잔고 유지] {item.StockName}({item.StockCode}) {exitQty:N0}주 ({orderNumber})");
+                    continue;
                 }
 
                 if (exitQty >= item.Quantity)

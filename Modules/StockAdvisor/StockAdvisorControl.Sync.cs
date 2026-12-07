@@ -157,6 +157,7 @@ namespace GateHelper.StockAdvisor
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
+                                                if (this.IsDisposed) return;
                                                 StockToastNotification.ShowAlert(
                                                     alertItm.StockName,
                                                     alertItm.StockCode,
@@ -168,8 +169,8 @@ namespace GateHelper.StockAdvisor
                                                     message: $"[{alertItm.StockName}] AI 익절가 변경: {prevT:N0}원 ➔ {chgTarget:N0}원 (MTS 정정 권고)"
                                                 );
                                             }));
+                                            item.LastDiagnosedTargetPrice = newTarget;
                                         }
-                                        item.LastDiagnosedTargetPrice = newTarget;
                                     }
                                     else if (item.LastDiagnosedTargetPrice <= 0)
                                     {
@@ -185,6 +186,7 @@ namespace GateHelper.StockAdvisor
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
+                                                if (this.IsDisposed) return;
                                                 StockToastNotification.ShowAlert(
                                                     alertItm.StockName,
                                                     alertItm.StockCode,
@@ -196,8 +198,8 @@ namespace GateHelper.StockAdvisor
                                                     message: $"[{alertItm.StockName}] AI 손절가 변경: {prevS:N0}원 ➔ {chgStop:N0}원 (MTS 정정 권고)"
                                                 );
                                             }));
+                                            item.LastDiagnosedStopPrice = newStop;
                                         }
-                                        item.LastDiagnosedStopPrice = newStop;
                                     }
                                     else if (item.LastDiagnosedStopPrice <= 0)
                                     {
@@ -532,8 +534,9 @@ namespace GateHelper.StockAdvisor
             // 2. 실시간 시세 동기화 및 가격 도달/주도주 레이더 감시 주기 체크
             if ((_portfolio.AutoPriceSyncEnabled || anyAlertEnabled) && _portfolio.PriceSyncIntervalMinutes > 0)
             {
-                // [9시 장 개장 즉시 감지 인터락] 9:00:00~9:01:30 사이 장 개장 첫 시세를 딜레이 없이 0초 만에 즉시 동기화!
-                if (now.Hour == 9 && now.Minute <= 1 && !_hasTriggeredMarketOpenSync)
+                // [9시 장 개장 즉시 감지 인터락] 평일 9:00:00~9:01:30 사이 장 개장 첫 시세를 딜레이 없이 즉시 동기화 (주말 제외)
+                if (now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday &&
+                    now.Hour == 9 && now.Minute <= 1 && !_hasTriggeredMarketOpenSync)
                 {
                     _hasTriggeredMarketOpenSync = true;
                     _lastAutoPriceSyncTime = now;
@@ -557,7 +560,8 @@ namespace GateHelper.StockAdvisor
             _isRefreshingPrice = true;
             try
             {
-                // UI 렌더링과 차트 그리기를 건너뛰고 오직 초경량 백그라운드 HTTP 시세 수집 및 가격 터치 판정만 수행
+                // 최소화 백그라운드에서도 시장 체온(공포장 방어 모드)을 최신화한 뒤 가격 터치 판정 수행
+                await RefreshMarketThermometerAsync();
                 await RefreshPricesInternalAsync();
                 CheckAndDispatchPriceTouchAlerts();
                 await CheckAndDispatchLeaderRadarAlertsAsync();
@@ -619,7 +623,7 @@ namespace GateHelper.StockAdvisor
                                     _portfolio.WasInFearMarket = true;
                                     SavePortfolio();
                                 }
-                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m)
+                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m && IsRegularMarketHours(DateTime.Now))
                                 {
                                     string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
                                     if (_portfolio.LastReEntryAlertDate != todayKey)

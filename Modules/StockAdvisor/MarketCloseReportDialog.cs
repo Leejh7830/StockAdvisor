@@ -193,10 +193,10 @@ namespace GateHelper.StockAdvisor
 
             foreach (var item in _heldItems)
             {
-                string sup = item.MajorSupplyBadge ?? "";
-                if (sup.Contains("쌍끌이매수") || sup.Contains("메이저쌍끌이")) ssangkuriBuy.Add(item);
-                else if (sup.Contains("외인매수") || sup.Contains("외인")) foreignBuy.Add(item);
-                else if (sup.Contains("기관매수") || sup.Contains("기관")) instBuy.Add(item);
+                string sup = SupplyHelper.GetSupplyInfo(item).Text ?? "";
+                if (sup.Contains("쌍끌이매수") || sup.Contains("메이저쌍끌이") || (sup.Contains("메이저") && sup.Contains("매수"))) ssangkuriBuy.Add(item);
+                else if (sup.Contains("외인")) foreignBuy.Add(item);
+                else if (sup.Contains("기관")) instBuy.Add(item);
                 else if (sup.Contains("개미")) antOnly.Add(item);
                 else if (sup.Contains("매도")) majorSell.Add(item);
             }

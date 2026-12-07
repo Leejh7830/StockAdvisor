@@ -384,6 +384,8 @@ namespace GateHelper.StockAdvisor
                 if (c.High > maxPrice) maxPrice = c.High;
             }
 
+            if (minPrice == decimal.MaxValue || maxPrice == decimal.MinValue || maxPrice <= 0m) return;
+
             if (_targetPrice > 0 && _targetPrice <= maxPrice * 1.25m) maxPrice = Math.Max(maxPrice, _targetPrice);
             if (_stopPrice > 0 && _stopPrice >= minPrice * 0.75m) minPrice = Math.Min(minPrice, _stopPrice);
             if (_buyPrice > 0 && _buyPrice <= maxPrice * 1.15m && _buyPrice >= minPrice * 0.85m)
@@ -391,8 +393,6 @@ namespace GateHelper.StockAdvisor
                 minPrice = Math.Min(minPrice, _buyPrice);
                 maxPrice = Math.Max(maxPrice, _buyPrice);
             }
-
-            if (minPrice == decimal.MaxValue || maxPrice == decimal.MinValue) return;
 
             // 여백 3% 적용
             decimal pDiff = Math.Max(1m, maxPrice - minPrice);

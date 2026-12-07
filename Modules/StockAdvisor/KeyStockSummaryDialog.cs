@@ -79,9 +79,9 @@ namespace GateHelper.StockAdvisor
             var lblSummary = new Label
             {
                 Text = $"• 보유: {countHold}개 | 관심: {countWatch}개  |  " +
-                       $"[초록:안전] A: {countA}개  |  " +
-                       $"[노랑:주의] B: {countB}개  |  " +
-                       $"[주황:경고] C: {countC}개  |  " +
+                       $"[초록:우수] A: {countA}개  |  " +
+                       $"[노랑:양호] B: {countB}개  |  " +
+                       $"[주황:주의] C: {countC}개  |  " +
                        $"[빨강:위험] F: {countF}개",
                 Font = new Font("Segoe UI", 9.5f),
                 ForeColor = Color.FromArgb(210, 225, 245),
@@ -275,7 +275,7 @@ namespace GateHelper.StockAdvisor
                 else if (tb.Contains("골든")) lvi.SubItems[9].ForeColor = Color.FromArgb(0, 230, 118);
                 else if (tb.Contains("눌림목")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 210, 60);
                 else if (tb.Contains("과매도")) lvi.SubItems[9].ForeColor = Color.FromArgb(0, 230, 118);
-                else if (tb.Contains("보유불필요")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 90, 90);
+                else if (tb.Contains("비중축소") || tb.Contains("보유불필요")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 90, 90);
 
                 lvi.UseItemStyleForSubItems = false;
                 lv.Items.Add(lvi);
