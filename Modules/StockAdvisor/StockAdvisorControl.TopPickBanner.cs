@@ -20,10 +20,12 @@ namespace GateHelper.StockAdvisor
         private bool _isTopPickBannerCollapsed = true; // [사용자 요청] 기본 상태 접힘으로 시작
         private bool _isScanningMarketTopPicks = false;
 
-        // 알짜 종목 포착 시 시각적 네온 깜빡임 타이머 (Zero-Resource: 필요 시에만 가동, 펼치면 즉시 정지)
+        // 알짜 종목 포착 시 시각적 네온 깜빡임 타이머 (Zero-Resource: 미확인 신규 포착 시에만 가동, 1회 확인 후 정지)
         private Timer _topPickBlinkTimer;
         private bool _blinkToggleState = false;
         private int _discoveredTopPickCount = 0;
+        private string _lastTopPickSignature = string.Empty;
+        private string _acknowledgedTopPickSignature = string.Empty;
 
         // Zero-Resource: OnPaint 내 GC 압박 0화를 위한 정적 캐시 펜
         private static readonly Pen PenTopPickBannerBorder = new Pen(Color.FromArgb(38, 48, 68), 1.2f);
@@ -101,7 +103,9 @@ namespace GateHelper.StockAdvisor
             };
             _topPickBlinkTimer.Tick += (s, e) =>
             {
-                if (_isTopPickBannerCollapsed && _discoveredTopPickCount > 0)
+                bool hasUnseen = _discoveredTopPickCount > 0 &&
+                                 !string.Equals(_lastTopPickSignature, _acknowledgedTopPickSignature, StringComparison.OrdinalIgnoreCase);
+                if (_isTopPickBannerCollapsed && hasUnseen)
                 {
                     _blinkToggleState = !_blinkToggleState;
                     if (_blinkToggleState)
@@ -151,16 +155,24 @@ namespace GateHelper.StockAdvisor
             _isTopPickBannerCollapsed = !_isTopPickBannerCollapsed;
             if (_isTopPickBannerCollapsed)
             {
-                // 접기
+                // 접기: 이미 한 번 확인한 알짜 목록은 다시 깜빡이지 않음 (신규 종목 포착 시에만 재점멸)
+                _topPickBlinkTimer?.Stop();
                 _pnlTopPickBanner.Height = 36;
                 _flpTopPickCards.Visible = false;
                 _lblTopPickSummary.Location = new Point(190, 7); // 인라인 배치
-                
-                // 종목이 있으면 접힌 상태에서 다시 깜빡임 시작
+
                 if (_discoveredTopPickCount > 0)
                 {
-                    _btnToggleTopPickBanner.Text = $"▼ 알짜 {_discoveredTopPickCount}개!";
-                    _topPickBlinkTimer?.Start();
+                    bool hasUnseen = !string.Equals(_lastTopPickSignature, _acknowledgedTopPickSignature, StringComparison.OrdinalIgnoreCase);
+                    _btnToggleTopPickBanner.Text = hasUnseen ? $"▼ 알짜 {_discoveredTopPickCount}개!" : $"▼ 알짜 {_discoveredTopPickCount}개";
+                    if (hasUnseen)
+                    {
+                        _topPickBlinkTimer?.Start();
+                    }
+                    else
+                    {
+                        ResetToggleButtonAppearance();
+                    }
                 }
                 else
                 {
@@ -170,7 +182,8 @@ namespace GateHelper.StockAdvisor
             }
             else
             {
-                // 펼치기: 펼치면 깜빡임 즉시 중지 (Zero-Resource)
+                // 펼치기: 현재 알짜 목록을 '확인 완료' 처리하고 깜빡임 즉시 중지 (Zero-Resource)
+                _acknowledgedTopPickSignature = _lastTopPickSignature;
                 _topPickBlinkTimer?.Stop();
                 _pnlTopPickBanner.Height = 84;
                 _btnToggleTopPickBanner.Text = "▲ 접기";
@@ -272,6 +285,7 @@ namespace GateHelper.StockAdvisor
 
             if (topPicks == null || topPicks.Count == 0)
             {
+                _lastTopPickSignature = string.Empty;
                 // [0개인 경우]: 억지로 추천하지 않고 정직하게 시장 전체 현금 관망 안내
                 _lblTopPickSummary.Text = "시장 전체 엄격 통과: 0종목 (현금 관망)";
                 _lblTopPickSummary.ForeColor = Color.FromArgb(140, 160, 185);
@@ -321,14 +335,33 @@ namespace GateHelper.StockAdvisor
             }
             else
             {
-                // [1~3개인 경우]: 최우량 알짜 카드 렌더링 + 접힌 상태라면 버튼 색상 변경 및 깜빡임 가동!
+                // [1~3개인 경우]: 최우량 알짜 카드 렌더링 + 미확인 신규 포착일 때만 깜빡임 가동
+                _lastTopPickSignature = string.Join(",", topPicks
+                    .Select(x => (x.StockCode ?? string.Empty).Trim().TrimStart('0'))
+                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+
+                if (!_isTopPickBannerCollapsed)
+                {
+                    // 펼쳐진 상태에서 갱신된 목록은 즉시 확인 완료 처리
+                    _acknowledgedTopPickSignature = _lastTopPickSignature;
+                }
+
                 _lblTopPickSummary.Text = $"시장 전체 엄격 통과: {topPicks.Count}종목 포착!";
                 _lblTopPickSummary.ForeColor = Color.FromArgb(0, 230, 118);
 
                 if (_isTopPickBannerCollapsed)
                 {
-                    _btnToggleTopPickBanner.Text = $"▼ 알짜 {topPicks.Count}개!";
-                    _topPickBlinkTimer?.Start();
+                    bool hasUnseen = !string.Equals(_lastTopPickSignature, _acknowledgedTopPickSignature, StringComparison.OrdinalIgnoreCase);
+                    _btnToggleTopPickBanner.Text = hasUnseen ? $"▼ 알짜 {topPicks.Count}개!" : $"▼ 알짜 {topPicks.Count}개";
+                    if (hasUnseen)
+                    {
+                        _topPickBlinkTimer?.Start();
+                    }
+                    else
+                    {
+                        _topPickBlinkTimer?.Stop();
+                        ResetToggleButtonAppearance();
+                    }
                 }
 
                 for (int i = 0; i < topPicks.Count; i++)
@@ -344,9 +377,10 @@ namespace GateHelper.StockAdvisor
 
         private Panel CreateMarketTopPickCard(MarketLeaderItem stock, int rank)
         {
+            const int cardWidth = 304;
             var pnlCard = new Panel
             {
-                Width = 275,
+                Width = cardWidth,
                 Height = 68,
                 BackColor = Color.FromArgb(22, 30, 44),
                 Margin = new Padding(0, 0, 10, 0),
@@ -385,8 +419,11 @@ namespace GateHelper.StockAdvisor
                 Text = stock.StockName,
                 Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
                 ForeColor = Color.White,
-                AutoSize = true,
-                Location = new Point(40, 4),
+                AutoSize = false,
+                Size = new Size(192, 20),
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Location = new Point(42, 4),
                 Cursor = Cursors.Hand
             };
             lblName.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
@@ -397,7 +434,7 @@ namespace GateHelper.StockAdvisor
             {
                 Text = isAlreadyIn ? "✔ 담김" : "+ 담기",
                 Size = new Size(58, 24),
-                Location = new Point(210, 5),
+                Location = new Point(cardWidth - 65, 5),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = isAlreadyIn ? Color.FromArgb(34, 46, 62) : Color.FromArgb(0, 150, 110),
                 ForeColor = isAlreadyIn ? Color.FromArgb(140, 175, 205) : Color.White,
@@ -431,36 +468,52 @@ namespace GateHelper.StockAdvisor
             };
             lblPrice.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
 
-            // 3. 하단 행: 점수 + 수급 + 매수 전략 뱃지
+            // 3. 하단 행: 점수 + 매수 전략 뱃지 + 수급 (동적 폭 계산으로 겹침·잘림 원천 차단)
+            string scoreText = $"★ {stock.FinalScore}점";
+            var scoreFont = new Font("Segoe UI", 8.2f, FontStyle.Bold);
+            int scoreWidth = TextRenderer.MeasureText(scoreText, scoreFont).Width + 2;
+
             var lblScore = new Label
             {
-                Text = $"★ {stock.FinalScore}점",
-                Font = new Font("Segoe UI", 8.2f, FontStyle.Bold),
+                Text = scoreText,
+                Font = scoreFont,
                 ForeColor = Color.FromArgb(255, 215, 0),
                 AutoSize = true,
+                UseMnemonic = false,
                 Location = new Point(6, 47),
                 Cursor = Cursors.Hand
             };
             lblScore.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
 
+            string actionText = $"● {stock.PrimaryStrategyBadge}";
+            var actionFont = new Font("Malgun Gothic", 7.8f, FontStyle.Bold);
+            int actionX = 6 + scoreWidth + 4;
+            int actionWidth = TextRenderer.MeasureText(actionText, actionFont).Width + 2;
+
             var lblAction = new Label
             {
-                Text = $"● {stock.PrimaryStrategyBadge}",
-                Font = new Font("Segoe UI", 8.0f, FontStyle.Bold),
+                Text = actionText,
+                Font = actionFont,
                 ForeColor = Color.FromArgb(0, 230, 118),
                 AutoSize = true,
-                Location = new Point(58, 48),
+                UseMnemonic = false,
+                Location = new Point(actionX, 47),
                 Cursor = Cursors.Hand
             };
             lblAction.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
 
+            int supplyX = actionX + actionWidth + 4;
+            int supplyMaxW = Math.Max(48, cardWidth - supplyX - 6);
             var lblSupply = new Label
             {
                 Text = "[메이저 매수]",
-                Font = new Font("Segoe UI", 7.8f),
+                Font = new Font("Malgun Gothic", 7.5f),
                 ForeColor = Color.FromArgb(140, 210, 255),
-                AutoSize = true,
-                Location = new Point(148, 49),
+                AutoSize = false,
+                Size = new Size(supplyMaxW, 16),
+                AutoEllipsis = true,
+                UseMnemonic = false,
+                Location = new Point(supplyX, 48),
                 Cursor = Cursors.Hand
             };
             lblSupply.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);

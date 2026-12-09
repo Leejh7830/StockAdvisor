@@ -274,6 +274,7 @@ namespace GateHelper.StockAdvisor
                 Maximum = 1000000000,
                 ThousandsSeparator = true
             };
+            SmartPriceStepHelper.Attach(numBuyPrice);
 
             // 7. 실시간 시세 상태 안내
             lblPreviewPrice = new Label
@@ -637,6 +638,49 @@ namespace GateHelper.StockAdvisor
 
             this.DialogResult = DialogResult.OK;
             this.Close();
+        }
+    }
+
+    /// <summary>
+    /// 종목 가격대별 지능형 증감 단위(Increment) 자동 보정 헬퍼
+    /// (100만원↑: 5,000원 | 10만원대: 1,000원 | 만원대: 100원 | 천원대: 50원 | 천원 미만: 10원)
+    /// </summary>
+    internal static class SmartPriceStepHelper
+    {
+        public static decimal GetPriceStep(decimal price)
+        {
+            decimal abs = Math.Abs(price);
+            if (abs >= 1000000m) return 5000m;
+            if (abs >= 100000m) return 1000m;
+            if (abs >= 10000m) return 100m;
+            if (abs >= 1000m) return 50m;
+            return 10m;
+        }
+
+        public static void Attach(NumericUpDown nud)
+        {
+            if (nud == null) return;
+
+            Action<decimal> applyStep = val =>
+            {
+                decimal step = GetPriceStep(val);
+                if (nud.Increment != step) nud.Increment = step;
+            };
+
+            applyStep(nud.Value);
+            nud.ValueChanged += (s, e) => applyStep(nud.Value);
+
+            if (nud.Controls.Count > 1 && nud.Controls[1] is TextBox innerTxt)
+            {
+                innerTxt.TextChanged += (s, e) =>
+                {
+                    string raw = (innerTxt.Text ?? string.Empty).Replace(",", "").Trim();
+                    if (decimal.TryParse(raw, out decimal parsed))
+                    {
+                        applyStep(parsed);
+                    }
+                };
+            }
         }
     }
 }

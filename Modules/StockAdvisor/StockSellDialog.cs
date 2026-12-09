@@ -95,6 +95,7 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Malgun Gothic", 10f, FontStyle.Bold)
             };
             _numSellPrice.ValueChanged += (s, e) => UpdateEstimatedProfit();
+            SmartPriceStepHelper.Attach(_numSellPrice);
 
             var btnCurPrice = CreateSmallQuickButton("현재가", new Point(315, y), 85);
             btnCurPrice.Click += (s, e) =>

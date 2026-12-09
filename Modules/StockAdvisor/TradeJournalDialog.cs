@@ -441,10 +441,12 @@ namespace GateHelper.StockAdvisor
 
                 var lblBuy = new Label { Text = "매수 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
                 _nudBuy = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                SmartPriceStepHelper.Attach(_nudBuy);
                 y += 32;
 
                 var lblSell = new Label { Text = "매도 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
                 _nudSell = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                SmartPriceStepHelper.Attach(_nudSell);
                 y += 34;
 
                 var lblMemo = new Label { Text = "한줄 복기 메모:", Location = new Point(16, y + 3), AutoSize = true };

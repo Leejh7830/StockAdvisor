@@ -82,7 +82,7 @@ namespace GateHelper.StockAdvisor
             {
                 return "🤖 [StockAdvisor 주식 참모 원격 명령어 안내]\n" +
                        "• /잔고 : 내 보유 계좌 평가손익 및 종목별 현황\n" +
-                       "• /추천 : 지금 [매수추천] 뜬 보유·관심 종목 조회\n" +
+                       "• /추천 : 지금 [매수추천] 종목 (현재가·매수가·목표가·손절가)\n" +
                        "• /체온 : 현재 시장 체온 및 증시 온도계\n" +
                        "• 종목명 (예: LG전자) : 해당 종목 실시간 시세·AI타점·링크 조회";
             }
@@ -125,19 +125,52 @@ namespace GateHelper.StockAdvisor
                     .Select(x => new { Item = x, Verdict = StockVerdictHelper.Evaluate(x) })
                     .Where(x => x.Verdict.CanBuy)
                     .OrderByDescending(x => x.Item.FinalScore)
+                    .ThenBy(x => x.Item.Rsi)
                     .ToList();
 
                 if (picks.Count == 0)
                 {
-                    return $"🟢 [매수추천 종목 현황] (기준: {syncStamp})\n현재 등록된 종목 중 즉시 매수추천(눌림목·과매도) 타점에 진입한 종목이 없습니다.";
+                    return $"🟢 [매수추천 종목 현황] (기준: {syncStamp})\n현재 등록된 종목 중 즉시 매수추천 타점에 진입한 종목이 없습니다.";
                 }
 
-                var lines = new List<string> { $"🟢 [현재 매수추천 종목 ({picks.Count}건)] (기준: {syncStamp})" };
+                var lines = new List<string>
+                {
+                    $"🟢 [현재 매수추천 종목 ({picks.Count}건)] (기준: {syncStamp})",
+                    "────────────────────"
+                };
+
+                int idx = 1;
                 foreach (var p in picks.Take(10))
                 {
                     var itm = p.Item;
-                    decimal target = itm.RecommendedTargetPrice > 0 ? itm.RecommendedTargetPrice : itm.ResistancePrice;
-                    lines.Add($"• {itm.StockName} ({itm.FinalScore}점/{itm.Grade}등급) | {itm.CurrentPrice:N0}원 | RSI {itm.Rsi:F1} | 목표 {target:N0}원");
+                    decimal buyPrice = itm.RecommendedBuyPrice > 0 ? itm.RecommendedBuyPrice : itm.SupportPrice;
+                    decimal targetPrice = itm.RecommendedTargetPrice > 0 ? itm.RecommendedTargetPrice : itm.ResistancePrice;
+                    decimal stopPrice = itm.TargetStopPrice > 0
+                        ? itm.TargetStopPrice
+                        : (itm.SupportPrice > 0 ? Math.Round(itm.SupportPrice * 0.97m, 0) : 0m);
+                    decimal basePrice = buyPrice > 0 ? buyPrice : itm.CurrentPrice;
+
+                    string pickChgSign = itm.ChangeRate >= 0 ? "+" : "";
+                    string buyStr = buyPrice > 0 ? $"{buyPrice:N0}원" : "미산출";
+                    string targetStr = targetPrice > 0
+                        ? (basePrice > 0 ? $"{targetPrice:N0}원 ({(targetPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{targetPrice:N0}원")
+                        : "미산출";
+                    string stopStr = stopPrice > 0
+                        ? (basePrice > 0 ? $"{stopPrice:N0}원 ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{stopPrice:N0}원")
+                        : "미산출";
+                    string holdTag = itm.IsWatchlist ? "관심" : "보유";
+
+                    lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.Grade}등급·{itm.FinalScore}점/{holdTag}]");
+                    lines.Add($"   • 현재가: {itm.CurrentPrice:N0}원 ({pickChgSign}{itm.ChangeRate:F2}%)");
+                    lines.Add($"   • 매수추천가: {buyStr}");
+                    lines.Add($"   • 이익목표가: {targetStr}");
+                    lines.Add($"   • 손절가: {stopStr}");
+                    idx++;
+                }
+
+                if (picks.Count > 10)
+                {
+                    lines.Add($"... 외 {picks.Count - 10}건 (종목명 입력 시 개별 상세 조회)");
                 }
                 return string.Join("\n", lines);
             }
