@@ -176,8 +176,8 @@ namespace GateHelper.StockAdvisor.Services
                         decimal avgVol = (decimal)prevSum / prevCount;
                         result.VolumeRatio = Math.Round(((decimal)candles[0].Volume / avgVol) * 100m, 1);
 
-                        // [장중 시간 보정 환산 거래량] 국내 정규장 개장일(오늘 날짜 캔들)에만 장중 페이스 환산 적용 (공휴일·미국주 19.5배 뻥튀기 방지)
-                        DateTime now = DateTime.Now;
+                        // [장중 시간 보정 환산 거래량] KST(한국 표준시) 기준 국내 정규장 개장일에만 장중 페이스 환산 적용 (해외 시차·공휴일·미국주 왜곡 방지)
+                        DateTime now = StockVerdictHelper.KstNow;
                         string cleanCodeForVol = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
                         bool isOverseasForVol = cleanCodeForVol.EndsWith(".O") || cleanCodeForVol.EndsWith(".N") || cleanCodeForVol.EndsWith(".A") ||
                                                 System.Text.RegularExpressions.Regex.IsMatch(cleanCodeForVol, @"^[A-Z]{1,5}$");

@@ -34,6 +34,30 @@ namespace GateHelper.StockAdvisor.Models
 
         public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
 
+        private static readonly TimeZoneInfo KstTimeZone = ResolveKstTimeZone();
+
+        private static TimeZoneInfo ResolveKstTimeZone()
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Korea Standard Time"); }
+            catch { return TimeZoneInfo.CreateCustomTimeZone("KST", TimeSpan.FromHours(9), "Korea Standard Time", "Korea Standard Time"); }
+        }
+
+        /// <summary>
+        /// 사용자 PC의 윈도우 로컬 시간대와 무관하게 항상 대한민국 표준시(KST, UTC+9)를 반환합니다.
+        /// </summary>
+        public static DateTime KstNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, KstTimeZone);
+
+        /// <summary>
+        /// KRX 정규장 개장 시간 여부 (한국 표준시 평일 09:00 ~ 15:30).
+        /// </summary>
+        public static bool IsKrxRegularMarketHours()
+        {
+            DateTime kst = KstNow;
+            if (kst.DayOfWeek == DayOfWeek.Saturday || kst.DayOfWeek == DayOfWeek.Sunday) return false;
+            var t = kst.TimeOfDay;
+            return t >= TimeSpan.FromHours(9) && t <= TimeSpan.FromMinutes(15 * 60 + 30);
+        }
+
         /// <summary>
         /// 당일 급락 판정 단일 기준 (급락 탭 · 급락주의 뱃지 · ⚠️ 위급 강조 100% 통일)
         /// </summary>

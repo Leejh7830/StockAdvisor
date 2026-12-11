@@ -153,7 +153,7 @@ namespace GateHelper.StockAdvisor
                                         decimal chgTarget = newTarget;
                                         decimal prevT = item.LastDiagnosedTargetPrice;
                                         StockHoldingItem alertItm = item;
-                                        if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
+                                        if (IsRegularMarketHours() && this.IsHandleCreated && !this.IsDisposed)
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
@@ -182,7 +182,7 @@ namespace GateHelper.StockAdvisor
                                         decimal chgStop = newStop;
                                         decimal prevS = item.LastDiagnosedStopPrice;
                                         StockHoldingItem alertItm = item;
-                                        if (IsRegularMarketHours(DateTime.Now) && this.IsHandleCreated && !this.IsDisposed)
+                                        if (IsRegularMarketHours() && this.IsHandleCreated && !this.IsDisposed)
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
@@ -534,16 +534,17 @@ namespace GateHelper.StockAdvisor
             // 2. 실시간 시세 동기화 및 가격 도달/주도주 레이더 감시 주기 체크
             if ((_portfolio.AutoPriceSyncEnabled || anyAlertEnabled) && _portfolio.PriceSyncIntervalMinutes > 0)
             {
-                // [9시 장 개장 즉시 감지 인터락] 평일 9:00:00~9:01:30 사이 장 개장 첫 시세를 딜레이 없이 즉시 동기화 (주말 제외)
-                if (now.DayOfWeek != DayOfWeek.Saturday && now.DayOfWeek != DayOfWeek.Sunday &&
-                    now.Hour == 9 && now.Minute <= 1 && !_hasTriggeredMarketOpenSync)
+                // [9시 장 개장 즉시 감지 인터락] KST 평일 09:00:00~09:01:30 사이 장 개장 첫 시세를 딜레이 없이 즉시 동기화 (해외 출장/시차 무관)
+                DateTime kstNow = StockVerdictHelper.KstNow;
+                if (kstNow.DayOfWeek != DayOfWeek.Saturday && kstNow.DayOfWeek != DayOfWeek.Sunday &&
+                    kstNow.Hour == 9 && kstNow.Minute <= 1 && !_hasTriggeredMarketOpenSync)
                 {
                     _hasTriggeredMarketOpenSync = true;
                     _lastAutoPriceSyncTime = now;
                     await RefreshPricesAsync();
                     return;
                 }
-                if (now.Hour != 9) _hasTriggeredMarketOpenSync = false;
+                if (kstNow.Hour != 9) _hasTriggeredMarketOpenSync = false;
 
                 int intervalMin = Math.Max(1, _portfolio.PriceSyncIntervalMinutes);
                 if (_lastAutoPriceSyncTime == DateTime.MinValue || now - _lastAutoPriceSyncTime >= TimeSpan.FromMinutes(intervalMin))
@@ -623,9 +624,9 @@ namespace GateHelper.StockAdvisor
                                     _portfolio.WasInFearMarket = true;
                                     SavePortfolio();
                                 }
-                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m && IsRegularMarketHours(DateTime.Now))
+                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m && IsRegularMarketHours())
                                 {
-                                    string todayKey = DateTime.Today.ToString("yyyy-MM-dd");
+                                    string todayKey = StockVerdictHelper.KstNow.ToString("yyyy-MM-dd");
                                     if (_portfolio.LastReEntryAlertDate != todayKey)
                                     {
                                         _portfolio.WasInFearMarket = false;
@@ -735,19 +736,17 @@ namespace GateHelper.StockAdvisor
         #region [Price Touch Alert Notifications]
 
         /// <summary>
-        /// KRX 정규장 시간 여부 (평일 09:00 ~ 15:30). 정규장 외(프리/애프터마켓·주말)에는 시세 갱신·AI 진단만 수행하고 알람은 차단합니다.
+        /// KRX 정규장 시간 여부 (한국 표준시 KST 평일 09:00 ~ 15:30). 사용자 윈도우 시간대와 무관하게 항상 KST 기준으로 판정합니다.
         /// </summary>
-        private static bool IsRegularMarketHours(DateTime now)
+        private static bool IsRegularMarketHours()
         {
-            if (now.DayOfWeek == DayOfWeek.Saturday || now.DayOfWeek == DayOfWeek.Sunday) return false;
-            var t = now.TimeOfDay;
-            return t >= TimeSpan.FromHours(9) && t <= TimeSpan.FromMinutes(15 * 60 + 30);
+            return StockVerdictHelper.IsKrxRegularMarketHours();
         }
 
         private void CheckAndDispatchPriceTouchAlerts()
         {
             if (_portfolio == null || !_portfolio.EnablePriceTouchAlert || _portfolio.Items.Count == 0) return;
-            if (!IsRegularMarketHours(DateTime.Now)) return;
+            if (!IsRegularMarketHours()) return;
 
             foreach (var item in _portfolio.Items.ToList())
             {
@@ -962,7 +961,7 @@ namespace GateHelper.StockAdvisor
         private async Task CheckAndDispatchLeaderRadarAlertsAsync()
         {
             if (_portfolio == null || !_portfolio.EnableLeaderRadarAutoAlert) return;
-            if (!IsRegularMarketHours(DateTime.Now)) return;
+            if (!IsRegularMarketHours()) return;
 
             try
             {

@@ -13,12 +13,14 @@ namespace GateHelper.StockAdvisor
     {
         // 대한민국 시장 전체(코스피/코스닥) 실시간 스캔 기반 오늘의 AI 알짜 추천주 배너 UI 컴포넌트
         private Panel _pnlTopPickBanner;
+        private Panel _pnlTopPickLeft;
         private FlowLayoutPanel _flpTopPickCards;
         private Label _lblTopPickTitle;
         private Label _lblTopPickSummary;
         private Button _btnToggleTopPickBanner;
         private bool _isTopPickBannerCollapsed = true; // [사용자 요청] 기본 상태 접힘으로 시작
         private bool _isScanningMarketTopPicks = false;
+        private List<MarketLeaderItem> _lastTopPicks = new List<MarketLeaderItem>();
 
         // 알짜 종목 포착 시 시각적 네온 깜빡임 타이머 (Zero-Resource: 미확인 신규 포착 시에만 가동, 1회 확인 후 정지)
         private Timer _topPickBlinkTimer;
@@ -49,11 +51,11 @@ namespace GateHelper.StockAdvisor
                 e.Graphics.DrawLine(PenTopPickBannerBorder, 0, _pnlTopPickBanner.Height - 1, _pnlTopPickBanner.Width, _pnlTopPickBanner.Height - 1);
             };
 
-            // 좌측 헤더 영역 (타이틀 + 부제목)
-            var pnlLeft = new Panel
+            // 좌측 헤더 영역 (타이틀 + 부제목 — 접힘 시 480px 인라인, 펼침 시 198px 2행으로 축소해 카드 3장 모두 확보)
+            _pnlTopPickLeft = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 480, // 접힌 상태에서도 타이틀 + 부제목이 1행에 나란히 보일 수 있도록 충분한 폭 확보
+                Width = 480,
                 BackColor = Color.Transparent
             };
 
@@ -75,8 +77,8 @@ namespace GateHelper.StockAdvisor
                 AutoSize = true
             };
 
-            pnlLeft.Controls.Add(_lblTopPickTitle);
-            pnlLeft.Controls.Add(_lblTopPickSummary);
+            _pnlTopPickLeft.Controls.Add(_lblTopPickTitle);
+            _pnlTopPickLeft.Controls.Add(_lblTopPickSummary);
 
             // 우측 접기/펼치기 토글 버튼 (글자 잘림 원천 해결: 너비 102px 확보)
             _btnToggleTopPickBanner = new Button
@@ -130,21 +132,29 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
-            // 중앙 카드 컨테이너 (기본 접힘 상태이므로 숨김)
+            // 중앙 카드 컨테이너 (기본 접힘 상태이므로 숨김, 좁은 창에서도 3번째 카드 유실 방지를 위해 AutoScroll 활성화)
             _flpTopPickCards = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 FlowDirection = FlowDirection.LeftToRight,
                 WrapContents = false,
-                AutoScroll = false,
+                AutoScroll = true,
                 Visible = false,
                 BackColor = Color.Transparent,
-                Padding = new Padding(8, 2, 8, 2)
+                Padding = new Padding(4, 2, 4, 2)
             };
 
             _pnlTopPickBanner.Controls.Add(_flpTopPickCards);
-            _pnlTopPickBanner.Controls.Add(pnlLeft);
+            _pnlTopPickBanner.Controls.Add(_pnlTopPickLeft);
             _pnlTopPickBanner.Controls.Add(_btnToggleTopPickBanner);
+
+            _pnlTopPickBanner.Resize += (s, e) =>
+            {
+                if (!_isTopPickBannerCollapsed && _lastTopPicks != null && _lastTopPicks.Count > 0)
+                {
+                    RenderTopPickCardsOnly(_lastTopPicks);
+                }
+            };
 
             // 최초 시장 전체 알짜 스캔 비동기 가동
             _ = RefreshMarketTopPicksAsync(forceRefresh: false);
@@ -158,6 +168,7 @@ namespace GateHelper.StockAdvisor
                 // 접기: 이미 한 번 확인한 알짜 목록은 다시 깜빡이지 않음 (신규 종목 포착 시에만 재점멸)
                 _topPickBlinkTimer?.Stop();
                 _pnlTopPickBanner.Height = 36;
+                if (_pnlTopPickLeft != null) _pnlTopPickLeft.Width = 480;
                 _flpTopPickCards.Visible = false;
                 _lblTopPickSummary.Location = new Point(190, 7); // 인라인 배치
 
@@ -186,11 +197,16 @@ namespace GateHelper.StockAdvisor
                 _acknowledgedTopPickSignature = _lastTopPickSignature;
                 _topPickBlinkTimer?.Stop();
                 _pnlTopPickBanner.Height = 84;
+                if (_pnlTopPickLeft != null) _pnlTopPickLeft.Width = 198;
                 _btnToggleTopPickBanner.Text = "▲ 접기";
                 ResetToggleButtonAppearance();
 
                 _flpTopPickCards.Visible = true;
                 _lblTopPickSummary.Location = new Point(4, 30); // 펼쳐졌을 때는 타이틀 아래 2행 배치
+                if (_lastTopPicks != null && _lastTopPicks.Count > 0)
+                {
+                    RenderTopPickCardsOnly(_lastTopPicks);
+                }
             }
         }
 
@@ -274,6 +290,7 @@ namespace GateHelper.StockAdvisor
             if (_pnlTopPickBanner == null || _flpTopPickCards == null) return;
 
             _discoveredTopPickCount = (topPicks != null) ? topPicks.Count : 0;
+            _lastTopPicks = topPicks != null ? topPicks.ToList() : new List<MarketLeaderItem>();
 
             _flpTopPickCards.SuspendLayout();
             while (_flpTopPickCards.Controls.Count > 0)
@@ -364,10 +381,11 @@ namespace GateHelper.StockAdvisor
                     }
                 }
 
+                int cardWidth = ComputeTopPickCardWidth(topPicks.Count);
                 for (int i = 0; i < topPicks.Count; i++)
                 {
                     var stock = topPicks[i];
-                    var card = CreateMarketTopPickCard(stock, i + 1);
+                    var card = CreateMarketTopPickCard(stock, i + 1, cardWidth);
                     _flpTopPickCards.Controls.Add(card);
                 }
             }
@@ -375,15 +393,44 @@ namespace GateHelper.StockAdvisor
             _flpTopPickCards.ResumeLayout();
         }
 
-        private Panel CreateMarketTopPickCard(MarketLeaderItem stock, int rank)
+        private int ComputeTopPickCardWidth(int count)
         {
-            const int cardWidth = 304;
+            if (count <= 0) return 300;
+            int leftW = (_pnlTopPickLeft != null && !_isTopPickBannerCollapsed) ? _pnlTopPickLeft.Width : 198;
+            int rightW = _btnToggleTopPickBanner != null ? _btnToggleTopPickBanner.Width : 102;
+            int available = (_pnlTopPickBanner != null ? _pnlTopPickBanner.ClientSize.Width : 1200) - leftW - rightW - 36;
+            if (available <= 0) return 280;
+            int perCard = (available / count) - 8;
+            return Math.Max(258, Math.Min(304, perCard));
+        }
+
+        private void RenderTopPickCardsOnly(List<MarketLeaderItem> topPicks)
+        {
+            if (_flpTopPickCards == null || _flpTopPickCards.IsDisposed || topPicks == null || topPicks.Count == 0) return;
+            _flpTopPickCards.SuspendLayout();
+            while (_flpTopPickCards.Controls.Count > 0)
+            {
+                var oldCtrl = _flpTopPickCards.Controls[0];
+                _flpTopPickCards.Controls.RemoveAt(0);
+                oldCtrl.Dispose();
+            }
+
+            int cardWidth = ComputeTopPickCardWidth(topPicks.Count);
+            for (int i = 0; i < topPicks.Count; i++)
+            {
+                _flpTopPickCards.Controls.Add(CreateMarketTopPickCard(topPicks[i], i + 1, cardWidth));
+            }
+            _flpTopPickCards.ResumeLayout();
+        }
+
+        private Panel CreateMarketTopPickCard(MarketLeaderItem stock, int rank, int cardWidth = 285)
+        {
             var pnlCard = new Panel
             {
                 Width = cardWidth,
                 Height = 68,
                 BackColor = Color.FromArgb(22, 30, 44),
-                Margin = new Padding(0, 0, 10, 0),
+                Margin = new Padding(0, 0, 8, 0),
                 Padding = new Padding(8, 6, 8, 6),
                 Cursor = Cursors.Hand
             };
@@ -420,7 +467,7 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = false,
-                Size = new Size(192, 20),
+                Size = new Size(Math.Max(100, cardWidth - 112), 20),
                 AutoEllipsis = true,
                 UseMnemonic = false,
                 Location = new Point(42, 4),
@@ -485,7 +532,14 @@ namespace GateHelper.StockAdvisor
             };
             lblScore.Click += (s, e) => ShowStockEvaluatorDialog(stock.StockCode);
 
-            string actionText = $"● {stock.PrimaryStrategyBadge}";
+            // 좌측 ★ N점과 중복되는 "(N점)" 꼬리표 제거로 좁은 카드 폭에서도 3개 라벨 모두 깔끔하게 표시
+            string rawBadge = stock.PrimaryStrategyBadge ?? string.Empty;
+            string scoreSuffix = $"({stock.FinalScore}점)";
+            if (rawBadge.EndsWith(scoreSuffix, StringComparison.Ordinal))
+            {
+                rawBadge = rawBadge.Substring(0, rawBadge.Length - scoreSuffix.Length).Trim();
+            }
+            string actionText = $"● {rawBadge}";
             var actionFont = new Font("Malgun Gothic", 7.8f, FontStyle.Bold);
             int actionX = 6 + scoreWidth + 4;
             int actionWidth = TextRenderer.MeasureText(actionText, actionFont).Width + 2;

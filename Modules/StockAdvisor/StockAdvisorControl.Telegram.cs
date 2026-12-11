@@ -22,8 +22,8 @@ namespace GateHelper.StockAdvisor
                 if (_portfolio == null || !_portfolio.EnableMobilePushAlert) return;
                 if (string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) || string.IsNullOrWhiteSpace(_portfolio.TelegramChatId)) return;
 
-                // 심야 시간대(22:00 ~ 06:59)에는 20초 주기로 완화하여 유휴 네트워크 호출 75% 절감
-                int hour = DateTime.Now.Hour;
+                // KST 심야 시간대(22:00 ~ 06:59 KST)에만 20초 주기로 완화 (해외 시차와 무관하게 한국 장중 5초 빠른 응답 유지)
+                int hour = StockVerdictHelper.KstNow.Hour;
                 int targetInterval = (hour >= 7 && hour < 22) ? 5000 : 20000;
                 if (_telegramPollTimer != null && _telegramPollTimer.Interval != targetInterval)
                 {
