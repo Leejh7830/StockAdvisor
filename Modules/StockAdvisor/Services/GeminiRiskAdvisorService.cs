@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net.Http;
@@ -315,8 +315,20 @@ namespace GateHelper.StockAdvisor.Services
             DiagnoseBatchWithGeminiAsync(List<StockHoldingItem> batch, GlobalMarketSnapshot marketIntel, string apiKey, bool includeBriefing)
         {
             var sbPrompt = new StringBuilder();
-            sbPrompt.AppendLine("당신은 글로벌 매크로 정책, 미국 수출 통제(BIS), 실적 및 국내외 증시 리스크를 냉철하게 분석하는 [AI 주식 리스크 수석 참모]입니다.");
-            sbPrompt.AppendLine("투자자의 뇌동매매와 패닉셀을 방지하고, 정량 수치와 팩트 기반으로 간결하고 실행 가능한 포지션 조언을 제공하세요.");
+            bool isUsBatch = (batch != null && batch.Count > 0 && MarketFormatHelper.IsUsTicker(batch[0].StockCode))
+                             || MarketFormatHelper.ActiveMarket == MarketRegion.US;
+            MarketRegion batchMarket = isUsBatch ? MarketRegion.US : MarketRegion.KR;
+
+            if (isUsBatch)
+            {
+                sbPrompt.AppendLine("당신은 미국 증시(NASDAQ/NYSE), 연준(FOMC) 금리, 미국 기업 실적(어닝) 및 월가 컨센서스를 냉철하게 분석하는 [미국 주식 리스크 수석 참모]입니다.");
+                sbPrompt.AppendLine("모든 가격 언급은 반드시 USD 달러($)로 표기하고, 정량 수치와 팩트 기반으로 간결하고 실행 가능한 포지션 조언을 제공하세요.");
+            }
+            else
+            {
+                sbPrompt.AppendLine("당신은 글로벌 매크로 정책, 미국 수출 통제(BIS), 실적 및 국내외 증시 리스크를 냉철하게 분석하는 [AI 주식 리스크 수석 참모]입니다.");
+                sbPrompt.AppendLine("투자자의 뇌동매매와 패닉셀을 방지하고, 정량 수치와 팩트 기반으로 간결하고 실행 가능한 포지션 조언을 제공하세요.");
+            }
             sbPrompt.AppendLine();
 
             if (includeBriefing && marketIntel != null)
@@ -342,7 +354,7 @@ namespace GateHelper.StockAdvisor.Services
                     : (item.LandmineBadge != null && item.LandmineBadge.Contains("주주환원")
                         ? "없음(호재:주주환원)"
                         : (item.LandmineBadge != null && item.LandmineBadge.Contains("클린") ? "없음(안전)" : item.LandmineBadge));
-                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{item.CurrentPrice:N0}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 재무지뢰:{mine}, 지지선:{item.SupportPrice:N0}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
+                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{MarketFormatHelper.FormatPrice(item.CurrentPrice, batchMarket)}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 재무지뢰:{mine}, 지지선:{MarketFormatHelper.FormatPrice(item.SupportPrice, batchMarket)}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
             }
 
             sbPrompt.AppendLine();
@@ -357,12 +369,12 @@ namespace GateHelper.StockAdvisor.Services
             {
                 sbPrompt.AppendLine("  \"overallRisk\": \"Safe\" | \"Caution\" | \"Panic\",");
                 sbPrompt.AppendLine("  \"line1\": \"핵심 요약 1행 (글로벌 증시/거시 정책)\",");
-                sbPrompt.AppendLine("  \"line2\": \"핵심 요약 2행 (국내 증시/주력 섹터 영향)\",");
+                sbPrompt.AppendLine(isUsBatch ? "  \"line2\": \"핵심 요약 2행 (미국 증시·빅테크/주력 섹터 영향)\"," : "  \"line2\": \"핵심 요약 2행 (국내 증시/주력 섹터 영향)\",");
                 sbPrompt.AppendLine("  \"line3\": \"핵심 요약 3행 (오늘의 핵심 행동 지침)\",");
             }
             sbPrompt.AppendLine("  \"diagnoses\": [");
             sbPrompt.AppendLine("    {");
-            sbPrompt.AppendLine("      \"stockCode\": \"005930\",");
+            sbPrompt.AppendLine(isUsBatch ? "      \"stockCode\": \"NVDA\"," : "      \"stockCode\": \"005930\",");
             sbPrompt.AppendLine("      \"newsScore\": 1~10 (1=치명악재, 5=중립, 10=초대형호재),");
             sbPrompt.AppendLine("      \"reliability\": 1~5,");
             sbPrompt.AppendLine("      \"policyImpact\": -5~+5,");
@@ -774,7 +786,7 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         diag.Group = PositionGroup.GroupB;
                         diag.RecommendedAction = "[과열주의] 단기 과열 구간 — 20일선 눌림목 대기";
-                        diag.ReasonSummary = $"현재 RSI({item.Rsi:F1}) 과열 구간으로 추격 매수를 자제하세요. 20일 지지선({item.RecommendedBuyPrice:N0}원) 눌림목 조정 시 분할 진입이 유리합니다.";
+                        diag.ReasonSummary = $"현재 RSI({item.Rsi:F1}) 과열 구간으로 추격 매수를 자제하세요. 20일 지지선({MarketFormatHelper.Fmt(item.RecommendedBuyPrice)}) 눌림목 조정 시 분할 진입이 유리합니다.";
                     }
                     else if (fScore >= 6 && item.Rsi > 0m && item.Rsi <= 36.5m && rScore >= 7 && item.ChangeRate > -4.0m)
                     {
@@ -782,13 +794,13 @@ namespace GateHelper.StockAdvisor.Services
                         diag.RecommendedAction = item.ChangeRate <= -1.0m
                             ? "[관망] 과매도 침체권 — 하락 멈춤 및 지지 확인 대기"
                             : "[매수검토] 과매도 바닥권 — 소액 분할 진입 유효";
-                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), RSI({item.Rsi:F1}) 침체권 및 손익비({rScore}점) 우수 구간입니다. 손절 방어선({ssotStop:N0}원) 준수 조건으로 분할 대응하세요.";
+                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), RSI({item.Rsi:F1}) 침체권 및 손익비({rScore}점) 우수 구간입니다. 손절 방어선({MarketFormatHelper.Fmt(ssotStop)}) 준수 조건으로 분할 대응하세요.";
                     }
                     else
                     {
                         diag.Group = PositionGroup.GroupB;
                         diag.RecommendedAction = "[관망] 관심 종목 — 지지선 및 수급 유입 모니터링";
-                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), 수급({item.MajorSupplyBadge})·재무({item.LandmineBadge}) 상태입니다. 권고 진입가({item.RecommendedBuyPrice:N0}원) 부근 지지 안착 여부를 관찰하세요.";
+                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), 수급({item.MajorSupplyBadge})·재무({item.LandmineBadge}) 상태입니다. 권고 진입가({MarketFormatHelper.Fmt(item.RecommendedBuyPrice)}) 부근 지지 안착 여부를 관찰하세요.";
                     }
                 }
                 // 4순위: 보유 종목
@@ -799,7 +811,7 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         diag.Group = PositionGroup.GroupA;
                         diag.RecommendedAction = "[방어선 이탈] 원칙에 따른 비중 축소 / 분할 손절 권고";
-                        diag.ReasonSummary = $"현재가({item.CurrentPrice:N0}원)가 20일 지지선 기반 손절 방어선({ssotStop:N0}원)을 이탈했습니다(수익률 {profitRate:+0.0;-0.0}%). 추가 손실 고착화 방지를 위해 원칙에 따라 대응하세요.";
+                        diag.ReasonSummary = $"현재가({MarketFormatHelper.Fmt(item.CurrentPrice)})가 20일 지지선 기반 손절 방어선({MarketFormatHelper.Fmt(ssotStop)})을 이탈했습니다(수익률 {profitRate:+0.0;-0.0}%). 추가 손실 고착화 방지를 위해 원칙에 따라 대응하세요.";
                     }
                     else if (item.Rsi >= 68.0m)
                     {
@@ -811,13 +823,13 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         diag.Group = PositionGroup.GroupA;
                         diag.RecommendedAction = "[경계] 누적 손실 과다 — 반등 시 비중 축소 검토";
-                        diag.ReasonSummary = $"누적 손실률 {profitRate:F1}% 구간입니다. 섣부른 물타기를 자제하고 방어선({ssotStop:N0}원) 및 반등 구간 비중 조절을 검토하세요.";
+                        diag.ReasonSummary = $"누적 손실률 {profitRate:F1}% 구간입니다. 섣부른 물타기를 자제하고 방어선({MarketFormatHelper.Fmt(ssotStop)}) 및 반등 구간 비중 조절을 검토하세요.";
                     }
                     else
                     {
                         diag.Group = PositionGroup.GroupB;
                         diag.RecommendedAction = "[관망] 보유 유지 — 지지선·목표가 추세 관찰";
-                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), 수익률 {profitRate:+0.0;-0.0}% 구간입니다. 손절 방어선({ssotStop:N0}원)을 지키며 추세를 관찰하세요.";
+                        diag.ReasonSummary = $"종합 {fScore}점({diag.Grade}등급), 수익률 {profitRate:+0.0;-0.0}% 구간입니다. 손절 방어선({MarketFormatHelper.Fmt(ssotStop)})을 지키며 추세를 관찰하세요.";
                     }
                 }
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
+using GateHelper.StockAdvisor.Models;
 
 namespace GateHelper.StockAdvisor
 {
@@ -264,7 +265,7 @@ namespace GateHelper.StockAdvisor
                 var lvi = new ListViewItem(new[]
                 {
                     row.StockName,
-                    row.CurrentPrice > 0m ? $"{row.CurrentPrice:N0}" : "-",
+                    row.CurrentPrice > 0m ? MarketFormatHelper.FormatPriceValue(row.CurrentPrice, MarketFormatHelper.ActiveMarket) : "-",
                     $"{row.ChangeRate:+0.00;-0.00;0.00}%",
                     row.GradeScoreText,
                     string.IsNullOrEmpty(row.SupplyBadge) ? "-" : row.SupplyBadge,

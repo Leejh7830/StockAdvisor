@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using GateHelper.StockAdvisor.Models;
 using Newtonsoft.Json.Linq;
 
 namespace GateHelper.StockAdvisor.Services
@@ -89,6 +90,11 @@ namespace GateHelper.StockAdvisor.Services
         /// </summary>
         public static async Task<List<MoneyFlowGroupItem>> FetchCoreMoneyFlowAsync(bool forceRefresh = false, IProgress<int> progress = null)
         {
+            if (MarketFormatHelper.ActiveMarket == MarketRegion.US)
+            {
+                return await FetchUsCoreMoneyFlowAsync(forceRefresh, progress).ConfigureAwait(false);
+            }
+
             int pTheme = 0, pInd = 0;
             var progTheme = new Progress<int>(v => { pTheme = v; progress?.Report((pTheme + pInd) / 2); });
             var progInd = new Progress<int>(v => { pInd = v; progress?.Report((pTheme + pInd) / 2); });
@@ -132,6 +138,65 @@ namespace GateHelper.StockAdvisor.Services
                 .OrderByDescending(x => x.IsCoreLeader ? 1 : 0)
                 .ThenByDescending(x => x.PowerScore)
                 .ToList();
+        }
+
+        /// <summary>
+        /// 미국 8대 핵심 섹터 자금 흐름 & 대장주 (미국 주도주 레이더 3분 캐시 재활용 — 추가 API 호출 0건)
+        /// </summary>
+        private static async Task<List<MoneyFlowGroupItem>> FetchUsCoreMoneyFlowAsync(bool forceRefresh, IProgress<int> progress)
+        {
+            var usLeaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh, progress).ConfigureAwait(false);
+            if (usLeaders == null || usLeaders.Count == 0) return new List<MoneyFlowGroupItem>();
+
+            var sectorLookup = MarketLeaderRadarService.UsLeaderUniverse
+                .ToDictionary(x => x.Code, x => x.Sector, StringComparer.OrdinalIgnoreCase);
+
+            var groups = new List<MoneyFlowGroupItem>();
+            int groupNo = 1;
+            foreach (var grp in usLeaders.GroupBy(x => sectorLookup.TryGetValue(x.StockCode, out var sec) ? sec : "기타"))
+            {
+                var members = grp.OrderByDescending(x => x.TradingValueRaw).Select((m, idx) => new MoneyFlowMemberStock
+                {
+                    StockCode = m.StockCode,
+                    StockName = m.StockName,
+                    MarketType = m.MarketType,
+                    CurrentPrice = m.CurrentPrice,
+                    ChangeRate = m.ChangeRate,
+                    TradingValueRaw = m.TradingValueRaw,
+                    TradingValueText = m.TradingValueText,
+                    RoleBadge = idx == 0 ? "대장주" : (idx == 1 ? "부대장" : "-")
+                }).ToList();
+
+                long totalVal = members.Sum(x => x.TradingValueRaw);
+                decimal avgChg = members.Count > 0 ? Math.Round(members.Average(x => x.ChangeRate), 2) : 0m;
+                int riseCnt = members.Count(x => x.ChangeRate > 0m);
+                int fallCnt = members.Count(x => x.ChangeRate < 0m);
+                int steadyCnt = members.Count - riseCnt - fallCnt;
+
+                var item = new MoneyFlowGroupItem
+                {
+                    GroupNo = groupNo++,
+                    GroupName = grp.Key,
+                    GroupType = MoneyFlowGroupType.Industry,
+                    ChangeRate = avgChg,
+                    TotalCount = members.Count,
+                    RiseCount = riseCnt,
+                    FallCount = fallCnt,
+                    SteadyCount = steadyCnt,
+                    TotalTradingValueRaw = totalVal,
+                    TotalTradingValueText = totalVal >= 1_000_000_000L ? $"${totalVal / 1_000_000_000.0:F1}B" : $"${totalVal / 1_000_000.0:F0}M",
+                    LeaderStock = members.FirstOrDefault(),
+                    SubLeaderStock = members.Skip(1).FirstOrDefault(),
+                    Members = members
+                };
+
+                item.PowerScore = Math.Log10(Math.Max(1.0, totalVal / 1_000_000.0)) * 20.0 + (double)item.RiseRatio * 0.35 + (double)avgChg * 3.0;
+                item.IsCoreLeader = avgChg > 0m && item.RiseRatio >= 50m;
+                item.PowerBadge = item.IsCoreLeader && avgChg >= 1.0m ? "🔥 핵심주도" : (item.IsCoreLeader ? "💰 자금집중" : "관망");
+                groups.Add(item);
+            }
+
+            return groups.OrderByDescending(x => x.PowerScore).ToList();
         }
 
         public static async Task<List<MoneyFlowGroupItem>> FetchGroupsAsync(MoneyFlowGroupType type, bool forceRefresh = false, IProgress<int> progress = null)

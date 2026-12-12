@@ -51,6 +51,18 @@ namespace GateHelper.StockAdvisor.Services
         public string AntIndexGuide { get; set; } = "개인·외국인·기관 수급 데이터를 불러오는 중입니다.";
         public Color AntIndexColor { get; set; } = Color.FromArgb(245, 205, 85);
 
+        // 4. 미국 개미·투심 지수 (CNN 풋/콜 옵션 + 거래량 폭 + 52주 신고가 강도 기반, 추가 HTTP 0건)
+        public bool HasUsRetailSentiment { get; set; } = false;
+        public decimal UsPutCallScore { get; set; } = 50m;
+        public decimal UsBreadthScore { get; set; } = 50m;
+        public decimal UsStrengthScore { get; set; } = 50m;
+        public decimal UsJunkBondScore { get; set; } = 50m;
+        public decimal UsSafeHavenScore { get; set; } = 50m;
+        public int UsAntIndexScore { get; set; } = 50;
+        public string UsAntIndexStatusKo { get; set; } = "투심 균형";
+        public string UsAntIndexGuide { get; set; } = "미국 옵션·거래량 폭 투심 데이터를 불러오는 중입니다.";
+        public Color UsAntIndexColor { get; set; } = Color.FromArgb(245, 205, 85);
+
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
     }
 
@@ -188,6 +200,59 @@ namespace GateHelper.StockAdvisor.Services
                         {
                             snap.FearGreedRatingKo = "극단적 탐욕";
                             snap.FearGreedColor = Color.FromArgb(255, 90, 100);
+                        }
+
+                        // CNN 동일 응답 내 미국 세부 투심(풋/콜 옵션 · 거래량 폭 · 신고가 강도 · 정크본드 · 안전자산) 파싱 (추가 HTTP 0건)
+                        var putCall = root["put_call_options"] as JObject;
+                        var breadth = root["stock_price_breadth"] as JObject;
+                        var strength = root["stock_price_strength"] as JObject;
+                        var junkBond = root["junk_bond_demand"] as JObject;
+                        var safeHaven = root["safe_haven_demand"] as JObject;
+
+                        if (putCall != null || breadth != null || strength != null)
+                        {
+                            snap.HasUsRetailSentiment = true;
+                            snap.UsPutCallScore = putCall != null ? Math.Round(ParseDecimal(putCall["score"]?.ToString()), 1) : score;
+                            snap.UsBreadthScore = breadth != null ? Math.Round(ParseDecimal(breadth["score"]?.ToString()), 1) : score;
+                            snap.UsStrengthScore = strength != null ? Math.Round(ParseDecimal(strength["score"]?.ToString()), 1) : score;
+                            snap.UsJunkBondScore = junkBond != null ? Math.Round(ParseDecimal(junkBond["score"]?.ToString()), 1) : score;
+                            snap.UsSafeHavenScore = safeHaven != null ? Math.Round(ParseDecimal(safeHaven["score"]?.ToString()), 1) : score;
+
+                            // 미국 개미·옵션 투심 종합점수: 풋/콜 옵션(50%) + 거래량 폭(25%) + 신고가 강도(25%)
+                            decimal usRaw = (snap.UsPutCallScore * 0.50m) + (snap.UsBreadthScore * 0.25m) + (snap.UsStrengthScore * 0.25m);
+                            int usScore = Math.Max(0, Math.Min(100, (int)Math.Round(usRaw)));
+                            snap.UsAntIndexScore = usScore;
+
+                            if (usScore >= 75)
+                            {
+                                snap.UsAntIndexStatusKo = "미국 개미 과열 · 콜옵션 광풍";
+                                snap.UsAntIndexColor = Color.FromArgb(255, 90, 100);
+                                snap.UsAntIndexGuide = "미국 콜옵션 매수·단기 과열 극심! 추격 매수 엄금, 보유 우량주 분할 익절 및 현금 확보 권장";
+                            }
+                            else if (usScore >= 60)
+                            {
+                                snap.UsAntIndexStatusKo = "매수 쏠림 · 탐욕 주의";
+                                snap.UsAntIndexColor = Color.FromArgb(255, 175, 70);
+                                snap.UsAntIndexGuide = "미국 개인·옵션 매수 쏠림 구간. 20일선 이격이 큰 종목 추격 금지, 눌림목 대기 권장";
+                            }
+                            else if (usScore >= 41)
+                            {
+                                snap.UsAntIndexStatusKo = "투심 균형 (중립)";
+                                snap.UsAntIndexColor = Color.FromArgb(245, 210, 90);
+                                snap.UsAntIndexGuide = "미국 옵션·거래량 폭 균형 구간. S&P500/나스닥 실적 주도주 중심 선별 대응 유리";
+                            }
+                            else if (usScore >= 26)
+                            {
+                                snap.UsAntIndexStatusKo = "투심 위축 · 방어적";
+                                snap.UsAntIndexColor = Color.FromArgb(80, 230, 150);
+                                snap.UsAntIndexGuide = "풋옵션 헤지 및 공포 심리 우세 구간. 지지선 확인된 미국 대형 우량주 분할 접근 유효";
+                            }
+                            else
+                            {
+                                snap.UsAntIndexStatusKo = "미국 투매 · 극단 공포";
+                                snap.UsAntIndexColor = Color.FromArgb(0, 225, 255);
+                                snap.UsAntIndexGuide = "풋옵션 급증 및 안전자산 쏠림 극대화! 공포 투매 동참 금지, 핵심 빅테크·지수 ETF 역발상 분할 매집 검토";
+                            }
                         }
                     }
                 }

@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
 
 namespace GateHelper.StockAdvisor
@@ -10,6 +11,7 @@ namespace GateHelper.StockAdvisor
     {
         private MarketTemperatureResult _result;
         private MarketSentimentSnapshot _sentiment;
+        private readonly MarketRegion _market;
 
         private Panel _pnlTop;
         private Label _lblHeader;
@@ -43,6 +45,7 @@ namespace GateHelper.StockAdvisor
 
         public MarketThermometerDialog(MarketTemperatureResult result)
         {
+            _market = MarketFormatHelper.ActiveMarket;
             _result = result ?? new MarketTemperatureResult();
             _sentiment = new MarketSentimentSnapshot();
             InitializeComponent();
@@ -145,9 +148,12 @@ namespace GateHelper.StockAdvisor
                 isAntGauge: false);
             pnlFgCard.Margin = new Padding(0, 0, 6, 0);
 
-            // 우측 카드: 국내 개미지수 (개인 vs 외인·기관)
+            // 우측 카드: 국내 개미지수(KR) 또는 미국 개미·옵션 투심 지수(US)
+            string rightCardTitle = _market == MarketRegion.US
+                ? "🇺🇸 미국 개미·투심 지수 (옵션·거래량 폭)"
+                : "🐜 국내 개미지수 (개인 vs 외인·기관)";
             var pnlAntCard = CreateSentimentCard(
-                "🐜 국내 개미지수 (개인 vs 외인·기관)",
+                rightCardTitle,
                 Color.FromArgb(255, 195, 70),
                 out _lblAntScore,
                 out _lblAntBadge,
@@ -193,12 +199,15 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(0, 6, 0, 0)
             };
 
+            string antStandardLine = _market == MarketRegion.US
+                ? "• 미국 개미·투심 (0~100): 풋/콜 옵션(50%)·거래량폭(25%)·신고가(25%) 합산 — 25↓ 투매공포(기회) · 75↑ 콜옵션 과열(경계)"
+                : "• 국내 개미지수 (0~100): 25↓ 개미투매·스마트머니 싹쓸이(기회) · 75↑ 개미 과열·외인기관 이탈(설거지 경보)";
             var lblStandardTable = new Label
             {
                 Text = "• 체온 38.5℃↑ [과열] / 36.0~38.4℃ [정상·활황] / 34.5℃↓ [공포 투매 · 현금 방어]\n" +
                        "• CNN 공포·탐욕 (0~100): 25↓ 극단적 공포(역발상 관심) · 45~55 중립 · 75↑ 극단적 탐욕(익절 경계)\n" +
                        "• VIX 공포지수: 15↓ 안정 · 15~20 정상 · 20~28 경계 · 28↑ 변동성 패닉\n" +
-                       "• 국내 개미지수 (0~100): 25↓ 개미투매·스마트머니 싹쓸이(기회) · 75↑ 개미 과열·외인기관 이탈(설거지 경보)",
+                       antStandardLine,
                 Font = new Font("Malgun Gothic", 8.4f),
                 ForeColor = Color.FromArgb(170, 192, 218),
                 BackColor = Color.FromArgb(20, 24, 34),
@@ -325,9 +334,18 @@ namespace GateHelper.StockAdvisor
             Panel gaugeRef = pnlGauge;
             pnlGauge.Paint += (s, e) =>
             {
-                decimal val = isAntGauge
-                    ? (_sentiment != null && _sentiment.HasDomesticSupply ? _sentiment.AntIndexScore : 50m)
-                    : (_sentiment != null && _sentiment.HasFearGreed ? _sentiment.FearGreedScore : 50m);
+                decimal val;
+                if (isAntGauge)
+                {
+                    if (_market == MarketRegion.US)
+                        val = _sentiment != null && _sentiment.HasUsRetailSentiment ? _sentiment.UsAntIndexScore : 50m;
+                    else
+                        val = _sentiment != null && _sentiment.HasDomesticSupply ? _sentiment.AntIndexScore : 50m;
+                }
+                else
+                {
+                    val = _sentiment != null && _sentiment.HasFearGreed ? _sentiment.FearGreedScore : 50m;
+                }
                 DrawSentimentGauge(e.Graphics, gaugeRef.ClientRectangle, val);
             };
 
@@ -391,7 +409,7 @@ namespace GateHelper.StockAdvisor
             _btnRefresh.Text = "동기화 중...";
             try
             {
-                var tTemp = MarketThermometerService.GetMarketTemperatureAsync(true);
+                var tTemp = MarketThermometerService.GetMarketTemperatureAsync(_market, true);
                 var tSent = MarketSentimentService.GetSentimentSnapshotAsync(true);
                 await Task.WhenAll(tTemp, tSent).ConfigureAwait(true);
                 _result = tTemp.Result ?? _result;
@@ -416,9 +434,10 @@ namespace GateHelper.StockAdvisor
             _lblHeader.ForeColor = _result.BadgeForeColor;
             _lblSyncTime.Text = $"동기화: {_result.UpdatedAt:yyyy-MM-dd HH:mm:ss}";
 
+            string indexTitle = _market == MarketRegion.US ? "S&P 500 지수" : "코스피 종합 지수";
             string chgPrefix = _result.KospiChangeRate > 0 ? "+" : "";
             _lblKospiStatus.Text =
-                $"• 코스피 종합 지수 : {_result.KospiCurrent:N2} pt ({chgPrefix}{_result.KospiChangeRate:F2}% | {_result.KospiChangePoint:+0.00;-0.00;0.00} pt)\n" +
+                $"• {indexTitle} : {_result.KospiCurrent:N2} pt ({chgPrefix}{_result.KospiChangeRate:F2}% | {_result.KospiChangePoint:+0.00;-0.00;0.00} pt)\n" +
                 $"• 20일 이동평균선(MA20) : {_result.KospiMa20:N2} pt  (20일선 이격도: {_result.DisparityPercent:+0.00;-0.00;0.00}%)";
 
             // 좌측 카드: CNN 공포·탐욕 & VIX
@@ -454,8 +473,30 @@ namespace GateHelper.StockAdvisor
                 _lblFgDetail.Text = "• 글로벌 심리 데이터 수신 지연 중입니다.\n• 잠시 후 하단 [전체 동기화]를 눌러 다시 시도해 주세요.";
             }
 
-            // 우측 카드: 국내 개미지수
-            if (_sentiment != null && _sentiment.HasDomesticSupply)
+            // 우측 카드: 국내 개미지수(KR) 또는 미국 개미·투심 지수(US)
+            if (_market == MarketRegion.US)
+            {
+                if (_sentiment != null && _sentiment.HasUsRetailSentiment)
+                {
+                    _lblAntScore.Text = $"{_sentiment.UsAntIndexScore} / 100";
+                    _lblAntScore.ForeColor = _sentiment.UsAntIndexColor;
+                    _lblAntBadge.Text = $"[{_sentiment.UsAntIndexStatusKo}]";
+                    _lblAntBadge.ForeColor = _sentiment.UsAntIndexColor;
+
+                    _lblAntDetail.Text =
+                        $"• 풋/콜 옵션 투심 : {_sentiment.UsPutCallScore:F1}  |  52주 신고가 강도 : {_sentiment.UsStrengthScore:F1}\n" +
+                        $"• 상승/하락 거래량 폭 : {_sentiment.UsBreadthScore:F1}  |  정크본드 수요 : {_sentiment.UsJunkBondScore:F1}\n" +
+                        $"• 안전자산(국채) 선호도 : {_sentiment.UsSafeHavenScore:F1} (낮을수록 안전자산 쏠림)";
+                }
+                else if (_sentiment != null && _sentiment.UpdatedAt > DateTime.MinValue)
+                {
+                    _lblAntScore.Text = "수신 대기";
+                    _lblAntScore.ForeColor = Color.FromArgb(160, 180, 205);
+                    _lblAntBadge.Text = "[일시 미응답]";
+                    _lblAntDetail.Text = "• 미국 옵션·거래량 투심 데이터 수신 지연 중입니다.\n• 잠시 후 하단 [전체 동기화]를 눌러 다시 시도해 주세요.";
+                }
+            }
+            else if (_sentiment != null && _sentiment.HasDomesticSupply)
             {
                 _lblAntScore.Text = $"{_sentiment.AntIndexScore} / 100";
                 _lblAntScore.ForeColor = _sentiment.AntIndexColor;
@@ -478,9 +519,11 @@ namespace GateHelper.StockAdvisor
             _pnlFgGauge.Invalidate();
             _pnlAntGauge.Invalidate();
 
-            string antGuideLine = (_sentiment != null && _sentiment.HasDomesticSupply)
-                ? $"\n• 수급 심리 : {_sentiment.AntIndexGuide}"
-                : string.Empty;
+            string antGuideLine = string.Empty;
+            if (_market == MarketRegion.US && _sentiment != null && _sentiment.HasUsRetailSentiment)
+                antGuideLine = $"\n• 미국 투심 : {_sentiment.UsAntIndexGuide}";
+            else if (_market == MarketRegion.KR && _sentiment != null && _sentiment.HasDomesticSupply)
+                antGuideLine = $"\n• 수급 심리 : {_sentiment.AntIndexGuide}";
 
             _lblGuideContent.Text =
                 $"• 진단 국면 : {_result.MarketPhase}  |  권고 비중 : {_result.CashRatioGuide}\n" +

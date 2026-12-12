@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -17,11 +17,19 @@ namespace GateHelper.StockAdvisor
     public partial class StockAdvisorControl : UserControl
     {
         private PortfolioData _portfolio = new PortfolioData();
-        private static readonly string SaveFilePath = Path.Combine(Util.MetaFolder, "stock_portfolio.dat");
-        private static readonly string AlertHistoryFilePath = Path.Combine(Util.MetaFolder, "stock_alert_history.json");
+        private MarketRegion _activeMarket = MarketRegion.KR;
+        private bool _enableMarketNews = true;
+        private static readonly string SaveFilePathKr = Path.Combine(Util.MetaFolder, "stock_portfolio.dat");
+        private static readonly string SaveFilePathUs = Path.Combine(Util.MetaFolder, "stock_portfolio_us.dat");
+        private string CurrentSaveFilePath => _activeMarket == MarketRegion.US ? SaveFilePathUs : SaveFilePathKr;
+        private static readonly string AlertHistoryFilePathKr = Path.Combine(Util.MetaFolder, "stock_alert_history.json");
+        private static readonly string AlertHistoryFilePathUs = Path.Combine(Util.MetaFolder, "stock_alert_history_us.json");
+        private string CurrentAlertHistoryFilePath => _activeMarket == MarketRegion.US ? AlertHistoryFilePathUs : AlertHistoryFilePathKr;
 
         // UI 컨트롤 요소
         private Panel _pnlHeader;
+        private Button _btnMarketKr;
+        private Button _btnMarketUs;
         private Label _lblTrafficLight;
         private Label _lblMarketThermometer;
         private MarketTemperatureResult _marketTemperature;
@@ -122,12 +130,25 @@ namespace GateHelper.StockAdvisor
             "종목명 (앱주문체크)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "종합점수",
             "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
         };
+        private static readonly string[] OriginalColumnNamesUs = new[]
+        {
+            "종목명 (앱주문체크)", "현재가($)", "전일대비", "평단($)", "보유", "손익금($)", "수익률", "종합점수",
+            "월가/수급", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
+        };
         private GlobalMarketSnapshot _macroSnapshot;
 
-        public StockAdvisorControl()
+        public StockAdvisorControl() : this(MarketRegion.KR)
         {
+        }
+
+        public StockAdvisorControl(MarketRegion initialMarket)
+        {
+            _activeMarket = initialMarket;
+            MarketFormatHelper.ActiveMarket = initialMarket;
             InitializeComponent();
             BuildUiLayout();
+            UpdateMarketToggleStyles();
+            _enableMarketNews = Util_Option.LoadUserOptions().EnableMarketNews;
             LoadPortfolio();
             LoadAlertHistory();
             UpdateUi();
@@ -216,14 +237,55 @@ namespace GateHelper.StockAdvisor
 
         #region Business Logic & Data Binding
 
+        private void SwitchMarket(MarketRegion targetMarket)
+        {
+            if (_activeMarket == targetMarket) return;
+
+            SavePortfolio();
+            _activeMarket = targetMarket;
+            MarketFormatHelper.ActiveMarket = targetMarket;
+            _lastPriceRefreshSuccessTime = null;
+            _lastDiagnoseSuccessTime = null;
+            _lastAutoPriceSyncTime = DateTime.Now;
+            _lastAutoAiDiagnoseTime = DateTime.Now;
+            _lastUnownedBuySignature = string.Empty;
+            _acknowledgedUnownedBuySignature = string.Empty;
+            _marketTemperature = null;
+            _filterMode = StockFilterMode.All;
+
+            LoadPortfolio();
+            LoadAlertHistory();
+            SetupKbSyncTimer();
+            UpdateMarketToggleStyles();
+            UpdateUi();
+            UpdateAlertHistoryButtonText();
+            _ = RefreshMarketThermometerAsync();
+            _ = RefreshPricesAsync();
+        }
+
+        private void UpdateMarketToggleStyles()
+        {
+            if (_btnMarketKr == null || _btnMarketUs == null) return;
+            bool isKr = _activeMarket == MarketRegion.KR;
+
+            _btnMarketKr.BackColor = isKr ? Color.FromArgb(14, 62, 86) : Color.FromArgb(26, 32, 44);
+            _btnMarketKr.ForeColor = isKr ? Color.FromArgb(0, 235, 255) : Color.FromArgb(135, 155, 180);
+            _btnMarketKr.FlatAppearance.BorderColor = isKr ? Color.FromArgb(0, 220, 255) : Color.FromArgb(52, 64, 84);
+
+            _btnMarketUs.BackColor = !isKr ? Color.FromArgb(24, 54, 96) : Color.FromArgb(26, 32, 44);
+            _btnMarketUs.ForeColor = !isKr ? Color.FromArgb(120, 200, 255) : Color.FromArgb(135, 155, 180);
+            _btnMarketUs.FlatAppearance.BorderColor = !isKr ? Color.FromArgb(80, 175, 255) : Color.FromArgb(52, 64, 84);
+        }
+
         private void LoadPortfolio()
         {
             try
             {
-                string json = DpapiHelper.LoadEncryptedFile(SaveFilePath);
+                string json = DpapiHelper.LoadEncryptedFile(CurrentSaveFilePath);
                 if (!string.IsNullOrWhiteSpace(json))
                 {
                     _portfolio = JsonConvert.DeserializeObject<PortfolioData>(json) ?? new PortfolioData();
+                    _portfolio.Market = _activeMarket;
                     foreach (var itm in _portfolio.Items)
                     {
                         itm.MajorSupplyBadge = TextCleanHelper.StripEmoji(itm.MajorSupplyBadge);
@@ -236,36 +298,73 @@ namespace GateHelper.StockAdvisor
                 }
                 else
                 {
-                    // 최초 실행 시 기본 예시 종목 (삼성전자, SK하이닉스) 탑재
-                    _portfolio.Items.Add(new StockHoldingItem
+                    _portfolio = new PortfolioData { Market = _activeMarket };
+                    if (_activeMarket == MarketRegion.US)
                     {
-                        StockCode = "005930",
-                        StockName = "삼성전자",
-                        Quantity = 50,
-                        BuyPrice = 75000,
-                        Memo = "반도체 HBM 공급망 모멘텀 및 정책 동향 주목"
-                    });
-                    _portfolio.Items.Add(new StockHoldingItem
+                        // 미국장 최초 전환 시 대표 관심 종목(0주) 시딩 — 실제 보유 금액 왜곡 0%
+                        _portfolio.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "NVDA",
+                            ReutersCode = "NVDA.O",
+                            StockName = "엔비디아",
+                            Quantity = 0,
+                            BuyPrice = 0m,
+                            Memo = "AI 반도체 글로벌 대장주 (미국장 관심종목)"
+                        });
+                        _portfolio.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "AAPL",
+                            ReutersCode = "AAPL.O",
+                            StockName = "애플",
+                            Quantity = 0,
+                            BuyPrice = 0m,
+                            Memo = "빅테크 핵심 우량주 (미국장 관심종목)"
+                        });
+                        _portfolio.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "QQQ",
+                            ReutersCode = "QQQ.O",
+                            StockName = "Invesco QQQ Trust",
+                            Quantity = 0,
+                            BuyPrice = 0m,
+                            IsLongTermEtf = true,
+                            Memo = "나스닥 100 대표 지수 ETF (장기 적립 모드)"
+                        });
+                    }
+                    else
                     {
-                        StockCode = "000660",
-                        StockName = "SK하이닉스",
-                        Quantity = 20,
-                        BuyPrice = 195000,
-                        Memo = "HBM3E 독점 납품 및 AI 서버 수요"
-                    });
+                        // 최초 실행 시 기본 예시 종목 (삼성전자, SK하이닉스) 탑재
+                        _portfolio.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "005930",
+                            StockName = "삼성전자",
+                            Quantity = 50,
+                            BuyPrice = 75000,
+                            Memo = "반도체 HBM 공급망 모멘텀 및 정책 동향 주목"
+                        });
+                        _portfolio.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "000660",
+                            StockName = "SK하이닉스",
+                            Quantity = 20,
+                            BuyPrice = 195000,
+                            Memo = "HBM3E 독점 납품 및 AI 서버 수요"
+                        });
+                    }
                     SavePortfolio();
                 }
             }
             catch (Exception ex)
             {
                 LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.LoadPortfolio");
-                _portfolio = new PortfolioData();
+                _portfolio = new PortfolioData { Market = _activeMarket };
             }
 
             // 저장된 주도주·일괄관리 공통 필터 복원 및 영구 저장 콜백 연결
             MarketLeaderRadarDialog.SavedExcludeEtf = _portfolio.RadarExcludeEtf;
             MarketLeaderRadarDialog.SavedUseMaxPrice = _portfolio.RadarUseMaxPrice;
-            MarketLeaderRadarDialog.SavedMaxPriceManText = string.IsNullOrWhiteSpace(_portfolio.RadarMaxPriceMan) ? "30" : _portfolio.RadarMaxPriceMan;
+            string defaultMaxPrice = _activeMarket == MarketRegion.US ? "200" : "30";
+            MarketLeaderRadarDialog.SavedMaxPriceManText = string.IsNullOrWhiteSpace(_portfolio.RadarMaxPriceMan) ? defaultMaxPrice : _portfolio.RadarMaxPriceMan;
             MarketLeaderRadarDialog.OnFilterOptionsChanged = PersistRadarFilterOptions;
 
             // 30분 이내 기존 AI 진단 결과를 공유 캐시에 시딩 (재실행 직후 종목평가 열람 시에도 0토큰 재사용)
@@ -396,8 +495,9 @@ namespace GateHelper.StockAdvisor
             {
                 try
                 {
+                    if (_portfolio != null) _portfolio.Market = _activeMarket;
                     string json = JsonConvert.SerializeObject(_portfolio, Formatting.Indented);
-                    DpapiHelper.SaveEncryptedFile(SaveFilePath, json);
+                    DpapiHelper.SaveEncryptedFile(CurrentSaveFilePath, json);
                 }
                 catch (Exception ex)
                 {
@@ -410,11 +510,30 @@ namespace GateHelper.StockAdvisor
 
         #region Dialog Openers & User Actions
 
+        private void SetMarketNewsEnabled(bool enabled)
+        {
+            _enableMarketNews = enabled;
+            if (!enabled)
+            {
+                _macroSnapshot = null;
+            }
+            var appOpt = Util_Option.LoadUserOptions();
+            appOpt.EnableMarketNews = enabled;
+            Util_Option.SaveUserOptions(appOpt);
+
+            if (_portfolio != null)
+            {
+                _portfolio.EnableMarketNews = enabled;
+                SavePortfolio();
+            }
+            UpdateUi();
+        }
+
         private void ShowMarketIntelNewsDialog()
         {
             try
             {
-                using (var dlg = new MarketIntelNewsDialog(_macroSnapshot, _portfolio?.Items))
+                using (var dlg = new MarketIntelNewsDialog(_macroSnapshot, _portfolio?.Items, _enableMarketNews, SetMarketNewsEnabled))
                 {
                     var parentForm = this.FindForm();
                     if (parentForm != null)
@@ -544,6 +663,11 @@ namespace GateHelper.StockAdvisor
 
         private void ShowKbSettingDialog()
         {
+            if (_activeMarket == MarketRegion.US)
+            {
+                MessageBox.Show("KB증권 자동 동기화는 국내 주식(KR) 전용 기능입니다.\n미국 주식(US) 계좌 보호를 위해 KR 모드에서만 이용할 수 있습니다.", "KR 국내 전용 기능", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             using (var dlg = new KbSecSettingDialog())
             {
                 var parentForm = this.FindForm();
@@ -621,9 +745,11 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
-                if (File.Exists(AlertHistoryFilePath))
+                _alertHistory.Clear();
+                string path = CurrentAlertHistoryFilePath;
+                if (File.Exists(path))
                 {
-                    string json = File.ReadAllText(AlertHistoryFilePath);
+                    string json = File.ReadAllText(path);
                     if (!string.IsNullOrWhiteSpace(json))
                     {
                         var list = JsonConvert.DeserializeObject<List<StockAlertLogItem>>(json);
@@ -660,14 +786,15 @@ namespace GateHelper.StockAdvisor
                     snapshot = _alertHistory.ToList();
                 }
 
-                string dir = Path.GetDirectoryName(AlertHistoryFilePath);
+                string path = CurrentAlertHistoryFilePath;
+                string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
                 }
 
                 string json = JsonConvert.SerializeObject(snapshot, Formatting.Indented);
-                File.WriteAllText(AlertHistoryFilePath, json);
+                File.WriteAllText(path, json);
             }
             catch (Exception ex)
             {
@@ -801,11 +928,11 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 _ = RefreshMarketThermometerAsync();
 
-                string cashNote = dlg.AddProceedsToDepositCash ? $"\n• 예수금 +{sellProceeds:N0}원 합산 (현재 {_portfolio.DepositCash:N0}원)" : "";
+                string cashNote = dlg.AddProceedsToDepositCash ? $"\n• 예수금 +{MarketFormatHelper.Fmt(sellProceeds)} 합산 (현재 {MarketFormatHelper.Fmt(_portfolio.DepositCash)})" : "";
                 string journalNote = dlg.RegisterToTradeJournal ? "\n• 매매복기에 자동 등록되었습니다." : "";
                 string sellSummary = isFullSell ? $"전량({sellQty:N0}주) 판매 완료" : $"{sellQty:N0}주 부분 판매 (잔여 {item.Quantity:N0}주)";
                 ToastNotification.Show(
-                    $"[{item.StockName}] {sellPrice:N0}원 × {sellSummary}\n실현 손익: {realizedProfit:+#,##0;-#,##0;0}원 ({profitRate:+0.00;-0.00}%){cashNote}{journalNote}",
+                    $"[{item.StockName}] {MarketFormatHelper.Fmt(sellPrice)} × {sellSummary}\n실현 손익: {MarketFormatHelper.FmtSigned(realizedProfit)} ({profitRate:+0.00;-0.00}%){cashNote}{journalNote}",
                     "종목 판매 완료",
                     realizedProfit >= 0 ? ToastIcon.Success : ToastIcon.Info);
             }
@@ -1098,8 +1225,8 @@ namespace GateHelper.StockAdvisor
             if (excludeEtf) q = q.Where(x => !x.IsEtf);
             if (useMaxPrice && maxPriceMan > 0m)
             {
-                decimal maxWon = maxPriceMan * 10000m;
-                q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+                decimal maxLimit = _activeMarket == MarketRegion.US ? maxPriceMan : (maxPriceMan * 10000m);
+                q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
             }
 
             var unownedCodes = q.Where(x =>
@@ -1176,8 +1303,8 @@ namespace GateHelper.StockAdvisor
                 if (excludeEtf) q = q.Where(x => !x.IsEtf);
                 if (useMaxPrice && maxPriceMan > 0m)
                 {
-                    decimal maxWon = maxPriceMan * 10000m;
-                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+                    decimal maxLimit = _activeMarket == MarketRegion.US ? maxPriceMan : (maxPriceMan * 10000m);
+                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
                 }
 
                 var targets = q.Where(x =>
@@ -1189,8 +1316,9 @@ namespace GateHelper.StockAdvisor
                         (x.Grade == PositionGrade.A || x.Grade == PositionGrade.B))
                     .ToList();
 
+                string priceUnitFilter = _activeMarket == MarketRegion.US ? $" [${maxPriceMan:N0} 이하]" : $" [{maxPriceMan:N0}만원 이하]";
                 string filterDesc = (excludeEtf ? "[ETF 제외]" : "[ETF 포함]") +
-                                    (useMaxPrice && maxPriceMan > 0m ? $" [{maxPriceMan:N0}만원 이하]" : "");
+                                    (useMaxPrice && maxPriceMan > 0m ? priceUnitFilter : "");
 
                 if (targets.Count == 0)
                 {

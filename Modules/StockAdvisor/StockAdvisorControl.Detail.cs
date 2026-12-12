@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Drawing;
 using System.Text;
@@ -18,23 +18,34 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            // 1. 상단 시장 상태 신호등 갱신
+            // 1. 상단 시장 상태 신호등 갱신 (KR/US 공통 전역 설정, OFF 시 회색 처리)
             var briefing = _portfolio.LastBriefing ?? new MarketBriefing();
+            bool marketNewsEnabled = _enableMarketNews;
 
-            switch (briefing.RiskLevel)
+            if (marketNewsEnabled)
             {
-                case OverallRiskLevel.Safe:
-                    _lblTrafficLight.Text = "● 시장안전 (뉴스)";
-                    _lblTrafficLight.ForeColor = Color.FromArgb(70, 220, 140);
-                    break;
-                case OverallRiskLevel.Caution:
-                    _lblTrafficLight.Text = "▲ 시장주의 (뉴스)";
-                    _lblTrafficLight.ForeColor = Color.FromArgb(240, 200, 60);
-                    break;
-                case OverallRiskLevel.Panic:
-                    _lblTrafficLight.Text = "■ 시장비상 (뉴스)";
-                    _lblTrafficLight.ForeColor = Color.FromArgb(255, 80, 80);
-                    break;
+                _lblTrafficLight.BackColor = Color.FromArgb(28, 36, 50);
+                switch (briefing.RiskLevel)
+                {
+                    case OverallRiskLevel.Safe:
+                        _lblTrafficLight.Text = "● 시장안전 (뉴스)";
+                        _lblTrafficLight.ForeColor = Color.FromArgb(70, 220, 140);
+                        break;
+                    case OverallRiskLevel.Caution:
+                        _lblTrafficLight.Text = "▲ 시장주의 (뉴스)";
+                        _lblTrafficLight.ForeColor = Color.FromArgb(240, 200, 60);
+                        break;
+                    case OverallRiskLevel.Panic:
+                        _lblTrafficLight.Text = "■ 시장비상 (뉴스)";
+                        _lblTrafficLight.ForeColor = Color.FromArgb(255, 80, 80);
+                        break;
+                }
+            }
+            else
+            {
+                _lblTrafficLight.Text = "○ 시장뉴스 OFF";
+                _lblTrafficLight.ForeColor = Color.FromArgb(120, 132, 150);
+                _lblTrafficLight.BackColor = Color.FromArgb(22, 26, 36);
             }
 
             // 2. 비중 계산 및 관심/보유 종목 집계
@@ -111,12 +122,15 @@ namespace GateHelper.StockAdvisor
                     var supplyInfo = SupplyHelper.GetSupplyInfo(item);
                     var landmineInfo = LandmineHelper.GetSimplifiedBadge(item);
 
-                    string priceDisplay = item.IsPriceScrapeSuccess ? $"{item.CurrentPrice:N0}" : $"{item.CurrentPrice:N0} [오류]";
+                    string overTag = (_activeMarket == MarketRegion.US && item.IsOverMarketSession) ? " [외]" : string.Empty;
+                    string priceDisplay = item.IsPriceScrapeSuccess
+                        ? $"{MarketFormatHelper.FormatPriceValue(item.CurrentPrice, _activeMarket)}{overTag}"
+                        : $"{MarketFormatHelper.FormatPriceValue(item.CurrentPrice, _activeMarket)} [오류]";
                     string changeDisplay = item.IsPriceScrapeSuccess ? $"{item.ChangeRate:+0.00;-0.00;0.00}%" : "[수집실패]";
 
-                    string buyPriceDisplay = item.IsWatchlist ? "- " : $"{item.BuyPrice:N0}";
+                    string buyPriceDisplay = item.IsWatchlist ? "- " : MarketFormatHelper.FormatPriceValue(item.BuyPrice, _activeMarket);
                     string qtyDisplay = item.IsWatchlist ? "[관심]" : $"{item.Quantity:N0}";
-                    string profitAmtDisplay = item.IsWatchlist ? "- " : $"{item.ProfitAmount:+0,0;-0,0;0}";
+                    string profitAmtDisplay = item.IsWatchlist ? "- " : MarketFormatHelper.FormatSignedAmountValue(item.ProfitAmount, _activeMarket);
                     string profitRateDisplay = item.IsWatchlist ? "- " : $"{item.ProfitRate:+0.00;-0.00;0.00}%";
 
                     string actionDisplay = verdict.BadgeText;
@@ -151,19 +165,29 @@ namespace GateHelper.StockAdvisor
                         ? (item.IsWatchlist ? "[증권앱 지정가 매수주문 설정 완료]" : "[증권앱 손절/익절 자동청산 설정 완료]")
                         : (item.IsWatchlist ? "[증권앱 매수주문 미설정 - 체크박스로 관리]" : "[증권앱 자동청산 미설정 - 체크박스로 관리]");
 
+                    var usEarnAlert = _activeMarket == MarketRegion.US
+                        ? EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3)
+                        : null;
+                    string earnTag = usEarnAlert != null
+                        ? (usEarnAlert.DaysRemaining == 0 ? " [어닝D-Day]" : $" [어닝D-{usEarnAlert.DaysRemaining}]")
+                        : string.Empty;
+                    string earnTip = usEarnAlert != null
+                        ? $"\n📅 [어닝 임박 {usEarnAlert.DDayBadge}] {usEarnAlert.EarningsDate:yyyy-MM-dd} 실적 발표 예정 (장 마감 후 ±10~20% 변동성 주의)"
+                        : string.Empty;
+
                     // 급한 종목 하이라이트 (당일 -5% 급락 또는 손절가 터치/이탈 등)
                     if (verdict.IsEmergency)
                     {
                         lvi.BackColor = Color.FromArgb(44, 18, 24); // 부드러운 다크 와인 틴트
-                        lvi.SubItems[0].Text = $"{item.StockName} ⚠️";
+                        lvi.SubItems[0].Text = $"{item.StockName}{earnTag} ⚠️";
                         lvi.SubItems[0].ForeColor = Color.FromArgb(255, 140, 150);
-                        lvi.ToolTipText = $"⚠️ [위급 경보 종목] {verdict.EmergencyReason}\n{item.StockName} ({item.StockCode}) · {orderTip}";
+                        lvi.ToolTipText = $"⚠️ [위급 경보 종목] {verdict.EmergencyReason}\n{item.StockName} ({item.StockCode}) · {orderTip}{earnTip}";
                     }
                     else
                     {
-                        lvi.SubItems[0].Text = item.StockName;
-                        lvi.SubItems[0].ForeColor = Color.FromArgb(235, 240, 255);
-                        lvi.ToolTipText = $"{item.StockName} ({item.StockCode}) · {orderTip}";
+                        lvi.SubItems[0].Text = $"{item.StockName}{earnTag}";
+                        lvi.SubItems[0].ForeColor = usEarnAlert != null ? Color.FromArgb(255, 210, 95) : Color.FromArgb(235, 240, 255);
+                        lvi.ToolTipText = $"{item.StockName} ({item.StockCode}) · {orderTip}{earnTip}";
                     }
 
                     // 1: 현재가 (화이트 또는 수집실패 주황색 경고)
@@ -257,7 +281,14 @@ namespace GateHelper.StockAdvisor
             decimal totalAccount = totalEval + depositCash;
             decimal totalProfit = totalEval - totalBuy;
             decimal totalRate = (totalBuy > 0) ? (totalProfit / totalBuy * 100m) : 0m;
-            _lblAccountSummary.Text = $"총 자산: {totalAccount:N0}원 (평가 {totalEval:N0}원 + 예수금 {depositCash:N0}원)  |  매수: {totalBuy:N0}원  |  손익: {totalProfit:+0,0;-0,0;0}원 ({totalRate:+0.00;-0.00}%)";
+            if (_activeMarket == MarketRegion.US)
+            {
+                _lblAccountSummary.Text = $"[US] 총 자산: {MarketFormatHelper.FormatPrice(totalAccount, _activeMarket)} ({MarketFormatHelper.FormatKrwApprox(totalAccount)}) [평가 {MarketFormatHelper.FormatPrice(totalEval, _activeMarket)} + 예수금 {MarketFormatHelper.FormatPrice(depositCash, _activeMarket)}]  |  손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, _activeMarket)} ({MarketFormatHelper.FormatSignedKrwApprox(totalProfit)}, {totalRate:+0.00;-0.00}%)  |  환율 {MarketFormatHelper.UsdKrwRate:N0}원";
+            }
+            else
+            {
+                _lblAccountSummary.Text = $"[KR] 총 자산: {MarketFormatHelper.FormatPrice(totalAccount, _activeMarket)} (평가 {MarketFormatHelper.FormatPrice(totalEval, _activeMarket)} + 예수금 {MarketFormatHelper.FormatPrice(depositCash, _activeMarket)})  |  매수: {MarketFormatHelper.FormatPrice(totalBuy, _activeMarket)}  |  손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, _activeMarket)} ({totalRate:+0.00;-0.00}%)";
+            }
             _lblAccountSummary.ForeColor = totalProfit >= 0 ? Color.FromArgb(255, 110, 110) : Color.FromArgb(100, 175, 255);
 
             // 사용자가 기존에 선택했던 종목이 있으면 선택 유지, 없으면 첫 행 자동 클릭/포커스 없이 깔끔한 미선택 상태 유지
@@ -375,7 +406,7 @@ namespace GateHelper.StockAdvisor
                 {
                     if (topPick != null)
                     {
-                        _lblFinalVerdict.Text = $"【 오늘의 알짜 탑픽 추천 】 : {topPick.StockName} ({topPick.CurrentPrice:N0}원)\n20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
+                        _lblFinalVerdict.Text = $"【 오늘의 알짜 탑픽 추천 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
                         _lblFinalVerdict.BackColor = Color.FromArgb(18, 48, 32);
                         _lblFinalVerdict.ForeColor = Color.FromArgb(100, 255, 180);
                     }
@@ -404,12 +435,25 @@ namespace GateHelper.StockAdvisor
             string orderBadge = item.IsBrokerOrderSet
                 ? (item.IsWatchlist ? "  [✓예약매수]" : "  [✓자동청산]")
                 : "  [앱주문 미설정]";
-            _lblDetailTitle.Text = $"{item.StockName} ({item.StockCode}) | {item.CurrentPrice:N0}원 ({chgSign}{item.ChangeRate:F2}%){orderBadge}";
+            string overDetailTag = (_activeMarket == MarketRegion.US && item.IsOverMarketSession) ? " [시간외]" : string.Empty;
+            string krwDetailSub = _activeMarket == MarketRegion.US && item.CurrentPrice > 0m
+                ? $" ({MarketFormatHelper.FormatKrwApprox(item.CurrentPrice)})"
+                : string.Empty;
+            var detailEarn = _activeMarket == MarketRegion.US
+                ? EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3)
+                : null;
+            string detailEarnBadge = detailEarn != null
+                ? (detailEarn.DaysRemaining == 0 ? "  [어닝 D-Day!]" : $"  [어닝 D-{detailEarn.DaysRemaining}]")
+                : string.Empty;
+            _lblDetailTitle.Text = $"{item.StockName} ({item.StockCode}) | {MarketFormatHelper.FormatPrice(item.CurrentPrice, _activeMarket)}{overDetailTag}{krwDetailSub} ({chgSign}{item.ChangeRate:F2}%){orderBadge}{detailEarnBadge}";
 
             // 2. AI 참모 최종 결론 바 (0.1초 직관 배지 + 1줄 행동 지침)
             if (_lblFinalVerdict != null)
             {
-                _lblFinalVerdict.Text = $"{verdict.TitleText}\n{verdict.GuideText}";
+                string earnWarnPrefix = detailEarn != null
+                    ? $"[어닝임박 {detailEarn.DDayBadge} · 실적발표 변동성 주의] "
+                    : string.Empty;
+                _lblFinalVerdict.Text = $"{verdict.TitleText}\n{earnWarnPrefix}{verdict.GuideText}";
                 _lblFinalVerdict.BackColor = verdict.BackColor;
                 _lblFinalVerdict.ForeColor = verdict.ForeColor;
             }
@@ -423,14 +467,14 @@ namespace GateHelper.StockAdvisor
             decimal targetPrice = item.RecommendedTargetPrice > 0 ? item.RecommendedTargetPrice : item.ResistancePrice;
             decimal targetUp = (pctBasePrice > 0 && targetPrice > 0)
                 ? ((targetPrice - pctBasePrice) / pctBasePrice * 100m) : 0m;
-            string targetStr = targetPrice > 0 ? $"{targetPrice:N0}원 ({targetUp:+0.0;-0.0;0.0}%)" : "-";
+            string targetStr = targetPrice > 0 ? $"{MarketFormatHelper.FormatPrice(targetPrice, _activeMarket)} ({targetUp:+0.0;-0.0;0.0}%)" : "-";
 
             // 손절가 단일화 (TechnicalIndicatorService에서 산출된 TargetStopPrice 기준 단일가)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
-            stopPrice = Math.Round(stopPrice, 0);
+            stopPrice = Math.Round(stopPrice, _activeMarket == MarketRegion.US ? 2 : 0);
             decimal stopDown = (pctBasePrice > 0 && stopPrice > 0)
                 ? ((stopPrice - pctBasePrice) / pctBasePrice * 100m) : 0m;
-            string stopStr = stopPrice > 0 ? $"{stopPrice:N0}원 ({stopDown:+0.0;-0.0;0.0}%)" : "-";
+            string stopStr = stopPrice > 0 ? $"{MarketFormatHelper.FormatPrice(stopPrice, _activeMarket)} ({stopDown:+0.0;-0.0;0.0}%)" : "-";
 
             // 보수적 권장 매수 수량 자동 계산 (매수추천일 때만 산출, 그 외는 일괄 0주 매수 금지 고정)
             string sizingLine;
@@ -450,7 +494,8 @@ namespace GateHelper.StockAdvisor
                     entryPriceForSizing,
                     stopPrice,
                     totalEvalForSizing + depositForSizing,
-                    depositForSizing);
+                    depositForSizing,
+                    _activeMarket);
                 sizingLine = sizing.SummaryText;
             }
             else
@@ -552,7 +597,7 @@ namespace GateHelper.StockAdvisor
             if (topPick != null)
             {
                 AppendText("3. 오늘의 핵심 관심 종목 (Top Pick)\n", RtbSectionFont, Color.FromArgb(0, 230, 255));
-                AppendText($"• 종목명: {topPick.StockName} ({topPick.CurrentPrice:N0}원, {topPick.ChangeRate:+#0.00;-#0.00;0.00}%)\n", RtbBodyFont, Color.FromArgb(255, 230, 100));
+                AppendText($"• 종목명: {topPick.StockName} ({MarketFormatHelper.Fmt(topPick.CurrentPrice)}, {topPick.ChangeRate:+#0.00;-#0.00;0.00}%)\n", RtbBodyFont, Color.FromArgb(255, 230, 100));
                 AppendText($"• AI 판정: {topPick.TimingBadge} | 종합점수 {topPick.FinalScore}점\n\n", RtbBodyFont, Color.FromArgb(180, 220, 245));
             }
 
@@ -574,7 +619,7 @@ namespace GateHelper.StockAdvisor
                 AppendText("--------------------------------------------------------------------------------\n", RtbDividerFont, Color.FromArgb(255, 75, 75));
                 AppendText("  [네이버 시세 실시간 수집 실패 경고]\n", RtbHeaderBoldFont, Color.FromArgb(255, 95, 95));
                 AppendText($"  • 실패 사유 : {item.ScrapeErrorMessage}\n", RtbSubFont, Color.FromArgb(255, 170, 170));
-                AppendText($"  • 주의 : 표시된 시세({item.CurrentPrice:N0}원)는 실시간이 아닌 이전 캐시 데이터입니다.\n", RtbSubBoldFont, Color.FromArgb(255, 215, 100));
+                AppendText($"  • 주의 : 표시된 시세({MarketFormatHelper.Fmt(item.CurrentPrice)})는 실시간이 아닌 이전 캐시 데이터입니다.\n", RtbSubBoldFont, Color.FromArgb(255, 215, 100));
                 AppendText("--------------------------------------------------------------------------------\n\n", RtbDividerFont, Color.FromArgb(255, 75, 75));
             }
 
@@ -583,8 +628,8 @@ namespace GateHelper.StockAdvisor
             AppendText("--------------------------------------------------------------------------------\n\n", RtbDividerFont, Color.FromArgb(60, 75, 100));
 
             AppendText("【 정량 지표 분석 요약 】\n", RtbSectionFont, Color.FromArgb(100, 215, 255));
-            string suppStr = item.SupportPrice > 0 ? $"{item.SupportPrice:N0}원" : "-";
-            string resisStr = item.ResistancePrice > 0 ? $"{item.ResistancePrice:N0}원" : "-";
+            string suppStr = item.SupportPrice > 0 ? $"{MarketFormatHelper.Fmt(item.SupportPrice)}" : "-";
+            string resisStr = item.ResistancePrice > 0 ? $"{MarketFormatHelper.Fmt(item.ResistancePrice)}" : "-";
             AppendText($"  • 14일 RSI {item.Rsi:F1}, 5일 거래량 {item.VolumeRatio:F0}%, 20일 지지선 {suppStr}, 저항선 {resisStr}을 분석하여 상단 목표가 및 손절가가 도출되었습니다.\n\n", RtbBodyFont, Color.FromArgb(220, 225, 240));
 
             AppendText("【 안내 】\n", RtbSectionFont, Color.FromArgb(255, 215, 100));
@@ -613,7 +658,7 @@ namespace GateHelper.StockAdvisor
                 AppendText("--------------------------------------------------------------------------------\n", RtbDividerFont, Color.FromArgb(255, 75, 75));
                 AppendText("  [네이버 시세 실시간 수집 실패 경고]\n", RtbHeaderBoldFont, Color.FromArgb(255, 95, 95));
                 AppendText($"  • 실패 사유 : {item.ScrapeErrorMessage}\n", RtbSubFont, Color.FromArgb(255, 170, 170));
-                AppendText($"  • 주의 : 표시된 시세({item.CurrentPrice:N0}원)는 실시간이 아닌 이전 캐시 데이터입니다.\n", RtbSubBoldFont, Color.FromArgb(255, 215, 100));
+                AppendText($"  • 주의 : 표시된 시세({MarketFormatHelper.Fmt(item.CurrentPrice)})는 실시간이 아닌 이전 캐시 데이터입니다.\n", RtbSubBoldFont, Color.FromArgb(255, 215, 100));
                 AppendText("--------------------------------------------------------------------------------\n\n", RtbDividerFont, Color.FromArgb(255, 75, 75));
             }
 
@@ -703,9 +748,10 @@ namespace GateHelper.StockAdvisor
         {
             if (_lvStocks == null) return;
 
+            string[] colNames = _activeMarket == MarketRegion.US ? OriginalColumnNamesUs : OriginalColumnNames;
             for (int i = 0; i < _lvStocks.Columns.Count; i++)
             {
-                string baseName = (i < OriginalColumnNames.Length) ? OriginalColumnNames[i] : _lvStocks.Columns[i].Text;
+                string baseName = (i < colNames.Length) ? colNames[i] : _lvStocks.Columns[i].Text;
                 if (i == _sortColumn && _sortOrder != SortOrder.None)
                 {
                     _lvStocks.Columns[i].Text = baseName + (_sortOrder == SortOrder.Ascending ? " ▲" : " ▼");

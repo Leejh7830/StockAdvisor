@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows.Forms;
 using MaterialSkin;
 using MaterialSkin.Controls;
+using GateHelper.StockAdvisor.Models;
 
 namespace GateHelper.StockAdvisor.Standalone
 {
@@ -19,6 +20,7 @@ namespace GateHelper.StockAdvisor.Standalone
         private const int SW_RESTORE = 9;
 
         private StockAdvisorControl _stockAdvisorControl;
+        private MarketLauncherControl _launcherControl;
         private NotifyIcon _trayIcon;
         private ContextMenuStrip _trayMenu;
         private Button _btnMinimizeToTray;
@@ -105,14 +107,42 @@ namespace GateHelper.StockAdvisor.Standalone
 
         private void InitializeBody()
         {
-            _stockAdvisorControl = new StockAdvisorControl
+            // 최초 실행 시 외부 API/토큰 호출 0건으로 KR/US 마켓 런처 화면 표시
+            _launcherControl = new MarketLauncherControl
             {
                 Dock = DockStyle.Fill,
-                Font = Control.DefaultFont,
-                RequestHostActivate = ShowMainWindow
+                Font = Control.DefaultFont
             };
+            _launcherControl.MarketSelected += OnLauncherMarketSelected;
+            _hostPanel.Controls.Add(_launcherControl);
+        }
 
-            _hostPanel.Controls.Add(_stockAdvisorControl);
+        private void OnLauncherMarketSelected(MarketRegion selectedMarket)
+        {
+            if (_stockAdvisorControl != null) return;
+
+            _hostPanel.SuspendLayout();
+            try
+            {
+                if (_launcherControl != null)
+                {
+                    _hostPanel.Controls.Remove(_launcherControl);
+                    _launcherControl.Dispose();
+                    _launcherControl = null;
+                }
+
+                _stockAdvisorControl = new StockAdvisorControl(selectedMarket)
+                {
+                    Dock = DockStyle.Fill,
+                    Font = Control.DefaultFont,
+                    RequestHostActivate = ShowMainWindow
+                };
+                _hostPanel.Controls.Add(_stockAdvisorControl);
+            }
+            finally
+            {
+                _hostPanel.ResumeLayout(true);
+            }
         }
 
         private void InitializeTrayButton()

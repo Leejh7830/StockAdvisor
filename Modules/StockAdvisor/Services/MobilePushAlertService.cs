@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -146,12 +146,12 @@ namespace GateHelper.StockAdvisor.Services
                 string msg = string.IsNullOrWhiteSpace(alertItem.Message)
                     ? $"{badge}\n" +
                       $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
-                      $"• 현재가: {alertItem.CurrentPrice:N0}원 ({sign}{alertItem.ChangeRate:F2}%)\n" +
-                      $"• 기준가: {alertItem.TriggerPrice:N0}원{tradePlanLines}\n" +
+                      $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
+                      $"• 기준가: {MarketFormatHelper.Fmt(alertItem.TriggerPrice)}{tradePlanLines}\n" +
                       $"• 시각: {alertItem.AlertTime:HH:mm:ss}{linkLine}"
                     : $"{badge}\n" +
                       $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
-                      $"• 현재가: {alertItem.CurrentPrice:N0}원 ({sign}{alertItem.ChangeRate:F2}%)\n" +
+                      $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
                       $"• 내용: {alertItem.Message}{tradePlanLines}{linkLine}";
 
                 if (!string.IsNullOrWhiteSpace(portfolio.TelegramBotToken) && !string.IsNullOrWhiteSpace(portfolio.TelegramChatId))
@@ -271,12 +271,12 @@ namespace GateHelper.StockAdvisor.Services
                 : (matched.SupportPrice > 0 ? Math.Round(matched.SupportPrice * 0.97m, 0) : 0m);
             decimal basePrice = buyPrice > 0 ? buyPrice : matched.CurrentPrice;
 
-            string buyStr = buyPrice > 0 ? $"{buyPrice:N0}원" : "미산출";
+            string buyStr = buyPrice > 0 ? $"{MarketFormatHelper.Fmt(buyPrice)}" : "미산출";
             string targetStr = targetPrice > 0
-                ? (basePrice > 0 ? $"{targetPrice:N0}원 ({(targetPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{targetPrice:N0}원")
+                ? (basePrice > 0 ? $"{MarketFormatHelper.Fmt(targetPrice)} ({(targetPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(targetPrice)}")
                 : "미산출";
             string stopStr = stopPrice > 0
-                ? (basePrice > 0 ? $"{stopPrice:N0}원 ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{stopPrice:N0}원")
+                ? (basePrice > 0 ? $"{MarketFormatHelper.Fmt(stopPrice)} ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(stopPrice)}")
                 : "미산출";
 
             return $"\n• 매수추천가: {buyStr}\n• 이익목표가: {targetStr}\n• 손절가: {stopStr}";

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -24,10 +24,19 @@ namespace GateHelper.StockAdvisor
             try
             {
                 var priceTask = RefreshPricesInternalAsync();
-                var intelTask = GlobalMarketPollerService.FetchMarketIntelAsync();
-                await Task.WhenAll(priceTask, intelTask);
+                var fxTask = _activeMarket == MarketRegion.US
+                    ? NaverStockPriceService.FetchUsdKrwRateAsync()
+                    : Task.FromResult(MarketFormatHelper.UsdKrwRate);
+                bool newsEnabled = _enableMarketNews;
+                var intelTask = newsEnabled
+                    ? GlobalMarketPollerService.FetchMarketIntelAsync()
+                    : Task.FromResult<GlobalMarketSnapshot>(null);
+                await Task.WhenAll(priceTask, intelTask, fxTask);
 
-                UpdateMacroTicker(intelTask.Result);
+                if (newsEnabled && intelTask.Result != null)
+                {
+                    UpdateMacroTicker(intelTask.Result);
+                }
 
                 int failCount = 0;
                 foreach (var itm in _portfolio.Items)
@@ -92,7 +101,8 @@ namespace GateHelper.StockAdvisor
                         await throttler.WaitAsync().ConfigureAwait(false);
                         try
                         {
-                            var priceDto = await NaverStockPriceService.FetchPriceAsync(item.StockCode);
+                            string queryCode = !string.IsNullOrWhiteSpace(item.ReutersCode) ? item.ReutersCode : item.StockCode;
+                            var priceDto = await NaverStockPriceService.FetchPriceAsync(queryCode);
                             if (priceDto.IsSuccess)
                             {
                                 item.IsPriceScrapeSuccess = true;
@@ -101,6 +111,11 @@ namespace GateHelper.StockAdvisor
                                 item.CurrentPrice = priceDto.CurrentPrice;
                                 item.ChangeRate = priceDto.ChangeRate;
                                 item.ChangePrice = priceDto.ChangePrice;
+                                item.IsOverMarketSession = priceDto.IsOverMarketSession;
+                                if (!string.IsNullOrWhiteSpace(priceDto.ReutersCode))
+                                {
+                                    item.ReutersCode = priceDto.ReutersCode;
+                                }
                                 if (!string.IsNullOrWhiteSpace(priceDto.StockName))
                                 {
                                     item.StockName = priceDto.StockName;
@@ -113,8 +128,9 @@ namespace GateHelper.StockAdvisor
                             }
 
                             // 팩트 기술 지표, 수급 및 지뢰 탐지 병렬 비동기 수집
-                            var indTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(item.StockCode, item.CurrentPrice);
-                            var intelTask = StockIntelligenceService.AnalyzeAsync(item.StockCode);
+                            string indicatorCode = !string.IsNullOrWhiteSpace(item.ReutersCode) ? item.ReutersCode : item.StockCode;
+                            var indTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(indicatorCode, item.CurrentPrice);
+                            var intelTask = StockIntelligenceService.AnalyzeAsync(indicatorCode);
                             await Task.WhenAll(indTask, intelTask);
 
                             var ind = indTask.Result;
@@ -166,7 +182,7 @@ namespace GateHelper.StockAdvisor
                                                     alertItm.ChangeRate,
                                                     ToastAlertType.TargetChanged,
                                                     onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
-                                                    message: $"[{alertItm.StockName}] AI 익절가 변경: {prevT:N0}원 ➔ {chgTarget:N0}원 (MTS 정정 권고)"
+                                                    message: $"[{alertItm.StockName}] AI 익절가 변경: {MarketFormatHelper.Fmt(prevT)} ➔ {MarketFormatHelper.Fmt(chgTarget)} (MTS 정정 권고)"
                                                 );
                                             }));
                                             item.LastDiagnosedTargetPrice = newTarget;
@@ -195,7 +211,7 @@ namespace GateHelper.StockAdvisor
                                                     alertItm.ChangeRate,
                                                     ToastAlertType.StopChanged,
                                                     onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
-                                                    message: $"[{alertItm.StockName}] AI 손절가 변경: {prevS:N0}원 ➔ {chgStop:N0}원 (MTS 정정 권고)"
+                                                    message: $"[{alertItm.StockName}] AI 손절가 변경: {MarketFormatHelper.Fmt(prevS)} ➔ {MarketFormatHelper.Fmt(chgStop)} (MTS 정정 권고)"
                                                 );
                                             }));
                                             item.LastDiagnosedStopPrice = newStop;
@@ -293,13 +309,22 @@ namespace GateHelper.StockAdvisor
 
             try
             {
-                // 1. 최신 시세 갱신 및 글로벌 지표 병렬 수집
+                // 1. 최신 시세 갱신 및 글로벌 지표 병렬 수집 (시장뉴스 OFF 시 글로벌 지표 HTTP 생략)
                 var priceTask = RefreshPricesInternalAsync();
-                var intelTask = GlobalMarketPollerService.FetchMarketIntelAsync();
-                await Task.WhenAll(priceTask, intelTask);
+                var fxTask = _activeMarket == MarketRegion.US
+                    ? NaverStockPriceService.FetchUsdKrwRateAsync()
+                    : Task.FromResult(MarketFormatHelper.UsdKrwRate);
+                bool newsEnabled = _enableMarketNews;
+                var intelTask = newsEnabled
+                    ? GlobalMarketPollerService.FetchMarketIntelAsync()
+                    : Task.FromResult<GlobalMarketSnapshot>(null);
+                await Task.WhenAll(priceTask, intelTask, fxTask);
 
                 var marketIntel = intelTask.Result;
-                UpdateMacroTicker(marketIntel);
+                if (newsEnabled && marketIntel != null)
+                {
+                    UpdateMacroTicker(marketIntel);
+                }
 
                 // 2. AI 리스크 진단 실행 (글로벌 매크로 스냅샷 주입)
                 var diagResult = await GeminiRiskAdvisorService.DiagnosePortfolioAsync(_portfolio.Items, marketIntel);
@@ -395,6 +420,11 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
+                if (_activeMarket == MarketRegion.US)
+                {
+                    _kbSyncTimer?.Stop();
+                    return;
+                }
                 var config = KbTradingClient.LoadConfig();
                 if (config.AutoSyncIntervalMinutes > 0 && (config.IsConfigured || config.EnableSimulationWhenNoKey))
                 {
@@ -419,6 +449,7 @@ namespace GateHelper.StockAdvisor
 
         private async Task SyncFromKbOpenApiBackgroundAsync()
         {
+            if (_activeMarket == MarketRegion.US) return;
             if (_isAiDiagnosing || _isRefreshingPrice) return;
             try
             {
@@ -502,9 +533,10 @@ namespace GateHelper.StockAdvisor
 
             DateTime now = DateTime.Now;
 
-            // [초절전 백그라운드 감시 모드] 메인 창이 최소화/트레이 상태일 때 (GDI+/UI 렌더링 0, CPU 0%)
+            // [초절전 백그라운드 감시 모드] 메인 창이 최소화/트레이 상태일 때 (활성 마켓 정규장 시간에만 감시 — 비정규장/휴장 시 API 호출 0건)
             if (isMinimizedOrHidden && anyAlertEnabled)
             {
+                if (!IsRegularMarketHours()) return;
                 int intervalMin = Math.Max(1, _portfolio.PriceSyncIntervalMinutes);
                 if (_lastAutoPriceSyncTime == DateTime.MinValue || now - _lastAutoPriceSyncTime >= TimeSpan.FromMinutes(intervalMin))
                 {
@@ -534,17 +566,33 @@ namespace GateHelper.StockAdvisor
             // 2. 실시간 시세 동기화 및 가격 도달/주도주 레이더 감시 주기 체크
             if ((_portfolio.AutoPriceSyncEnabled || anyAlertEnabled) && _portfolio.PriceSyncIntervalMinutes > 0)
             {
-                // [9시 장 개장 즉시 감지 인터락] KST 평일 09:00:00~09:01:30 사이 장 개장 첫 시세를 딜레이 없이 즉시 동기화 (해외 출장/시차 무관)
-                DateTime kstNow = StockVerdictHelper.KstNow;
-                if (kstNow.DayOfWeek != DayOfWeek.Saturday && kstNow.DayOfWeek != DayOfWeek.Sunday &&
-                    kstNow.Hour == 9 && kstNow.Minute <= 1 && !_hasTriggeredMarketOpenSync)
+                // [정규장 개장 즉시 감지 인터락] KR(09:00 KST) / US(09:30 ET) 개장 첫 시세 즉시 동기화
+                if (_activeMarket == MarketRegion.US)
                 {
-                    _hasTriggeredMarketOpenSync = true;
-                    _lastAutoPriceSyncTime = now;
-                    await RefreshPricesAsync();
-                    return;
+                    DateTime usNow = StockVerdictHelper.UsNow;
+                    if (usNow.DayOfWeek != DayOfWeek.Saturday && usNow.DayOfWeek != DayOfWeek.Sunday &&
+                        usNow.Hour == 9 && usNow.Minute >= 30 && usNow.Minute <= 31 && !_hasTriggeredMarketOpenSync)
+                    {
+                        _hasTriggeredMarketOpenSync = true;
+                        _lastAutoPriceSyncTime = now;
+                        await RefreshPricesAsync();
+                        return;
+                    }
+                    if (usNow.Hour != 9 || usNow.Minute < 30) _hasTriggeredMarketOpenSync = false;
                 }
-                if (kstNow.Hour != 9) _hasTriggeredMarketOpenSync = false;
+                else
+                {
+                    DateTime kstNow = StockVerdictHelper.KstNow;
+                    if (kstNow.DayOfWeek != DayOfWeek.Saturday && kstNow.DayOfWeek != DayOfWeek.Sunday &&
+                        kstNow.Hour == 9 && kstNow.Minute <= 1 && !_hasTriggeredMarketOpenSync)
+                    {
+                        _hasTriggeredMarketOpenSync = true;
+                        _lastAutoPriceSyncTime = now;
+                        await RefreshPricesAsync();
+                        return;
+                    }
+                    if (kstNow.Hour != 9) _hasTriggeredMarketOpenSync = false;
+                }
 
                 int intervalMin = Math.Max(1, _portfolio.PriceSyncIntervalMinutes);
                 if (_lastAutoPriceSyncTime == DateTime.MinValue || now - _lastAutoPriceSyncTime >= TimeSpan.FromMinutes(intervalMin))
@@ -587,7 +635,7 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
-                var res = await MarketThermometerService.GetMarketTemperatureAsync().ConfigureAwait(false);
+                var res = await MarketThermometerService.GetMarketTemperatureAsync(_activeMarket).ConfigureAwait(false);
                 _marketTemperature = res;
 
                 bool prevFear = StockVerdictHelper.IsFearDefenseMode;
@@ -717,9 +765,9 @@ namespace GateHelper.StockAdvisor
         /// <summary>
         /// KRX 정규장 시간 여부 (한국 표준시 KST 평일 09:00 ~ 15:30). 사용자 윈도우 시간대와 무관하게 항상 KST 기준으로 판정합니다.
         /// </summary>
-        private static bool IsRegularMarketHours()
+        private bool IsRegularMarketHours()
         {
-            return StockVerdictHelper.IsKrxRegularMarketHours();
+            return StockVerdictHelper.IsRegularMarketHours(_activeMarket);
         }
 
         private void CheckAndDispatchPriceTouchAlerts()
@@ -763,7 +811,7 @@ namespace GateHelper.StockAdvisor
                                             nearItem.ChangeRate,
                                             ToastAlertType.TargetNear,
                                             onClickAction: () => SelectAndFocusStock(nearItem.StockCode),
-                                            message: $"[{nearItem.StockName}] 목표가({hitPrice:N0}원) 1.5% 이내 도달 임박! 분할 익절 준비"
+                                            message: $"[{nearItem.StockName}] 목표가({MarketFormatHelper.Fmt(hitPrice)}) 1.5% 이내 도달 임박! 분할 익절 준비"
                                         );
                                     }));
                                 }
@@ -835,7 +883,7 @@ namespace GateHelper.StockAdvisor
                                             nearStopItem.ChangeRate,
                                             ToastAlertType.StopNear,
                                             onClickAction: () => SelectAndFocusStock(nearStopItem.StockCode),
-                                            message: $"[{nearStopItem.StockName}] 손절 방어선({hitPrice:N0}원) 1.5% 접근 경고! 지지 여부 주시"
+                                            message: $"[{nearStopItem.StockName}] 손절 방어선({MarketFormatHelper.Fmt(hitPrice)}) 1.5% 접근 경고! 지지 여부 주시"
                                         );
                                     }));
                                 }
@@ -900,7 +948,7 @@ namespace GateHelper.StockAdvisor
                                                 nearBuyItem.ChangeRate,
                                                 ToastAlertType.BuyNear,
                                                 onClickAction: () => SelectAndFocusStock(nearBuyItem.StockCode),
-                                                message: $"[{nearBuyItem.StockName}] AI 권고 매수가({hitBuy:N0}원) 1.5% 접근 임박! 분할 매수 준비"
+                                                message: $"[{nearBuyItem.StockName}] AI 권고 매수가({MarketFormatHelper.Fmt(hitBuy)}) 1.5% 접근 임박! 분할 매수 준비"
                                             );
                                         }));
                                     }
@@ -939,6 +987,7 @@ namespace GateHelper.StockAdvisor
 
         private async Task CheckAndDispatchLeaderRadarAlertsAsync()
         {
+            if (_activeMarket == MarketRegion.US) return;
             if (_portfolio == null || !_portfolio.EnableLeaderRadarAutoAlert) return;
             if (!IsRegularMarketHours()) return;
 
@@ -989,12 +1038,12 @@ namespace GateHelper.StockAdvisor
                             decimal baseP = buyP > 0m ? buyP : target.CurrentPrice;
 
                             string tgtStr = tgtP > 0m
-                                ? (baseP > 0m ? $"{tgtP:N0}원 ({(tgtP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{tgtP:N0}원")
+                                ? (baseP > 0m ? $"{MarketFormatHelper.Fmt(tgtP)} ({(tgtP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(tgtP)}")
                                 : "미산출";
                             string stpStr = stpP > 0m
-                                ? (baseP > 0m ? $"{stpP:N0}원 ({(stpP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{stpP:N0}원")
+                                ? (baseP > 0m ? $"{MarketFormatHelper.Fmt(stpP)} ({(stpP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(stpP)}")
                                 : "미산출";
-                            string radarMsg = $"[주도주 레이더 {target.FinalScore}점] 매수추천가 {buyP:N0}원 | 이익목표가 {tgtStr} | 손절가 {stpStr}";
+                            string radarMsg = $"[주도주 레이더 {target.FinalScore}점] 매수추천가 {MarketFormatHelper.Fmt(buyP)} | 이익목표가 {tgtStr} | 손절가 {stpStr}";
 
                             if (this.IsHandleCreated && !this.IsDisposed)
                             {

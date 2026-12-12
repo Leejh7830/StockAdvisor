@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Threading.Tasks;
@@ -296,8 +296,8 @@ namespace GateHelper.StockAdvisor
                 {
                     $"{item.StockName} ({item.StockCode})",
                     $"{item.Quantity:N0}주",
-                    $"{item.CurrentPrice:N0}원",
-                    $"{item.TotalEvalAmount:N0}원",
+                    $"{MarketFormatHelper.Fmt(item.CurrentPrice)}",
+                    $"{MarketFormatHelper.Fmt(item.TotalEvalAmount)}",
                     $"{item.ProfitRate:+0.00;-0.00}%",
                     item.LastDiagnosis?.Group.ToString() ?? "미진단"
                 });
@@ -379,7 +379,7 @@ namespace GateHelper.StockAdvisor
             }
 
             string ratioText = _rbRatio100.Checked ? "100% 전량" : (_rbRatio50.Checked ? "50% 분할" : "30% 축소");
-            _lblTotalExitAmount.Text = $"청산 대상: {checkedCount}개 종목  |  청산 비율: {ratioText}  |  예상 체결 총액: 약 {totalEval:N0}원";
+            _lblTotalExitAmount.Text = $"청산 대상: {checkedCount}개 종목  |  청산 비율: {ratioText}  |  예상 체결 총액: 약 {MarketFormatHelper.Fmt(totalEval)}";
 
             _btnExecute.Enabled = _chkSafetyConfirm.Checked && checkedCount > 0;
         }
@@ -455,7 +455,7 @@ namespace GateHelper.StockAdvisor
                 if (exitQty >= item.Quantity)
                 {
                     itemsToRemove.Add(item);
-                    executedList.Add($"[전량 청산] {item.StockName}({item.StockCode}) {item.Quantity:N0}주 @ {item.CurrentPrice:N0}원 ({orderTypeName}, 주문번호: {orderNumber})");
+                    executedList.Add($"[전량 청산] {item.StockName}({item.StockCode}) {item.Quantity:N0}주 @ {MarketFormatHelper.Fmt(item.CurrentPrice)} ({orderTypeName}, 주문번호: {orderNumber})");
                 }
                 else
                 {

@@ -15,6 +15,7 @@ namespace GateHelper.StockAdvisor
     public class AccountAllocationChartDialog : Form
     {
         private readonly PortfolioData _portfolio;
+        private readonly MarketRegion _market;
         private readonly string _thermoBadgeText;
         private readonly decimal _thermoScore;
         private readonly Action _onSavePortfolio;
@@ -52,6 +53,7 @@ namespace GateHelper.StockAdvisor
         public AccountAllocationChartDialog(PortfolioData portfolio, string thermoBadgeText = null, decimal thermoScore = 50m, Action onSavePortfolio = null)
         {
             _portfolio = portfolio ?? new PortfolioData();
+            _market = _portfolio.Market;
             _thermoBadgeText = string.IsNullOrWhiteSpace(thermoBadgeText) ? "중립 (50°C)" : thermoBadgeText;
             _thermoScore = thermoScore;
             _onSavePortfolio = onSavePortfolio;
@@ -107,6 +109,22 @@ namespace GateHelper.StockAdvisor
         private static string ClassifySector(string stockName, string stockCode)
         {
             string n = (stockName ?? string.Empty).ToUpperInvariant();
+            string c = (stockCode ?? string.Empty).ToUpperInvariant();
+
+            // 미국 대표 지수/배당/레버리지 ETF
+            if (c == "QQQ" || c == "SPY" || c == "VOO" || c == "IVV" || c == "SCHD" || c == "VTI" || c == "DIA" || c == "JEPI" || c == "JEPQ" || c == "TQQQ" || c == "SOXL" || n.Contains("ETF") || n.Contains("TRUST"))
+            {
+                if (c == "SOXL" || c == "SMH" || c == "SOXX" || n.Contains("SEMICONDUCTOR")) return "반도체·AI 테마 ETF";
+                return "글로벌·배당 ETF";
+            }
+            if (c == "NVDA" || c == "AMD" || c == "AVGO" || c == "TSM" || c == "INTC" || c == "MU" || c == "QCOM" || c == "ASML" || c == "ARM" || c == "SMCI" || n.Contains("엔비디아") || n.Contains("브로드컴"))
+                return "반도체·AI";
+            if (c == "AAPL" || c == "MSFT" || c == "GOOGL" || c == "GOOG" || c == "AMZN" || c == "META" || c == "NFLX" || c == "PLTR" || c == "ORCL" || c == "CRM" || n.Contains("애플") || n.Contains("마이크로소프트") || n.Contains("구글") || n.Contains("아마존") || n.Contains("메타"))
+                return "미국 빅테크·클라우드";
+            if (c == "TSLA" || n.Contains("테슬라"))
+                return "자동차·모빌리티";
+            if (c == "LLY" || c == "UNH" || c == "JNJ" || c == "NVO" || c == "PFE" || c == "MRK")
+                return "바이오·헬스·뷰티";
 
             if (n.Contains("나스닥") || n.Contains("S&P") || n.Contains("미국배당") || n.Contains("다우존스") ||
                 n.Contains("ACE ") || n.Contains("KODEX") || n.Contains("TIGER") || n.Contains("SOL ") || n.Contains("KOACT"))
@@ -171,9 +189,10 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(6, 12, 0, 12)
             };
 
+            bool isUs = _market == MarketRegion.US;
             var lblCashEdit = new Label
             {
-                Text = "예수금(원):",
+                Text = isUs ? "예수금($):" : "예수금(원):",
                 ForeColor = Color.FromArgb(180, 200, 225),
                 Location = new Point(4, 18),
                 AutoSize = true
@@ -184,8 +203,9 @@ namespace GateHelper.StockAdvisor
                 Location = new Point(78, 15),
                 Width = 135,
                 Maximum = 10000000000m,
+                DecimalPlaces = isUs ? 2 : 0,
                 ThousandsSeparator = true,
-                Value = Math.Max(0m, _portfolio.DepositCash),
+                Value = Math.Max(0m, Math.Min(10000000000m, Math.Round(_portfolio.DepositCash, isUs ? 2 : 0))),
                 BackColor = Color.FromArgb(28, 34, 48),
                 ForeColor = Color.White
             };
@@ -394,7 +414,7 @@ namespace GateHelper.StockAdvisor
             decimal cashPct = _totalAssetAmount > 0 ? Math.Round(_cashAmount / _totalAssetAmount * 100m, 1) : 0m;
             decimal stockPct = _totalAssetAmount > 0 ? Math.Round(_stockEvalAmount / _totalAssetAmount * 100m, 1) : 0m;
 
-            _lblTopSummary.Text = $"총 자산: {_totalAssetAmount:N0}원  |  주식 평가금: {_stockEvalAmount:N0}원 ({stockPct:F1}%)  |  보유 현금(예수금): {_cashAmount:N0}원 ({cashPct:F1}%)";
+            _lblTopSummary.Text = $"총 자산: {MarketFormatHelper.FormatPrice(_totalAssetAmount, _market)}  |  주식 평가금: {MarketFormatHelper.FormatPrice(_stockEvalAmount, _market)} ({stockPct:F1}%)  |  보유 현금(예수금): {MarketFormatHelper.FormatPrice(_cashAmount, _market)} ({cashPct:F1}%)";
 
             // 시장 체온 연동 현금 방어력 진단 (체온 문구 중복 제거 및 1줄 피팅)
             string advice;
@@ -414,7 +434,7 @@ namespace GateHelper.StockAdvisor
             }
             else
             {
-                advice = $"💡 [{_thermoBadgeText}] 현금 {cashPct:F1}% ({_cashAmount:N0}원) · 주식 {stockPct:F1}% ({_stockEvalAmount:N0}원) 운용 중";
+                advice = $"💡 [{_thermoBadgeText}] 현금 {cashPct:F1}% ({MarketFormatHelper.FormatPrice(_cashAmount, _market)}) · 주식 {stockPct:F1}% ({MarketFormatHelper.FormatPrice(_stockEvalAmount, _market)}) 운용 중";
                 adviceColor = Color.FromArgb(180, 215, 245);
             }
             _lblCashAdvice.Text = advice;
@@ -442,7 +462,8 @@ namespace GateHelper.StockAdvisor
                     Color = Color.FromArgb(0, 185, 255)
                 });
             }
-            _pnlCashChart.SetData(cashSlices, $"현금 {cashPct:F1}%", $"{_cashAmount / 10000m:N0}만원");
+            string cashDonutSub = _market == MarketRegion.US ? $"${_cashAmount:N0}" : $"{_cashAmount / 10000m:N0}만원";
+            _pnlCashChart.SetData(cashSlices, $"현금 {cashPct:F1}%", cashDonutSub);
 
             // 2) 우측 도넛: 업종·섹터
             var sectorDonutSlices = _sectorSlices.Select(s => new DonutSlice
@@ -489,8 +510,8 @@ namespace GateHelper.StockAdvisor
                 var lvi = new ListViewItem("■ " + s.SectorName);
                 lvi.ForeColor = s.Color;
                 lvi.SubItems.Add($"{s.SharePercent:F1}%");
-                lvi.SubItems.Add($"{s.EvalAmount:N0}원");
-                lvi.SubItems.Add($"{pnl:+#,##0;-#,##0;0}원");
+                lvi.SubItems.Add(MarketFormatHelper.FormatPrice(s.EvalAmount, _market));
+                lvi.SubItems.Add(MarketFormatHelper.FormatSignedAmount(pnl, _market));
                 lvi.SubItems.Add($"{s.Items.Count}종목");
                 lvi.Tag = s;
                 _lvSectors.Items.Add(lvi);
@@ -510,7 +531,7 @@ namespace GateHelper.StockAdvisor
 
             decimal pnl = s.EvalAmount - s.BuyAmount;
             decimal pnlRate = s.BuyAmount > 0 ? Math.Round(pnl / s.BuyAmount * 100m, 2) : 0m;
-            _lblSectorDetailHeader.Text = $"■ {s.SectorName} ({s.SharePercent:F1}%)  |  손익: {pnl:+#,##0;-#,##0;0}원 ({pnlRate:+0.00;-0.00}%)";
+            _lblSectorDetailHeader.Text = $"■ {s.SectorName} ({s.SharePercent:F1}%)  |  손익: {MarketFormatHelper.FormatSignedAmount(pnl, _market)} ({pnlRate:+0.00;-0.00}%)";
             _lblSectorDetailHeader.ForeColor = s.Color;
 
             _lvSectorStocks.BeginUpdate();
@@ -521,9 +542,9 @@ namespace GateHelper.StockAdvisor
                 var lvi = new ListViewItem(itm.StockName);
                 lvi.UseItemStyleForSubItems = false;
                 lvi.SubItems.Add($"{itm.Quantity:N0}주");
-                lvi.SubItems.Add($"{itm.TotalEvalAmount:N0}원");
+                lvi.SubItems.Add(MarketFormatHelper.FormatPrice(itm.TotalEvalAmount, _market));
 
-                var subPnl = lvi.SubItems.Add($"{itemPnl:+#,##0;-#,##0;0}원");
+                var subPnl = lvi.SubItems.Add(MarketFormatHelper.FormatSignedAmount(itemPnl, _market));
                 var subRate = lvi.SubItems.Add($"{itm.ProfitRate:+0.00;-0.00}%");
                 Color c = itemPnl > 0 ? Color.FromArgb(255, 100, 110) : (itemPnl < 0 ? Color.FromArgb(95, 175, 255) : Color.LightGray);
                 subPnl.ForeColor = c;

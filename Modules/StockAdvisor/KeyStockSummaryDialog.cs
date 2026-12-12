@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -230,7 +230,7 @@ namespace GateHelper.StockAdvisor
                 {
                     item.StockName,
                     item.StockCode,
-                    $"{item.CurrentPrice:N0}원",
+                    $"{MarketFormatHelper.Fmt(item.CurrentPrice)}",
                     rateStr,
                     scoreStr,
                     supplyInfo.Text,

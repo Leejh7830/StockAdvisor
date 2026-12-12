@@ -36,14 +36,22 @@ namespace GateHelper.StockAdvisor.Models
     /// </summary>
     public static class TradeJournalStorage
     {
-        private static readonly string JournalFilePath = Path.Combine(Util.MetaFolder, "stock_trade_journal.json");
+        private static readonly string JournalFilePathKr = Path.Combine(Util.MetaFolder, "stock_trade_journal.json");
+        private static readonly string JournalFilePathUs = Path.Combine(Util.MetaFolder, "stock_trade_journal_us.json");
 
-        public static List<TradeJournalEntry> LoadEntries()
+        private static string GetFilePath(MarketRegion? market = null)
+        {
+            var m = market ?? MarketFormatHelper.ActiveMarket;
+            return m == MarketRegion.US ? JournalFilePathUs : JournalFilePathKr;
+        }
+
+        public static List<TradeJournalEntry> LoadEntries(MarketRegion? market = null)
         {
             try
             {
-                if (!File.Exists(JournalFilePath)) return new List<TradeJournalEntry>();
-                string json = File.ReadAllText(JournalFilePath);
+                string path = GetFilePath(market);
+                if (!File.Exists(path)) return new List<TradeJournalEntry>();
+                string json = File.ReadAllText(path);
                 if (string.IsNullOrWhiteSpace(json)) return new List<TradeJournalEntry>();
                 return JsonConvert.DeserializeObject<List<TradeJournalEntry>>(json) ?? new List<TradeJournalEntry>();
             }
@@ -53,17 +61,18 @@ namespace GateHelper.StockAdvisor.Models
             }
         }
 
-        public static void SaveEntries(List<TradeJournalEntry> entries)
+        public static void SaveEntries(List<TradeJournalEntry> entries, MarketRegion? market = null)
         {
             try
             {
-                string dir = Path.GetDirectoryName(JournalFilePath);
+                string path = GetFilePath(market);
+                string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
                     Directory.CreateDirectory(dir);
                 }
                 string json = JsonConvert.SerializeObject(entries ?? new List<TradeJournalEntry>(), Formatting.Indented);
-                File.WriteAllText(JournalFilePath, json);
+                File.WriteAllText(path, json);
             }
             catch (Exception ex)
             {

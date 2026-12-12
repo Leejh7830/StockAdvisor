@@ -35,6 +35,7 @@ namespace GateHelper.StockAdvisor.Models
         public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
 
         private static readonly TimeZoneInfo KstTimeZone = ResolveKstTimeZone();
+        private static readonly TimeZoneInfo UsEasternTimeZone = ResolveUsEasternTimeZone();
 
         private static TimeZoneInfo ResolveKstTimeZone()
         {
@@ -42,10 +43,21 @@ namespace GateHelper.StockAdvisor.Models
             catch { return TimeZoneInfo.CreateCustomTimeZone("KST", TimeSpan.FromHours(9), "Korea Standard Time", "Korea Standard Time"); }
         }
 
+        private static TimeZoneInfo ResolveUsEasternTimeZone()
+        {
+            try { return TimeZoneInfo.FindSystemTimeZoneById("Eastern Standard Time"); }
+            catch { return TimeZoneInfo.CreateCustomTimeZone("EST", TimeSpan.FromHours(-5), "Eastern Standard Time", "Eastern Standard Time"); }
+        }
+
         /// <summary>
         /// 사용자 PC의 윈도우 로컬 시간대와 무관하게 항상 대한민국 표준시(KST, UTC+9)를 반환합니다.
         /// </summary>
         public static DateTime KstNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, KstTimeZone);
+
+        /// <summary>
+        /// 미국 동부 표준시(ET, 서머타임 자동 반영)를 반환합니다.
+        /// </summary>
+        public static DateTime UsNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, UsEasternTimeZone);
 
         /// <summary>
         /// KRX 정규장 개장 시간 여부 (한국 표준시 평일 09:00 ~ 15:30).
@@ -56,6 +68,22 @@ namespace GateHelper.StockAdvisor.Models
             if (kst.DayOfWeek == DayOfWeek.Saturday || kst.DayOfWeek == DayOfWeek.Sunday) return false;
             var t = kst.TimeOfDay;
             return t >= TimeSpan.FromHours(9) && t <= TimeSpan.FromMinutes(15 * 60 + 30);
+        }
+
+        /// <summary>
+        /// 미국 정규장 개장 시간 여부 (미국 동부시간 평일 09:30 ~ 16:00, 서머타임 자동 반영).
+        /// </summary>
+        public static bool IsUsRegularMarketHours()
+        {
+            DateTime et = UsNow;
+            if (et.DayOfWeek == DayOfWeek.Saturday || et.DayOfWeek == DayOfWeek.Sunday) return false;
+            var t = et.TimeOfDay;
+            return t >= TimeSpan.FromMinutes(9 * 60 + 30) && t <= TimeSpan.FromHours(16);
+        }
+
+        public static bool IsRegularMarketHours(MarketRegion market)
+        {
+            return market == MarketRegion.US ? IsUsRegularMarketHours() : IsKrxRegularMarketHours();
         }
 
         /// <summary>
@@ -116,6 +144,7 @@ namespace GateHelper.StockAdvisor.Models
             }
 
             var info = new StockVerdictInfo();
+            MarketRegion market = MarketFormatHelper.DetectMarket(item.StockCode);
 
             // 1. 위급 종목 판단 (당일 -4.0% 이하 급락 또는 손절가 이탈 — 장기/ETF 적립 모드는 단기 손절 위급 제외)
             decimal stopPrice = item.TargetStopPrice > 0 ? item.TargetStopPrice : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : item.CurrentPrice * 0.93m);
@@ -129,12 +158,12 @@ namespace GateHelper.StockAdvisor.Models
                 else if (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice)
                 {
                     info.IsEmergency = true;
-                    info.EmergencyReason = $"손절가({stopPrice:N0}원) 터치/이탈";
+                    info.EmergencyReason = $"손절가({MarketFormatHelper.FormatPrice(stopPrice, market)}) 터치/이탈";
                 }
             }
 
             // 단일 권고 매수가 기초 문자열 구성 (3단 구조 심플화: 불필요한 상시 2차 매수가 제거)
-            string buy1Str = item.RecommendedBuyPrice > 0 ? $"{item.RecommendedBuyPrice:N0}원" : (item.CurrentPrice > 0 ? $"{item.CurrentPrice:N0}원" : "-");
+            string buy1Str = item.RecommendedBuyPrice > 0 ? MarketFormatHelper.FormatPrice(item.RecommendedBuyPrice, market) : (item.CurrentPrice > 0 ? MarketFormatHelper.FormatPrice(item.CurrentPrice, market) : "-");
 
             // [장기 지수/배당 ETF 전용 적립 모드] 단기 20일선 칼손절 대신 하락 구간 분할 적립 전략 안내
             if (item.IsLongTermEtf)
@@ -199,7 +228,7 @@ namespace GateHelper.StockAdvisor.Models
             // [추매 이벤트 조건] 보유 중이고 현재가가 지지선에서 하락을 멈추고 지지 반등(수급 양호, 지뢰 없음, 당일 양봉/보합)할 때만 2차 추매 정보 활성화
             bool isSecondaryBuyTriggered = item.Quantity > 0 && !item.HasCriticalLandmine && item.ChangeRate >= -0.5m &&
                                            item.CurrentPrice <= item.BuyPrice * 0.96m && item.CurrentPrice > stopPrice;
-            string secBuyAppend = isSecondaryBuyTriggered ? $"   [★지지선 반등 확인! 2차추매 가능: {item.CurrentPrice:N0}원]" : "";
+            string secBuyAppend = isSecondaryBuyTriggered ? $"   [★지지선 반등 확인! 2차추매 가능: {MarketFormatHelper.FormatPrice(item.CurrentPrice, market)}]" : "";
 
             // 2. 판정 로직 분기
             // [급락 경보 인터락] 당일 -4.0% 이하 급락 중인 종목은 지지선 붕괴 위험이 크므로 매수 배제 및 급락주의 경보
@@ -291,11 +320,11 @@ namespace GateHelper.StockAdvisor.Models
                     {
                         if (IsFearDefenseMode)
                         {
-                            info.GuideText = $"⚠️ 공포장(체온 {CurrentMarketTemperature:F1}℃) 방어선({stopPrice:N0}원) 이탈! 장중 투매 털림 방지를 위해 [1차 50% 선제 축소 + 종가 확인 후 잔량 청산] 2단계 분할 손절 권고";
+                            info.GuideText = $"⚠️ 공포장(체온 {CurrentMarketTemperature:F1}℃) 방어선({MarketFormatHelper.FormatPrice(stopPrice, market)}) 이탈! 장중 투매 털림 방지를 위해 [1차 50% 선제 축소 + 종가 확인 후 잔량 청산] 2단계 분할 손절 권고";
                         }
                         else
                         {
-                            info.GuideText = $"현재가가 손절 방어선({stopPrice:N0}원)을 이탈했습니다! 추가 하락 방지를 위해 원칙에 따른 비중 축소/손절 권고";
+                            info.GuideText = $"현재가가 손절 방어선({MarketFormatHelper.FormatPrice(stopPrice, market)})을 이탈했습니다! 추가 하락 방지를 위해 원칙에 따른 비중 축소/손절 권고";
                         }
                     }
                     else
@@ -338,8 +367,8 @@ namespace GateHelper.StockAdvisor.Models
                     {
                         info.BadgeText = "목표도달";
                         info.TitleText = "[ AI 참모 최종 결론 : 목표가 도달! 분할 익절 및 수익 확정 권고 ]";
-                        info.GuideText = $"현재가가 1차 목표가({targetPriceForVerdict:N0}원)에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 보유 물량의 30~50% 분할 익절로 수익을 확정하세요.";
-                        info.BuyPriceText = $"• 매수가: [익절 구간] (1차 목표가 {targetPriceForVerdict:N0}원 도달 — 추가 매수 금지)";
+                        info.GuideText = $"현재가가 1차 목표가({MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)})에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 보유 물량의 30~50% 분할 익절로 수익을 확정하세요.";
+                        info.BuyPriceText = $"• 매수가: [익절 구간] (1차 목표가 {MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)} 도달 — 추가 매수 금지)";
                     }
                     else
                     {

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows.Forms;
@@ -103,16 +103,16 @@ namespace GateHelper.StockAdvisor
                 var lines = new List<string>
                 {
                     $"💼 [내 계좌 실시간 잔고 브리핑] (기준: {syncStamp})",
-                    $"• 총 자산: {(totalEval + cash):N0}원 (예수금: {cash:N0}원)",
-                    $"• 주식 평가: {totalEval:N0}원",
-                    $"• 평가 손익: {totalPnl:+#,##0;-#,##0;0}원 ({totalRate:+0.00;-0.00}%)",
+                    $"• 총 자산: {MarketFormatHelper.Fmt((totalEval + cash))} (예수금: {MarketFormatHelper.Fmt(cash)})",
+                    $"• 주식 평가: {MarketFormatHelper.Fmt(totalEval)}",
+                    $"• 평가 손익: {MarketFormatHelper.FmtSigned(totalPnl)} ({totalRate:+0.00;-0.00}%)",
                     "────────────────────"
                 };
 
                 foreach (var h in holdings.OrderByDescending(x => x.TotalEvalAmount))
                 {
                     string sign = h.ProfitRate >= 0 ? "+" : "";
-                    lines.Add($"• {h.StockName} ({h.Quantity}주): {h.CurrentPrice:N0}원 ({sign}{h.ProfitRate:F2}%)");
+                    lines.Add($"• {h.StockName} ({h.Quantity}주): {MarketFormatHelper.Fmt(h.CurrentPrice)} ({sign}{h.ProfitRate:F2}%)");
                 }
                 if (holdings.Count == 0) lines.Add("• 현재 보유 중인 주식이 없습니다.");
                 return string.Join("\n", lines);
@@ -151,17 +151,17 @@ namespace GateHelper.StockAdvisor
                     decimal basePrice = buyPrice > 0 ? buyPrice : itm.CurrentPrice;
 
                     string pickChgSign = itm.ChangeRate >= 0 ? "+" : "";
-                    string buyStr = buyPrice > 0 ? $"{buyPrice:N0}원" : "미산출";
+                    string buyStr = buyPrice > 0 ? $"{MarketFormatHelper.Fmt(buyPrice)}" : "미산출";
                     string targetStr = targetPrice > 0
-                        ? (basePrice > 0 ? $"{targetPrice:N0}원 ({(targetPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{targetPrice:N0}원")
+                        ? (basePrice > 0 ? $"{MarketFormatHelper.Fmt(targetPrice)} ({(targetPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(targetPrice)}")
                         : "미산출";
                     string stopStr = stopPrice > 0
-                        ? (basePrice > 0 ? $"{stopPrice:N0}원 ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{stopPrice:N0}원")
+                        ? (basePrice > 0 ? $"{MarketFormatHelper.Fmt(stopPrice)} ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(stopPrice)}")
                         : "미산출";
                     string holdTag = itm.IsWatchlist ? "관심" : "보유";
 
                     lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.FinalScore}점/{holdTag}]");
-                    lines.Add($"   • 현재가: {itm.CurrentPrice:N0}원 ({pickChgSign}{itm.ChangeRate:F2}%)");
+                    lines.Add($"   • 현재가: {MarketFormatHelper.Fmt(itm.CurrentPrice)} ({pickChgSign}{itm.ChangeRate:F2}%)");
                     lines.Add($"   • 매수추천가: {buyStr}");
                     lines.Add($"   • 이익목표가: {targetStr}");
                     lines.Add($"   • 손절가: {stopStr}");
@@ -199,10 +199,10 @@ namespace GateHelper.StockAdvisor
             string link = MobilePushAlertService.BuildNaverMobileUrl(matched.StockCode);
 
             return $"📊 [{matched.StockName} ({matched.StockCode})] (기준: {syncStamp})\n" +
-                   $"• 현재가: {matched.CurrentPrice:N0}원 ({chgSign}{matched.ChangeRate:F2}%)\n" +
+                   $"• 현재가: {MarketFormatHelper.Fmt(matched.CurrentPrice)} ({chgSign}{matched.ChangeRate:F2}%)\n" +
                    $"• 종합 점수: {matched.FinalScore}점 / 10점 | 최종액션: [{verdict.BadgeText}]\n" +
-                   $"• 권고 매수가: {matched.RecommendedBuyPrice:N0}원\n" +
-                   $"• 목표가: {tgt:N0}원 | 손절가: {stp:N0}원\n" +
+                   $"• 권고 매수가: {MarketFormatHelper.Fmt(matched.RecommendedBuyPrice)}\n" +
+                   $"• 목표가: {MarketFormatHelper.Fmt(tgt)} | 손절가: {MarketFormatHelper.Fmt(stp)}\n" +
                    $"• 14일 RSI: {matched.Rsi:F1} | 수급: {matched.MajorSupplyBadge}\n" +
                    $"👉 네이버 증권: {link}";
         }

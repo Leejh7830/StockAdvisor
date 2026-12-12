@@ -329,7 +329,10 @@ namespace GateHelper.StockAdvisor
                 decimal diffRate = prevClose > 0 ? (diff / prevClose * 100m) : 0m;
                 string sign = diffRate >= 0 ? "+" : "";
 
-                string hoverTxt = $"{hc.Date:MM/dd}  시:{hc.Open:N0}  고:{hc.High:N0}  저:{hc.Low:N0}  종:{hc.Close:N0}({sign}{diffRate:F1}%)  거:{hc.Volume:N0}";
+                bool isUsChart = MarketFormatHelper.ActiveMarket == MarketRegion.US;
+                string fmt = isUsChart ? "N2" : "N0";
+                string pfx = isUsChart ? "$" : "";
+                string hoverTxt = $"{hc.Date:MM/dd}  시:{pfx}{hc.Open.ToString(fmt)}  고:{pfx}{hc.High.ToString(fmt)}  저:{pfx}{hc.Low.ToString(fmt)}  종:{pfx}{hc.Close.ToString(fmt)}({sign}{diffRate:F1}%)  거:{hc.Volume:N0}";
                 g.DrawString(hoverTxt, _fontSmall, _brightBrush, 114, 4);
             }
             else
@@ -395,7 +398,10 @@ namespace GateHelper.StockAdvisor
             }
 
             // 여백 3% 적용
-            decimal pDiff = Math.Max(1m, maxPrice - minPrice);
+            bool isUsAxis = MarketFormatHelper.ActiveMarket == MarketRegion.US;
+            string axisFmt = isUsAxis ? "N2" : "N0";
+            string axisPfx = isUsAxis ? "$" : "";
+            decimal pDiff = Math.Max(isUsAxis ? 0.05m : 1m, maxPrice - minPrice);
             minPrice -= pDiff * 0.03m;
             maxPrice += pDiff * 0.03m;
             decimal pRange = maxPrice - minPrice;
@@ -430,7 +436,7 @@ namespace GateHelper.StockAdvisor
                 if (!IsNearAiLine(gy))
                 {
                     decimal gridPrice = maxPrice - (pRange * step / 3m);
-                    g.DrawString($"{gridPrice:N0}", _fontSmall, _dimBrush, leftMargin + chartW + 3, gy - 6);
+                    g.DrawString($"{axisPfx}{gridPrice.ToString(axisFmt)}", _fontSmall, _dimBrush, leftMargin + chartW + 3, gy - 6);
                 }
             }
 
@@ -438,7 +444,7 @@ namespace GateHelper.StockAdvisor
             if (ty > 0)
             {
                 g.DrawLine(_targetPen, leftMargin, ty, leftMargin + chartW, ty);
-                string txt = $"목표 {_targetPrice:N0}";
+                string txt = $"목표 {axisPfx}{_targetPrice.ToString(axisFmt)}";
                 var sz = g.MeasureString(txt, _fontSmall);
                 g.FillRectangle(_bgBrush, leftMargin + chartW + 2, ty - 6, sz.Width, sz.Height);
                 g.DrawString(txt, _fontSmall, _targetBrush, leftMargin + chartW + 2, ty - 6);
@@ -447,7 +453,7 @@ namespace GateHelper.StockAdvisor
             if (sy > 0)
             {
                 g.DrawLine(_stopPen, leftMargin, sy, leftMargin + chartW, sy);
-                string txt = $"손절 {_stopPrice:N0}";
+                string txt = $"손절 {axisPfx}{_stopPrice.ToString(axisFmt)}";
                 var sz = g.MeasureString(txt, _fontSmall);
                 g.FillRectangle(_bgBrush, leftMargin + chartW + 2, sy - 6, sz.Width, sz.Height);
                 g.DrawString(txt, _fontSmall, _stopBrush, leftMargin + chartW + 2, sy - 6);
@@ -456,7 +462,7 @@ namespace GateHelper.StockAdvisor
             if (by > 0)
             {
                 g.DrawLine(_buyPen, leftMargin, by, leftMargin + chartW, by);
-                string txt = $"매수 {_buyPrice:N0}";
+                string txt = $"매수 {axisPfx}{_buyPrice.ToString(axisFmt)}";
                 var sz = g.MeasureString(txt, _fontSmall);
                 g.FillRectangle(_bgBrush, leftMargin + chartW + 2, by - 6, sz.Width, sz.Height);
                 g.DrawString(txt, _fontSmall, _buyBrush, leftMargin + chartW + 2, by - 6);

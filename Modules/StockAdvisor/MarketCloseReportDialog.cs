@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -177,7 +177,7 @@ namespace GateHelper.StockAdvisor
             // 상단 요약 배너 문구 설정
             string signToday = todayChangeAmount >= 0 ? "+" : "";
             string signAlpha = alphaKospi >= 0 ? "+" : "";
-            _lblHeaderSummary.Text = $"오늘 하루 보유 자산 변동: {signToday}{todayChangeAmount:N0}원 ({signToday}{todayChangeRate:F2}%)  |  코스피({kospiRate:+0.00;-0.00}%) 대비 {signAlpha}{alphaKospi:F2}% 초과 성과";
+            _lblHeaderSummary.Text = $"오늘 하루 보유 자산 변동: {signToday}{MarketFormatHelper.Fmt(todayChangeAmount)} ({signToday}{todayChangeRate:F2}%)  |  코스피({kospiRate:+0.00;-0.00}%) 대비 {signAlpha}{alphaKospi:F2}% 초과 성과";
             _lblHeaderSummary.ForeColor = todayChangeAmount >= 0 ? Color.FromArgb(100, 240, 160) : Color.FromArgb(100, 180, 255);
 
             // 2. 오늘의 MVP(최고 상승) vs 워스트(최대 하락) 종목
@@ -235,21 +235,21 @@ namespace GateHelper.StockAdvisor
 
             // 섹션 1: 오늘의 내 계좌 성적표
             AppendText("[ 1. 오늘의 보유 자산 가치 변동 & 계좌 성적표 ]\n", Color.FromArgb(0, 230, 255), FontStyle.Bold, 11f);
-            AppendText($"• 총 보유 평가액 : {totalEval:N0}원  (총 매입원금: {totalBuy:N0}원)\n", Color.White, FontStyle.Regular, 9.5f);
-            AppendText($"• 총 누적 평가손익 : {cumulativeProfit:+0,0;-0,0;0}원 ({cumulativeRate:+0.00;-0.00}%)\n", cumulativeProfit >= 0 ? Color.FromArgb(255, 100, 100) : Color.FromArgb(100, 180, 255), FontStyle.Bold, 9.5f);
-            AppendText($"• 오늘 하루 가치 변동 : {signToday}{todayChangeAmount:N0}원 ({signToday}{todayChangeRate:F2}%)\n", todayChangeAmount >= 0 ? Color.FromArgb(0, 230, 140) : Color.FromArgb(120, 180, 255), FontStyle.Bold, 10f);
+            AppendText($"• 총 보유 평가액 : {MarketFormatHelper.Fmt(totalEval)}  (총 매입원금: {MarketFormatHelper.Fmt(totalBuy)})\n", Color.White, FontStyle.Regular, 9.5f);
+            AppendText($"• 총 누적 평가손익 : {MarketFormatHelper.FmtSigned(cumulativeProfit)} ({cumulativeRate:+0.00;-0.00}%)\n", cumulativeProfit >= 0 ? Color.FromArgb(255, 100, 100) : Color.FromArgb(100, 180, 255), FontStyle.Bold, 9.5f);
+            AppendText($"• 오늘 하루 가치 변동 : {signToday}{MarketFormatHelper.Fmt(todayChangeAmount)} ({signToday}{todayChangeRate:F2}%)\n", todayChangeAmount >= 0 ? Color.FromArgb(0, 230, 140) : Color.FromArgb(120, 180, 255), FontStyle.Bold, 10f);
             AppendText($"• 시장 지수 대비 비교 : 코스피 {kospiRate:+0.00;-0.00}% | 코스닥 {kosdaqRate:+0.00;-0.00}% 대비 ", Color.FromArgb(200, 215, 235), FontStyle.Regular, 9.5f);
             AppendText($"{signAlpha}{alphaKospi:F2}% {(alphaKospi >= 0 ? "초과 선방 (아웃퍼폼)" : "시장 대비 부진")}\n\n", alphaKospi >= 0 ? Color.FromArgb(0, 230, 140) : Color.FromArgb(255, 120, 120), FontStyle.Bold, 9.5f);
 
             if (mvp != null)
             {
                 decimal mvpDayVal = mvp.ChangePrice * mvp.Quantity;
-                AppendText($"• 오늘의 계좌 MVP : [{mvp.StockName}] ({mvp.ChangeRate:+0.00;-0.00}%, 당일 평가액 {mvpDayVal:+0,0;-0,0;0}원 기여)\n", Color.FromArgb(255, 215, 64), FontStyle.Bold, 9.5f);
+                AppendText($"• 오늘의 계좌 MVP : [{mvp.StockName}] ({mvp.ChangeRate:+0.00;-0.00}%, 당일 평가액 {MarketFormatHelper.FmtSigned(mvpDayVal)} 기여)\n", Color.FromArgb(255, 215, 64), FontStyle.Bold, 9.5f);
             }
             if (worst != null && worst.ChangeRate < 0)
             {
                 decimal worstDayVal = worst.ChangePrice * worst.Quantity;
-                AppendText($"• 오늘의 부진 종목 : [{worst.StockName}] ({worst.ChangeRate:+0.00;-0.00}%, 당일 평가액 {worstDayVal:+0,0;-0,0;0}원)\n", Color.FromArgb(255, 130, 130), FontStyle.Regular, 9.5f);
+                AppendText($"• 오늘의 부진 종목 : [{worst.StockName}] ({worst.ChangeRate:+0.00;-0.00}%, 당일 평가액 {MarketFormatHelper.FmtSigned(worstDayVal)})\n", Color.FromArgb(255, 130, 130), FontStyle.Regular, 9.5f);
             }
             AppendText("\n", Color.White, FontStyle.Regular, 9f);
 
@@ -296,7 +296,7 @@ namespace GateHelper.StockAdvisor
                 foreach (var t in targetNearItems)
                 {
                     decimal diff = ((t.Item1.CurrentPrice - t.Item2) / t.Item2) * 100m;
-                    AppendText($"   - {t.Item1.StockName} : 현재가 {t.Item1.CurrentPrice:N0}원 / 목표가 {t.Item2:N0}원 ({diff:+0.0;-0.0}%)\n" +
+                    AppendText($"   - {t.Item1.StockName} : 현재가 {MarketFormatHelper.Fmt(t.Item1.CurrentPrice)} / 목표가 {MarketFormatHelper.Fmt(t.Item2)} ({diff:+0.0;-0.0}%)\n" +
                                $"     → 내일 시초가 추가 상승 시 1/3~1/2 분할 익절 권고\n", Color.FromArgb(220, 245, 230), FontStyle.Regular, 9f);
                 }
             }
@@ -311,7 +311,7 @@ namespace GateHelper.StockAdvisor
                 AppendText("• 손절 방어선 위협 종목 (리스크 관리)\n", Color.FromArgb(255, 95, 95), FontStyle.Bold, 9.5f);
                 foreach (var s in stopNearItems)
                 {
-                    AppendText($"   - {s.Item1.StockName} : 현재가 {s.Item1.CurrentPrice:N0}원 / 손절선 {s.Item2:N0}원 (이탈 위험)\n" +
+                    AppendText($"   - {s.Item1.StockName} : 현재가 {MarketFormatHelper.Fmt(s.Item1.CurrentPrice)} / 손절선 {MarketFormatHelper.Fmt(s.Item2)} (이탈 위험)\n" +
                                $"     → 내일 시초가 20일 지지선 반등 실패 시 비중 축소 또는 원칙 손절 대비\n", Color.FromArgb(255, 210, 210), FontStyle.Regular, 9f);
                 }
             }

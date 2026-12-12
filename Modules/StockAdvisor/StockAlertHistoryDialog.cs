@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -627,8 +627,8 @@ namespace GateHelper.StockAdvisor
                         typeStr,
                         item.StockCode,
                         cleanName,
-                        $"{item.CurrentPrice:N0}원",
-                        $"{item.TriggerPrice:N0}원",
+                        $"{MarketFormatHelper.Fmt(item.CurrentPrice)}",
+                        $"{MarketFormatHelper.Fmt(item.TriggerPrice)}",
                         $"{item.ChangeRate:+0.00;-0.00;0.00}%",
                         cleanMsg
                     });
@@ -641,8 +641,8 @@ namespace GateHelper.StockAdvisor
                         typeStr,
                         item.StockCode,
                         cleanName,
-                        $"{item.CurrentPrice:N0}원",
-                        $"{item.TriggerPrice:N0}원",
+                        $"{MarketFormatHelper.Fmt(item.CurrentPrice)}",
+                        $"{MarketFormatHelper.Fmt(item.TriggerPrice)}",
                         $"{item.ChangeRate:+0.00;-0.00;0.00}%",
                         regStr,
                         cleanMsg

@@ -240,7 +240,8 @@ namespace GateHelper.StockAdvisor
             decimal totalProfit = _entries.Sum(x => x.RealizedProfit);
             decimal avgRate = totalCount > 0 ? Math.Round(_entries.Average(x => x.ProfitRate), 2) : 0m;
 
-            _lblStatsMain.Text = $"누적 매매: {totalCount}건 ({winCount}승 {totalCount - winCount}패)  |  전체 승률: {winRate:F1}%  |  누적 실현손익: {totalProfit:+#,##0;-#,##0;0}원  |  평균 수익률: {avgRate:+0.00;-0.00;0.00}%";
+            MarketRegion m = MarketFormatHelper.ActiveMarket;
+            _lblStatsMain.Text = $"누적 매매: {totalCount}건 ({winCount}승 {totalCount - winCount}패)  |  전체 승률: {winRate:F1}%  |  누적 실현손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, m)}  |  평균 수익률: {avgRate:+0.00;-0.00;0.00}%";
             _lblStatsMain.ForeColor = totalProfit >= 0 ? Color.FromArgb(0, 230, 118) : Color.FromArgb(255, 110, 120);
 
             // 전략별 승률 요약
@@ -271,10 +272,10 @@ namespace GateHelper.StockAdvisor
                 lvi.SubItems.Add(item.EntryStrategy);
                 lvi.SubItems.Add(item.ExitReason);
                 lvi.SubItems.Add($"{item.Quantity:N0}");
-                lvi.SubItems.Add($"{item.BuyPrice:N0}");
-                lvi.SubItems.Add($"{item.SellPrice:N0}");
+                lvi.SubItems.Add(MarketFormatHelper.FormatPriceValue(item.BuyPrice, m));
+                lvi.SubItems.Add(MarketFormatHelper.FormatPriceValue(item.SellPrice, m));
 
-                var subProfit = lvi.SubItems.Add($"{item.RealizedProfit:+#,##0;-#,##0;0}원");
+                var subProfit = lvi.SubItems.Add(MarketFormatHelper.FormatSignedAmount(item.RealizedProfit, m));
                 var subRate = lvi.SubItems.Add($"{item.ProfitRate:+0.00;-0.00;0.00}%");
                 Color pnlColor = item.RealizedProfit > 0
                     ? Color.FromArgb(255, 100, 110)
@@ -439,13 +440,14 @@ namespace GateHelper.StockAdvisor
                 _dtpDate = new DateTimePicker { Location = new Point(265, y), Width = 160, Format = DateTimePickerFormat.Short };
                 y += 32;
 
-                var lblBuy = new Label { Text = "매수 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
-                _nudBuy = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                bool isUsEntry = MarketFormatHelper.ActiveMarket == MarketRegion.US;
+                var lblBuy = new Label { Text = isUsEntry ? "매수 단가($):" : "매수 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
+                _nudBuy = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
                 SmartPriceStepHelper.Attach(_nudBuy);
                 y += 32;
 
-                var lblSell = new Label { Text = "매도 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
-                _nudSell = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                var lblSell = new Label { Text = isUsEntry ? "매도 단가($):" : "매도 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
+                _nudSell = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
                 SmartPriceStepHelper.Attach(_nudSell);
                 y += 34;
 

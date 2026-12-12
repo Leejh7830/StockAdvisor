@@ -24,6 +24,7 @@ namespace GateHelper.StockAdvisor.Services
     {
         public int Rank { get; set; } = 0;
         public string StockCode { get; set; } = string.Empty;
+        public string ReutersCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
         public decimal CurrentPrice { get; set; } = 0m;
         public decimal ChangeRate { get; set; } = 0m;
@@ -80,8 +81,72 @@ namespace GateHelper.StockAdvisor.Services
         private static List<MarketLeaderItem> _cachedLeaders = null;
         private static DateTime _lastFetchedTime = DateTime.MinValue;
         private static Task<List<MarketLeaderItem>> _inFlightScanTask = null;
+        private static List<MarketLeaderItem> _cachedUsLeaders = null;
+        private static DateTime _lastUsFetchedTime = DateTime.MinValue;
+        private static Task<List<MarketLeaderItem>> _inFlightUsScanTask = null;
         private static readonly object _cacheLock = new object();
         private static readonly TimeSpan CacheDuration = TimeSpan.FromMinutes(3);
+
+        // 미국 NASDAQ 100 · S&P 500 핵심 주도주 큐레이션 풀 (Zero-Config, 3분 캐시, API 한도 최적화)
+        internal static readonly List<(string Code, string Reuters, string Name, string Sector, bool IsEtf)> UsLeaderUniverse =
+            new List<(string, string, string, string, bool)>
+            {
+                // AI · 반도체
+                ("NVDA", "NVDA.O", "엔비디아", "AI·반도체", false),
+                ("AVGO", "AVGO.O", "브로드컴", "AI·반도체", false),
+                ("AMD",  "AMD.O",  "AMD", "AI·반도체", false),
+                ("TSM",  "TSM.N",  "TSMC", "AI·반도체", false),
+                ("QCOM", "QCOM.O", "퀄컴", "AI·반도체", false),
+                ("MU",   "MU.O",   "마이크론", "AI·반도체", false),
+                ("ASML", "ASML.O", "ASML", "AI·반도체", false),
+                ("ARM",  "ARM.O",  "ARM 홀딩스", "AI·반도체", false),
+                ("AMAT", "AMAT.O", "어플라이드 머티리얼즈", "AI·반도체", false),
+                ("LRCX", "LRCX.O", "램리서치", "AI·반도체", false),
+                ("KLAC", "KLAC.O", "KLA", "AI·반도체", false),
+                ("MRVL", "MRVL.O", "마벨 테크놀로지", "AI·반도체", false),
+                // 빅테크 · 클라우드
+                ("AAPL", "AAPL.O", "애플", "빅테크·클라우드", false),
+                ("MSFT", "MSFT.O", "마이크로소프트", "빅테크·클라우드", false),
+                ("AMZN", "AMZN.O", "아마존", "빅테크·클라우드", false),
+                ("GOOGL","GOOGL.O","알파벳 A", "빅테크·클라우드", false),
+                ("META", "META.O", "메타 플랫폼스", "빅테크·클라우드", false),
+                ("NFLX", "NFLX.O", "넷플릭스", "빅테크·클라우드", false),
+                ("ORCL", "ORCL.N", "오라클", "빅테크·클라우드", false),
+                // AI 소프트웨어 · 사이버보안
+                ("PLTR", "PLTR.O", "팔란티어", "AI SW·사이버보안", false),
+                ("CRM",  "CRM.N",  "세일즈포스", "AI SW·사이버보안", false),
+                ("NOW",  "NOW.N",  "서비스나우", "AI SW·사이버보안", false),
+                ("CRWD", "CRWD.O", "크라우드스트라이크", "AI SW·사이버보안", false),
+                ("PANW", "PANW.O", "팔로알토 네트웍스", "AI SW·사이버보안", false),
+                ("ANET", "ANET.N", "아리스타 네트웍스", "AI SW·사이버보안", false),
+                // 전기차 · 모빌리티 · 산업
+                ("TSLA", "TSLA.O", "테슬라", "전기차·모빌리티", false),
+                ("UBER", "UBER.N", "우버", "전기차·모빌리티", false),
+                ("GE",   "GE.N",   "GE 에어로스페이스", "전기차·모빌리티", false),
+                ("CAT",  "CAT.N",  "캐터필러", "전기차·모빌리티", false),
+                // 바이오 · 헬스케어
+                ("LLY",  "LLY.N",  "일라이 릴리", "바이오·헬스케어", false),
+                ("UNH",  "UNH.N",  "유나이티드헬스", "바이오·헬스케어", false),
+                ("JNJ",  "JNJ.N",  "존슨앤존슨", "바이오·헬스케어", false),
+                ("NVO",  "NVO.N",  "노보 노디스크", "바이오·헬스케어", false),
+                // 금융 · 결제
+                ("JPM",  "JPM.N",  "JP모건 체이스", "금융·결제", false),
+                ("V",    "V.N",    "비자", "금융·결제", false),
+                ("MA",   "MA.N",   "마스터카드", "금융·결제", false),
+                ("GS",   "GS.N",   "골드만삭스", "금융·결제", false),
+                // 소비재 · 리테일
+                ("COST", "COST.O", "코스트코", "소비재·리테일", false),
+                ("WMT",  "WMT.N",  "월마트", "소비재·리테일", false),
+                ("HD",   "HD.N",   "홈디포", "소비재·리테일", false),
+                ("KO",   "KO.N",   "코카콜라", "소비재·리테일", false),
+                ("MCD",  "MCD.N",  "맥도날드", "소비재·리테일", false),
+                // 미국 대표 지수 · 반도체 ETF
+                ("QQQ",  "QQQ.O",  "Invesco QQQ (나스닥100)", "지수·배당 ETF", true),
+                ("SPY",  "SPY.A",  "SPDR S&P 500 ETF", "지수·배당 ETF", true),
+                ("VOO",  "VOO.A",  "Vanguard S&P 500 ETF", "지수·배당 ETF", true),
+                ("SCHD", "SCHD.A", "Schwab 미국배당 ETF", "지수·배당 ETF", true),
+                ("SOXX", "SOXX.O", "iShares 반도체 ETF", "지수·배당 ETF", true)
+            };
 
         static MarketLeaderRadarService()
         {
@@ -102,6 +167,11 @@ namespace GateHelper.StockAdvisor.Services
         /// </summary>
         public static async Task<List<MarketLeaderItem>> ScanMarketLeadersAsync(bool forceRefresh = false, IProgress<int> progress = null)
         {
+            if (MarketFormatHelper.ActiveMarket == MarketRegion.US)
+            {
+                return await ScanUsMarketLeadersAsync(forceRefresh, progress).ConfigureAwait(false);
+            }
+
             Task<List<MarketLeaderItem>> sharedTask;
             lock (_cacheLock)
             {
@@ -125,6 +195,297 @@ namespace GateHelper.StockAdvisor.Services
             var result = await sharedTask.ConfigureAwait(false);
             progress?.Report(100);
             return result != null ? new List<MarketLeaderItem>(result) : new List<MarketLeaderItem>();
+        }
+
+        private static async Task<List<MarketLeaderItem>> ScanUsMarketLeadersAsync(bool forceRefresh = false, IProgress<int> progress = null)
+        {
+            Task<List<MarketLeaderItem>> sharedTask;
+            lock (_cacheLock)
+            {
+                if (!forceRefresh && _cachedUsLeaders != null && (DateTime.Now - _lastUsFetchedTime) < CacheDuration)
+                {
+                    progress?.Report(100);
+                    return new List<MarketLeaderItem>(_cachedUsLeaders);
+                }
+
+                if (!forceRefresh && _inFlightUsScanTask != null && !_inFlightUsScanTask.IsCompleted)
+                {
+                    sharedTask = _inFlightUsScanTask;
+                }
+                else
+                {
+                    sharedTask = ExecuteUsScanInternalAsync(progress);
+                    _inFlightUsScanTask = sharedTask;
+                }
+            }
+
+            var result = await sharedTask.ConfigureAwait(false);
+            progress?.Report(100);
+            return result != null ? new List<MarketLeaderItem>(result) : new List<MarketLeaderItem>();
+        }
+
+        private static async Task<List<MarketLeaderItem>> FetchUsExchangeCategorySafeAsync(string exchange, string category, int pageSize)
+        {
+            var list = new List<MarketLeaderItem>();
+            string url = $"https://api.stock.naver.com/stock/exchange/{exchange}/{category}?page=1&pageSize={pageSize}";
+            try
+            {
+                using (var resp = await _httpClient.GetAsync(url).ConfigureAwait(false))
+                {
+                    if (!resp.IsSuccessStatusCode) return list;
+                    string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(json)) return list;
+
+                    var root = JObject.Parse(json);
+                    var stocks = root["stocks"] as JArray;
+                    if (stocks == null) return list;
+
+                    foreach (var s in stocks)
+                    {
+                        string code = s["symbolCode"]?.ToString()?.Trim();
+                        string reuters = s["reutersCode"]?.ToString()?.Trim();
+                        string name = s["stockName"]?.ToString()?.Trim();
+                        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(reuters)) continue;
+
+                        decimal price = 0m;
+                        decimal.TryParse(s["closePriceRaw"]?.ToString()?.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out price);
+                        if (price <= 0m) continue;
+
+                        decimal chg = 0m;
+                        decimal.TryParse(s["fluctuationsRatioRaw"]?.ToString()?.Replace(",", ""), NumberStyles.Any, CultureInfo.InvariantCulture, out chg);
+
+                        long vol = 0L;
+                        long.TryParse(s["accumulatedTradingVolumeRaw"]?.ToString()?.Replace(",", ""), out vol);
+
+                        long valUsd = 0L;
+                        long.TryParse(s["accumulatedTradingValueRaw"]?.ToString()?.Replace(",", ""), out valUsd);
+                        if (valUsd <= 0L && vol > 0L) valUsd = (long)(vol * price);
+
+                        string endType = s["stockEndType"]?.ToString() ?? string.Empty;
+                        bool isEtf = string.Equals(endType, "etf", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(endType, "etn", StringComparison.OrdinalIgnoreCase) ||
+                                     (name != null && (name.IndexOf("ETF", StringComparison.OrdinalIgnoreCase) >= 0 || name.IndexOf("TRUST", StringComparison.OrdinalIgnoreCase) >= 0));
+
+                        list.Add(new MarketLeaderItem
+                        {
+                            StockCode = code,
+                            ReutersCode = reuters,
+                            StockName = !string.IsNullOrWhiteSpace(name) ? name : code,
+                            CurrentPrice = price,
+                            ChangeRate = chg,
+                            Volume = vol,
+                            TradingValueRaw = valUsd,
+                            TradingValueText = valUsd >= 1_000_000_000L
+                                ? $"${valUsd / 1_000_000_000.0:F1}B"
+                                : $"${valUsd / 1_000_000.0:F0}M",
+                            MarketType = exchange,
+                            IsEtf = isEtf
+                        });
+                    }
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        private static async Task<List<MarketLeaderItem>> ExecuteUsScanInternalAsync(IProgress<int> progress)
+        {
+            // 1. 나스닥 시총 상위 60 + NYSE 시총 상위 40 + 나스닥 인기/상승 상위 30 동적 병렬 수집 (3 HTTP 호출로 시세·거래대금 일괄 확보)
+            var fetchTasks = new[]
+            {
+                FetchUsExchangeCategorySafeAsync("NASDAQ", "marketValue", 60),
+                FetchUsExchangeCategorySafeAsync("NYSE", "marketValue", 40),
+                FetchUsExchangeCategorySafeAsync("NASDAQ", "top", 30)
+            };
+            var fetchedGroups = await Task.WhenAll(fetchTasks).ConfigureAwait(false);
+
+            var rawLeaders = new List<MarketLeaderItem>();
+            var seenCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var grp in fetchedGroups)
+            {
+                if (grp == null) continue;
+                foreach (var itm in grp)
+                {
+                    if (seenCodes.Add(itm.StockCode))
+                    {
+                        rawLeaders.Add(itm);
+                    }
+                }
+            }
+
+            // 동적 수집 실패 시 큐레이션 47종목 안전 폴백
+            if (rawLeaders.Count == 0)
+            {
+                foreach (var u in UsLeaderUniverse)
+                {
+                    if (seenCodes.Add(u.Code))
+                    {
+                        rawLeaders.Add(new MarketLeaderItem
+                        {
+                            StockCode = u.Code,
+                            ReutersCode = u.Reuters,
+                            StockName = u.Name,
+                            MarketType = u.Reuters.EndsWith(".O") ? "NASDAQ" : "NYSE",
+                            IsEtf = u.IsEtf
+                        });
+                    }
+                }
+            }
+
+            // 거래대금 상위 정렬 후 최대 100종목 정밀 스캔 (API 한도 보호 + 3분 램 캐시)
+            var scanTargets = rawLeaders
+                .OrderBy(x => x.IsEtf ? 1 : 0)
+                .ThenByDescending(x => x.TradingValueRaw)
+                .Take(100)
+                .ToList();
+
+            var results = new ConcurrentBag<MarketLeaderItem>();
+            int total = scanTargets.Count;
+            int completed = 0;
+
+            using (var sem = new SemaphoreSlim(10))
+            {
+                var tasks = scanTargets.Select(async item =>
+                {
+                    await sem.WaitAsync().ConfigureAwait(false);
+                    try
+                    {
+                        string reuters = !string.IsNullOrWhiteSpace(item.ReutersCode) ? item.ReutersCode : item.StockCode;
+                        if (item.CurrentPrice <= 0m)
+                        {
+                            var priceDto = await NaverStockPriceService.FetchPriceAsync(reuters).ConfigureAwait(false);
+                            if (priceDto == null || !priceDto.IsSuccess || priceDto.CurrentPrice <= 0m) return;
+                            item.CurrentPrice = priceDto.CurrentPrice;
+                            item.ChangeRate = priceDto.ChangeRate;
+                            if (!string.IsNullOrWhiteSpace(priceDto.StockName)) item.StockName = priceDto.StockName;
+                        }
+
+                        var indTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(reuters, item.CurrentPrice);
+                        var intelTask = StockIntelligenceService.AnalyzeAsync(reuters);
+                        await Task.WhenAll(indTask, intelTask).ConfigureAwait(false);
+
+                        var ind = indTask.Result;
+                        var intel = intelTask.Result;
+                        if (ind == null || intel == null) return;
+
+                        var unified = StockIntelligenceService.CalculateUnifiedScores(ind, intel, 0);
+                        if (item.Volume <= 0L && ind.Candles != null && ind.Candles.Count > 0)
+                        {
+                            item.Volume = ind.Candles[0].Volume;
+                            item.TradingValueRaw = (long)(item.Volume * item.CurrentPrice);
+                            item.TradingValueText = item.TradingValueRaw >= 1_000_000_000L
+                                ? $"${item.TradingValueRaw / 1_000_000_000.0:F1}B"
+                                : $"${item.TradingValueRaw / 1_000_000.0:F0}M";
+                        }
+
+                        item.IsScanned = true;
+                        item.Rsi = ind.Rsi;
+                        item.VolumeRatio = ind.VolumeRatio;
+                        item.ProjectedVolumeRatio = ind.ProjectedVolumeRatio;
+                        item.Ma20 = ind.Ma20;
+                        item.SupportPrice = ind.SupportPrice;
+                        item.RecommendedTargetPrice = ind.RecommendedTargetPrice > 0m ? ind.RecommendedTargetPrice : ind.ResistancePrice;
+                        item.TargetStopPrice = ind.TargetStopPrice > 0m ? ind.TargetStopPrice : Math.Round(ind.SupportPrice * 0.97m, 2);
+                        item.ChartScore = unified.ChartScore;
+                        item.SupplyFinanceScore = unified.SupplyFinanceScore;
+                        item.RiskScore = unified.RiskScore;
+                        item.FinalScore = unified.FinalScore;
+                        item.Grade = unified.Grade;
+                        item.HasCriticalLandmine = intel.HasCriticalLandmine;
+                        item.SupplyBadge = intel.SupplyBadge;
+                        item.LandmineBadge = intel.LandmineBadge;
+
+                        if (item.Ma20 > 0 && item.CurrentPrice > 0)
+                            item.Ma20DisparityRate = Math.Round((item.CurrentPrice - item.Ma20) / item.Ma20 * 100m, 1);
+
+                        var tempItem = new StockHoldingItem
+                        {
+                            StockCode = item.StockCode,
+                            ReutersCode = reuters,
+                            StockName = item.StockName,
+                            CurrentPrice = item.CurrentPrice,
+                            ChangeRate = item.ChangeRate,
+                            Quantity = 0,
+                            ChartScore = item.ChartScore,
+                            SupplyFinanceScore = item.SupplyFinanceScore,
+                            NewsScore = unified.NewsScore,
+                            RiskScore = item.RiskScore,
+                            FinalScore = item.FinalScore,
+                            Rsi = item.Rsi,
+                            SupportPrice = item.SupportPrice,
+                            TargetStopPrice = item.TargetStopPrice,
+                            RecommendedBuyPrice = ind.RecommendedBuyPrice,
+                            TimingBadge = ind.TimingBadge,
+                            MajorSupplyBadge = item.SupplyBadge,
+                            HasCriticalLandmine = item.HasCriticalLandmine,
+                            IsLongTermEtf = item.IsEtf
+                        };
+                        var verdict = StockVerdictHelper.Evaluate(tempItem);
+                        item.CanBuy = verdict.CanBuy;
+                        item.RecommendedBuyPrice = verdict.CanBuy ? ind.RecommendedBuyPrice : 0m;
+
+                        if (item.ChangeRate <= -4.0m)
+                        {
+                            item.PrimaryStrategyBadge = $"급락주의({item.FinalScore}점)";
+                            item.PrimaryStrategyGuide = $"당일 급락({item.ChangeRate:+0.00;-0.00}%) 발생 — 지지선 안착 확인 대기";
+                        }
+                        else if (item.HasCriticalLandmine || item.FinalScore <= 4 || item.Grade == PositionGrade.F)
+                        {
+                            item.PrimaryStrategyBadge = $"매수금지({item.FinalScore}점)";
+                            item.PrimaryStrategyGuide = $"종합 {item.FinalScore}점({item.Grade}등급) · 기준 미달";
+                        }
+                        else if (item.CanBuy)
+                        {
+                            if (item.Rsi > 0m && item.Rsi <= 36.5m)
+                            {
+                                item.IsOversoldBounce = true;
+                                item.PrimaryStrategyBadge = $"과매도반등({item.FinalScore}점)";
+                                item.PrimaryStrategyGuide = $"RSI({item.Rsi:F1}) 침체권 지지선 안착 · 매수가 {MarketFormatHelper.FormatPrice(item.RecommendedBuyPrice, MarketRegion.US)}";
+                            }
+                            else if (item.VolumeRatio >= 140m && item.ChangeRate > 0m)
+                            {
+                                item.IsVolumeBreakout = true;
+                                item.PrimaryStrategyBadge = $"거래량폭발({item.FinalScore}점)";
+                                item.PrimaryStrategyGuide = $"거래량 {item.VolumeRatio:F0}% 급증 돌파 · 매수가 {MarketFormatHelper.FormatPrice(item.RecommendedBuyPrice, MarketRegion.US)}";
+                            }
+                            else
+                            {
+                                item.IsGoldenPullback = true;
+                                item.PrimaryStrategyBadge = $"골든눌림목({item.FinalScore}점)";
+                                item.PrimaryStrategyGuide = $"20일선 이격({item.Ma20DisparityRate:+0.0;-0.0}%) 안착 · 매수가 {MarketFormatHelper.FormatPrice(item.RecommendedBuyPrice, MarketRegion.US)}";
+                            }
+                        }
+                        else
+                        {
+                            item.PrimaryStrategyBadge = $"관망대기({item.FinalScore}점)";
+                            item.PrimaryStrategyGuide = verdict.GuideText;
+                        }
+
+                        results.Add(item);
+                    }
+                    catch { }
+                    finally
+                    {
+                        int done = Interlocked.Increment(ref completed);
+                        progress?.Report(Math.Min(99, done * 100 / Math.Max(1, total)));
+                        sem.Release();
+                    }
+                });
+                await Task.WhenAll(tasks).ConfigureAwait(false);
+            }
+
+            var ordered = results.OrderByDescending(x => x.CanBuy ? 1 : 0)
+                                 .ThenByDescending(x => x.FinalScore)
+                                 .ThenByDescending(x => x.TradingValueRaw)
+                                 .ToList();
+            for (int i = 0; i < ordered.Count; i++) ordered[i].Rank = i + 1;
+
+            lock (_cacheLock)
+            {
+                _cachedUsLeaders = ordered;
+                _lastUsFetchedTime = DateTime.Now;
+            }
+            return ordered;
         }
 
         private static async Task<List<MarketLeaderItem>> ExecuteScanInternalAsync(IProgress<int> progress)

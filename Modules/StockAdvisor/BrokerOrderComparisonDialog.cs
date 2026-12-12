@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -109,12 +109,12 @@ namespace GateHelper.StockAdvisor
                         if (IsStopProtectedByRatchet)
                         {
                             sb.Append($"【✔ 기존 방어선 유지 권장 : {StockName}】\n");
-                            sb.Append($"• [손절가 하향 금지(래칫 보호)]: 현재 HTS 손실제한({HtsStopLossPrice:N0}원)이 차트 지지선 기반 AI 손절가({AiStopPrice:N0}원)보다 높게(안전하게) 설정되어 있습니다. 주가 하락에 맞춰 손절선을 아래로 내리지 말고 기존 방어선을 그대로 유지하세요.\n");
+                            sb.Append($"• [손절가 하향 금지(래칫 보호)]: 현재 HTS 손실제한({MarketFormatHelper.Fmt(HtsStopLossPrice)})이 차트 지지선 기반 AI 손절가({MarketFormatHelper.Fmt(AiStopPrice)})보다 높게(안전하게) 설정되어 있습니다. 주가 하락에 맞춰 손절선을 아래로 내리지 말고 기존 방어선을 그대로 유지하세요.\n");
                         }
                         else
                         {
                             sb.Append($"【✔ 현재 설정 유지 적합 : {StockName}】\n");
-                            sb.Append($"• HTS 손실제한({HtsStopLossPrice:N0}원)과 이익목표({HtsTargetPrice:N0}원)가 AI 권고 타점과 일치하거나 미세 오차(±1.5% 이내) 범위입니다. 불필요한 수정 없이 현재 설정을 유지하세요.\n");
+                            sb.Append($"• HTS 손실제한({MarketFormatHelper.Fmt(HtsStopLossPrice)})과 이익목표({MarketFormatHelper.Fmt(HtsTargetPrice)})가 AI 권고 타점과 일치하거나 미세 오차(±1.5% 이내) 범위입니다. 불필요한 수정 없이 현재 설정을 유지하세요.\n");
                         }
                     }
                     else
@@ -126,16 +126,16 @@ namespace GateHelper.StockAdvisor
                             if (AiStopPrice > HtsStopLossPrice && !IsStopWithinTolerance)
                             {
                                 decimal diff = AiStopPrice - HtsStopLossPrice;
-                                sb.Append($"• [손절가 트레일링 상향]: 20일 지지선이 {AiStopPrice:N0}원으로 높아졌습니다. HTS 손실제한을 +{diff:N0}원 올려 {AiStopPrice:N0}원으로 상향하면 수익/원금 방어에 유리합니다.\n");
+                                sb.Append($"• [손절가 트레일링 상향]: 20일 지지선이 {MarketFormatHelper.Fmt(AiStopPrice)}으로 높아졌습니다. HTS 손실제한을 +{MarketFormatHelper.Fmt(diff)} 올려 {MarketFormatHelper.Fmt(AiStopPrice)}으로 상향하면 수익/원금 방어에 유리합니다.\n");
                             }
                             else if (IsStopProtectedByRatchet)
                             {
-                                sb.Append($"• [손절가 하향 금지]: HTS 손실제한({HtsStopLossPrice:N0}원)이 AI 손절가({AiStopPrice:N0}원)보다 안전하게 설정되어 있으므로 손절가는 내리지 말고 유지하세요.\n");
+                                sb.Append($"• [손절가 하향 금지]: HTS 손실제한({MarketFormatHelper.Fmt(HtsStopLossPrice)})이 AI 손절가({MarketFormatHelper.Fmt(AiStopPrice)})보다 안전하게 설정되어 있으므로 손절가는 내리지 말고 유지하세요.\n");
                             }
                         }
                         else if (HtsStopLossPrice == 0 && AiStopPrice > 0)
                         {
-                            sb.Append($"• [손절가 신규 설정]: 현재 HTS에 손실제한이 미설정 상태입니다. 20일 지지선 방어선인 {AiStopPrice:N0}원을 설정하세요.\n");
+                            sb.Append($"• [손절가 신규 설정]: 현재 HTS에 손실제한이 미설정 상태입니다. 20일 지지선 방어선인 {MarketFormatHelper.Fmt(AiStopPrice)}을 설정하세요.\n");
                         }
 
                         if (HtsTargetPrice > 0 && AiTargetPrice > 0 && !IsTargetWithinTolerance)
@@ -143,17 +143,17 @@ namespace GateHelper.StockAdvisor
                             if (AiTargetPrice > HtsTargetPrice)
                             {
                                 decimal diff = AiTargetPrice - HtsTargetPrice;
-                                sb.Append($"• [목표가 상향 가능]: AI 1차 목표가가 {AiTargetPrice:N0}원으로 HTS({HtsTargetPrice:N0}원)보다 +{diff:N0}원 높습니다. 익절선을 상향해 수익을 확대할 수 있습니다.\n");
+                                sb.Append($"• [목표가 상향 가능]: AI 1차 목표가가 {MarketFormatHelper.Fmt(AiTargetPrice)}으로 HTS({MarketFormatHelper.Fmt(HtsTargetPrice)})보다 +{MarketFormatHelper.Fmt(diff)} 높습니다. 익절선을 상향해 수익을 확대할 수 있습니다.\n");
                             }
                             else if (AiTargetPrice < HtsTargetPrice)
                             {
                                 decimal diff = HtsTargetPrice - AiTargetPrice;
-                                sb.Append($"• [목표가 저항선 조정]: HTS 이익목표({HtsTargetPrice:N0}원)가 단기 저항선({AiTargetPrice:N0}원)보다 {diff:N0}원 높아 체결 전 꺾일 위험이 있습니다.\n");
+                                sb.Append($"• [목표가 저항선 조정]: HTS 이익목표({MarketFormatHelper.Fmt(HtsTargetPrice)})가 단기 저항선({MarketFormatHelper.Fmt(AiTargetPrice)})보다 {MarketFormatHelper.Fmt(diff)} 높아 체결 전 꺾일 위험이 있습니다.\n");
                             }
                         }
                         else if (HtsTargetPrice == 0 && AiTargetPrice > 0)
                         {
-                            sb.Append($"• [목표가 신규 설정]: 현재 HTS에 이익목표가 미설정 상태입니다. 1차 목표가 {AiTargetPrice:N0}원 설정을 권장합니다.\n");
+                            sb.Append($"• [목표가 신규 설정]: 현재 HTS에 이익목표가 미설정 상태입니다. 1차 목표가 {MarketFormatHelper.Fmt(AiTargetPrice)} 설정을 권장합니다.\n");
                         }
                     }
 
@@ -162,7 +162,7 @@ namespace GateHelper.StockAdvisor
                     {
                         if (AiTargetPrice > 0 && AiTargetPrice < EffectiveBuyPrice)
                         {
-                            sb.Append($"• [평단 참고]: 차트 기반 AI 1차 목표가({AiTargetPrice:N0}원)가 내 평단가({EffectiveBuyPrice:N0}원)보다 낮습니다(본전 미달 저항선). 반등 시 일부 비중 축소 또는 2차 목표가({AiSecondaryTargetPrice:N0}원) 분할 대응을 검토하세요.\n");
+                            sb.Append($"• [평단 참고]: 차트 기반 AI 1차 목표가({MarketFormatHelper.Fmt(AiTargetPrice)})가 내 평단가({MarketFormatHelper.Fmt(EffectiveBuyPrice)})보다 낮습니다(본전 미달 저항선). 반등 시 일부 비중 축소 또는 2차 목표가({MarketFormatHelper.Fmt(AiSecondaryTargetPrice)}) 분할 대응을 검토하세요.\n");
                         }
                         if (AiStopVsBuyPct.HasValue && AiStopVsBuyPct.Value <= -10.0m)
                         {
@@ -793,12 +793,12 @@ namespace GateHelper.StockAdvisor
 
                 // 5. 현재가
                 decimal curPrice = item.HtsCurrentPrice > 0 ? item.HtsCurrentPrice : (item.MatchedHoldingItem?.CurrentPrice ?? 0m);
-                var subCur = lvi.SubItems.Add(curPrice > 0 ? $"{curPrice:N0}원" : "-");
+                var subCur = lvi.SubItems.Add(curPrice > 0 ? $"{MarketFormatHelper.Fmt(curPrice)}" : "-");
                 subCur.ForeColor = Color.FromArgb(220, 235, 255);
 
                 // 6. [AI 권고] 손절가 (평단 대비 손익률 병기)
                 string aiStopCell = item.AiStopPrice > 0
-                    ? (item.AiStopVsBuyPct.HasValue ? $"{item.AiStopPrice:N0}원 ({item.AiStopVsBuyPct.Value:+0.0;-0.0}%)" : $"{item.AiStopPrice:N0}원")
+                    ? (item.AiStopVsBuyPct.HasValue ? $"{MarketFormatHelper.Fmt(item.AiStopPrice)} ({item.AiStopVsBuyPct.Value:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(item.AiStopPrice)}")
                     : "-";
                 var subAiStop = lvi.SubItems.Add(aiStopCell);
                 subAiStop.ForeColor = Color.FromArgb(255, 140, 150);
@@ -806,7 +806,7 @@ namespace GateHelper.StockAdvisor
 
                 // 7. [AI 권고] 1차목표가 (평단 대비 손익률 병기)
                 string aiTargetCell = item.AiTargetPrice > 0
-                    ? (item.AiTargetVsBuyPct.HasValue ? $"{item.AiTargetPrice:N0}원 ({item.AiTargetVsBuyPct.Value:+0.0;-0.0}%)" : $"{item.AiTargetPrice:N0}원")
+                    ? (item.AiTargetVsBuyPct.HasValue ? $"{MarketFormatHelper.Fmt(item.AiTargetPrice)} ({item.AiTargetVsBuyPct.Value:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(item.AiTargetPrice)}")
                     : "-";
                 var subAiTarget = lvi.SubItems.Add(aiTargetCell);
                 subAiTarget.ForeColor = (item.AiTargetVsBuyPct.HasValue && item.AiTargetVsBuyPct.Value < 0m)
@@ -815,11 +815,11 @@ namespace GateHelper.StockAdvisor
                 subAiTarget.Font = ListBoldFont;
 
                 // 8. [HTS 설정] 손실제한
-                var subHtsStop = lvi.SubItems.Add(item.HtsStopLossPrice > 0 ? $"{item.HtsStopLossPrice:N0}원" : "미설정");
+                var subHtsStop = lvi.SubItems.Add(item.HtsStopLossPrice > 0 ? $"{MarketFormatHelper.Fmt(item.HtsStopLossPrice)}" : "미설정");
                 subHtsStop.ForeColor = Color.FromArgb(255, 185, 120);
 
                 // 9. [HTS 설정] 이익목표
-                var subHtsTarget = lvi.SubItems.Add(item.HtsTargetPrice > 0 ? $"{item.HtsTargetPrice:N0}원" : "미설정");
+                var subHtsTarget = lvi.SubItems.Add(item.HtsTargetPrice > 0 ? $"{MarketFormatHelper.Fmt(item.HtsTargetPrice)}" : "미설정");
                 subHtsTarget.ForeColor = Color.FromArgb(140, 225, 255);
 
                 // 10. 손절가 차이 (AI - HTS · 하향금지 래칫 & ±1.5% 오차허용 반영)
@@ -840,12 +840,12 @@ namespace GateHelper.StockAdvisor
                     }
                     else if (item.IsStopWithinTolerance)
                     {
-                        stopDiffStr = $"+{diff:N0}원 (오차허용)";
+                        stopDiffStr = $"+{MarketFormatHelper.Fmt(diff)} (오차허용)";
                         stopDiffColor = Color.FromArgb(120, 220, 175);
                     }
                     else if (diff > 0)
                     {
-                        stopDiffStr = $"▲ +{diff:N0}원 (상향권고)";
+                        stopDiffStr = $"▲ +{MarketFormatHelper.Fmt(diff)} (상향권고)";
                         stopDiffColor = Color.FromArgb(255, 100, 100);
                     }
                 }
@@ -866,17 +866,17 @@ namespace GateHelper.StockAdvisor
                     }
                     else if (item.IsTargetWithinTolerance)
                     {
-                        targetDiffStr = $"{diff:+#,##0;-#,##0;0}원 (오차허용)";
+                        targetDiffStr = $"{MarketFormatHelper.FmtSigned(diff)} (오차허용)";
                         targetDiffColor = Color.FromArgb(120, 220, 175);
                     }
                     else if (diff > 0)
                     {
-                        targetDiffStr = $"▲ +{diff:N0}원 (상향가능)";
+                        targetDiffStr = $"▲ +{MarketFormatHelper.Fmt(diff)} (상향가능)";
                         targetDiffColor = Color.FromArgb(0, 216, 255);
                     }
                     else
                     {
-                        targetDiffStr = $"▼ {diff:N0}원 (저항조정)";
+                        targetDiffStr = $"▼ {MarketFormatHelper.Fmt(diff)} (저항조정)";
                         targetDiffColor = Color.FromArgb(255, 160, 80);
                     }
                 }
@@ -935,20 +935,20 @@ namespace GateHelper.StockAdvisor
             string aiStopPct = item.AiStopVsBuyPct.HasValue ? $" ({item.AiStopVsBuyPct.Value:+0.0;-0.0}%)" : "";
             string aiTgtPct = item.AiTargetVsBuyPct.HasValue ? $" ({item.AiTargetVsBuyPct.Value:+0.0;-0.0}%)" : "";
 
-            string buyStr = item.EffectiveBuyPrice > 0 ? $"{item.EffectiveBuyPrice:N0}원" : "미확인";
-            string htsStopStr = item.HtsStopLossPrice > 0 ? $"{item.HtsStopLossPrice:N0}원{htsStopPct}" : "미설정";
-            string htsTargetStr = item.HtsTargetPrice > 0 ? $"{item.HtsTargetPrice:N0}원{htsTgtPct}" : "미설정";
-            string aiStopStr = item.AiStopPrice > 0 ? $"{item.AiStopPrice:N0}원{aiStopPct}" : "분석대기";
-            string aiTargetStr = item.AiTargetPrice > 0 ? $"{item.AiTargetPrice:N0}원{aiTgtPct}" : "분석대기";
+            string buyStr = item.EffectiveBuyPrice > 0 ? $"{MarketFormatHelper.Fmt(item.EffectiveBuyPrice)}" : "미확인";
+            string htsStopStr = item.HtsStopLossPrice > 0 ? $"{MarketFormatHelper.Fmt(item.HtsStopLossPrice)}{htsStopPct}" : "미설정";
+            string htsTargetStr = item.HtsTargetPrice > 0 ? $"{MarketFormatHelper.Fmt(item.HtsTargetPrice)}{htsTgtPct}" : "미설정";
+            string aiStopStr = item.AiStopPrice > 0 ? $"{MarketFormatHelper.Fmt(item.AiStopPrice)}{aiStopPct}" : "분석대기";
+            string aiTargetStr = item.AiTargetPrice > 0 ? $"{MarketFormatHelper.Fmt(item.AiTargetPrice)}{aiTgtPct}" : "분석대기";
 
             AppendGuideText($"• [내 보유 평단]: {buyStr}  |  [HTS 설정]: 손실제한={htsStopStr}  /  이익목표={htsTargetStr}  (설정일: {item.HtsSetDate}, {item.HtsStatus})\n", Color.FromArgb(200, 215, 235), FontStyle.Regular);
-            AppendGuideText($"• [AI 참모 권고]: 권고손절={aiStopStr}  /  권고목표={aiTargetStr} (2차목표: {item.AiSecondaryTargetPrice:N0}원)\n", Color.FromArgb(0, 230, 255), FontStyle.Bold);
+            AppendGuideText($"• [AI 참모 권고]: 권고손절={aiStopStr}  /  권고목표={aiTargetStr} (2차목표: {MarketFormatHelper.Fmt(item.AiSecondaryTargetPrice)})\n", Color.FromArgb(0, 230, 255), FontStyle.Bold);
 
             _btnCopyAiStop.Enabled = item.AiStopPrice > 0;
-            _btnCopyAiStop.Text = item.AiStopPrice > 0 ? $"📋 AI 손절가 ({item.AiStopPrice:N0}원) 복사" : "AI 손절가 없음";
+            _btnCopyAiStop.Text = item.AiStopPrice > 0 ? $"📋 AI 손절가 ({MarketFormatHelper.Fmt(item.AiStopPrice)}) 복사" : "AI 손절가 없음";
 
             _btnCopyAiTarget.Enabled = item.AiTargetPrice > 0;
-            _btnCopyAiTarget.Text = item.AiTargetPrice > 0 ? $"📋 AI 목표가 ({item.AiTargetPrice:N0}원) 복사" : "AI 목표가 없음";
+            _btnCopyAiTarget.Text = item.AiTargetPrice > 0 ? $"📋 AI 목표가 ({MarketFormatHelper.Fmt(item.AiTargetPrice)}) 복사" : "AI 목표가 없음";
         }
 
         private void AppendGuideText(string text, Color color, FontStyle style)
@@ -974,7 +974,7 @@ namespace GateHelper.StockAdvisor
             Clipboard.SetText(priceStr);
 
             string typeStr = isStopLoss ? "AI 권고 손절가" : "AI 권고 목표가";
-            MessageBox.Show(this, $"{item.StockName}의 {typeStr} [{price:N0}원]이 클립보드에 복사되었습니다.\nMTS/HTS의 해당 입력창에 붙여넣기(Ctrl+V)하세요.", "복사 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(this, $"{item.StockName}의 {typeStr} [{MarketFormatHelper.Fmt(price)}]이 클립보드에 복사되었습니다.\nMTS/HTS의 해당 입력창에 붙여넣기(Ctrl+V)하세요.", "복사 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void ClearData()

@@ -7,6 +7,110 @@ using Newtonsoft.Json;
 namespace GateHelper.StockAdvisor.Models
 {
     /// <summary>
+    /// 거래 시장 권역 (국내 KR / 미국 US)
+    /// </summary>
+    public enum MarketRegion
+    {
+        KR,
+        US
+    }
+
+    /// <summary>
+    /// 국내(KRW)/미국(USD) 티커 판별, 통화 포맷, 호가 단위 정돈 통합 헬퍼
+    /// </summary>
+    public static class MarketFormatHelper
+    {
+        public static MarketRegion ActiveMarket { get; set; } = MarketRegion.KR;
+        public static decimal UsdKrwRate { get; set; } = 1400m;
+
+        public static string FormatKrwApprox(decimal usdAmount)
+        {
+            decimal krw = Math.Abs(usdAmount) * (UsdKrwRate > 0m ? UsdKrwRate : 1400m);
+            if (krw >= 100000000m) return $"약 {krw / 100000000m:N2}억원";
+            if (krw >= 1000000m) return $"약 {krw / 10000m:N0}만원";
+            if (krw >= 10000m) return $"약 {krw / 10000m:N1}만원";
+            return $"약 {krw:N0}원";
+        }
+
+        public static string FormatSignedKrwApprox(decimal usdAmount)
+        {
+            if (usdAmount == 0m) return "약 0원";
+            string sign = usdAmount > 0m ? "+" : "-";
+            decimal krw = Math.Abs(usdAmount) * (UsdKrwRate > 0m ? UsdKrwRate : 1400m);
+            if (krw >= 100000000m) return $"약 {sign}{krw / 100000000m:N2}억원";
+            if (krw >= 1000000m) return $"약 {sign}{krw / 10000m:N0}만원";
+            if (krw >= 10000m) return $"약 {sign}{krw / 10000m:N1}만원";
+            return $"약 {sign}{krw:N0}원";
+        }
+
+        private static readonly Regex UsTickerRegex = new Regex(@"^[A-Z]{1,5}(\.[A-Z]{1,2})?$", RegexOptions.Compiled);
+
+        public static bool IsUsTicker(string stockCode)
+        {
+            if (string.IsNullOrWhiteSpace(stockCode)) return false;
+            string clean = stockCode.Trim().ToUpperInvariant();
+            if (clean.EndsWith(".O") || clean.EndsWith(".N") || clean.EndsWith(".A")) return true;
+            return UsTickerRegex.IsMatch(clean);
+        }
+
+        public static MarketRegion DetectMarket(string stockCode, MarketRegion? fallback = null)
+        {
+            if (!string.IsNullOrWhiteSpace(stockCode))
+            {
+                if (IsUsTicker(stockCode)) return MarketRegion.US;
+                if (Regex.IsMatch(stockCode.Trim(), @"^\d{6}$")) return MarketRegion.KR;
+            }
+            return fallback ?? ActiveMarket;
+        }
+
+        public static string CurrencyUnit(MarketRegion market) => market == MarketRegion.US ? "$" : "원";
+
+        public static string FormatPrice(decimal price, MarketRegion market)
+        {
+            return market == MarketRegion.US ? $"${price:N2}" : $"{price:N0}원";
+        }
+
+        public static string Fmt(decimal price) => FormatPrice(price, ActiveMarket);
+
+        public static string FmtSigned(decimal amount) => FormatSignedAmount(amount, ActiveMarket);
+
+        public static string FormatPriceValue(decimal price, MarketRegion market)
+        {
+            return market == MarketRegion.US ? $"${price:N2}" : $"{price:N0}";
+        }
+
+        public static string FormatSignedAmount(decimal amount, MarketRegion market)
+        {
+            if (market == MarketRegion.US)
+            {
+                if (amount > 0m) return $"+${amount:N2}";
+                if (amount < 0m) return $"-${Math.Abs(amount):N2}";
+                return "$0.00";
+            }
+            return $"{amount:+0,0;-0,0;0}원";
+        }
+
+        public static string FormatSignedAmountValue(decimal amount, MarketRegion market)
+        {
+            if (market == MarketRegion.US)
+            {
+                if (amount > 0m) return $"+${amount:N2}";
+                if (amount < 0m) return $"-${Math.Abs(amount):N2}";
+                return "$0.00";
+            }
+            return $"{amount:+0,0;-0,0;0}";
+        }
+
+        public static decimal RoundUsTick(decimal price, bool roundDown = true)
+        {
+            if (price <= 0m) return 0m;
+            return roundDown
+                ? Math.Floor(price * 100m) / 100m
+                : Math.Ceiling(price * 100m) / 100m;
+        }
+    }
+
+    /// <summary>
     /// 차트 렌더링 및 기술적 분석용 일봉 캔들 DTO
     /// </summary>
     public class DailyCandle
@@ -134,16 +238,16 @@ namespace GateHelper.StockAdvisor.Models
                 return ("수급대기", Color.FromArgb(170, 185, 205), false);
             }
 
-            // 1. 메이저 매수 (기존 메이저쌍끌이): 연초록 (0, 230, 118)
-            if (badge.Contains("쌍끌이") && !badge.Contains("매도") || badge.Contains("메이저") && badge.Contains("매수"))
+            // 1. 메이저 매수 (기존 메이저쌍끌이) 또는 미국 월가강력매수: 연초록 (0, 230, 118)
+            if (badge.Contains("쌍끌이") && !badge.Contains("매도") || badge.Contains("메이저") && badge.Contains("매수") || badge.Contains("월가강력매수"))
             {
-                return ("메이저 매수", Color.FromArgb(0, 230, 118), true);
+                return (badge.Contains("월가") ? "월가 강력매수" : "메이저 매수", Color.FromArgb(0, 230, 118), true);
             }
 
-            // 2. 메이저 매도 (기존 메이저쌍끌이매도): 빨간색 (255, 75, 75)
-            if (badge.Contains("메이저") && badge.Contains("매도") || badge.Contains("쌍끌이매도"))
+            // 2. 메이저 매도 (기존 메이저쌍끌이매도) 또는 미국 월가매도경고: 빨간색 (255, 75, 75)
+            if (badge.Contains("메이저") && badge.Contains("매도") || badge.Contains("쌍끌이매도") || badge.Contains("월가매도"))
             {
-                return ("메이저 매도", Color.FromArgb(255, 75, 75), true);
+                return (badge.Contains("월가") ? "월가 매도경고" : "메이저 매도", Color.FromArgb(255, 75, 75), true);
             }
 
             // 3. 개미홀로매수: 주황색 (255, 160, 60)
@@ -152,16 +256,16 @@ namespace GateHelper.StockAdvisor.Models
                 return ("개미홀로매수", Color.FromArgb(255, 160, 60), false);
             }
 
-            // 4. 수급공방: 노란색 (240, 200, 80)
-            if (badge.Contains("공방"))
+            // 4. 수급공방 또는 월가중립: 노란색 (240, 200, 80)
+            if (badge.Contains("공방") || badge.Contains("월가중립"))
             {
-                return ("수급공방", Color.FromArgb(240, 200, 80), false);
+                return (badge.Contains("월가") ? "월가 중립" : "수급공방", Color.FromArgb(240, 200, 80), false);
             }
 
-            // 5. 외인/기관 매수 (외인연속매수, 외인매수, 기관연속매수, 기관매수): 하늘색 (100, 200, 255)
-            if (badge.Contains("외인") || badge.Contains("기관"))
+            // 5. 외인/기관 매수 또는 월가매수우위: 하늘색 (100, 200, 255)
+            if (badge.Contains("외인") || badge.Contains("기관") || badge.Contains("월가매수"))
             {
-                return (badge, Color.FromArgb(100, 200, 255), false);
+                return (badge.Contains("월가") ? "월가 매수우위" : badge, Color.FromArgb(100, 200, 255), false);
             }
 
             return (badge, Color.FromArgb(170, 185, 205), false);
@@ -176,12 +280,12 @@ namespace GateHelper.StockAdvisor.Models
         {
             var info = GetSupplyInfo(rawBadge);
             string text = info.Text;
-            if (text == "메이저 매수") return 6;
+            if (text == "메이저 매수" || text == "월가 강력매수") return 6;
             if (text.Contains("연속매수")) return 5;
-            if (text.Contains("외인매수") || text.Contains("기관매수")) return 4;
-            if (text == "수급공방") return 3;
+            if (text.Contains("외인매수") || text.Contains("기관매수") || text == "월가 매수우위") return 4;
+            if (text == "수급공방" || text == "월가 중립") return 3;
             if (text.Contains("개미")) return 2;
-            if (text == "메이저 매도") return 1;
+            if (text == "메이저 매도" || text == "월가 매도경고") return 1;
             return 0;
         }
 
@@ -210,9 +314,11 @@ namespace GateHelper.StockAdvisor.Models
             decimal entryPrice,
             decimal stopPrice,
             decimal totalAccountAmount,
-            decimal depositCash)
+            decimal depositCash,
+            MarketRegion? market = null)
         {
             var res = new PositionSizingResult();
+            MarketRegion activeMarket = market ?? MarketFormatHelper.ActiveMarket;
             decimal totalAccount = totalAccountAmount > 0m ? totalAccountAmount : depositCash;
 
             if (entryPrice <= 0m)
@@ -243,7 +349,7 @@ namespace GateHelper.StockAdvisor.Models
                 if (qtyByCash <= 0)
                 {
                     res.Quantity = 0;
-                    res.SummaryText = $"• 권장 수량: 0주 (예수금 {depositCash:N0}원 부족 · 1주가 {entryPrice:N0}원)";
+                    res.SummaryText = $"• 권장 수량: 0주 (예수금 {MarketFormatHelper.FormatPrice(depositCash, activeMarket)} 부족 · 1주가 {MarketFormatHelper.FormatPrice(entryPrice, activeMarket)})";
                     return res;
                 }
                 recommendedQty = Math.Min(recommendedQty, qtyByCash);
@@ -258,7 +364,7 @@ namespace GateHelper.StockAdvisor.Models
             if (recommendedQty <= 0)
             {
                 res.Quantity = 0;
-                res.SummaryText = $"• 권장 수량: 0주 (1주 {entryPrice:N0}원이 총자산 대비 과다 · 소액/저가 종목 권장)";
+                res.SummaryText = $"• 권장 수량: 0주 (1주 {MarketFormatHelper.FormatPrice(entryPrice, activeMarket)}이 총자산 대비 과다 · 소액/저가 종목 권장)";
                 return res;
             }
 
@@ -272,7 +378,8 @@ namespace GateHelper.StockAdvisor.Models
             res.WeightPercent = estWeightPct;
 
             string cashNote = depositCash <= 0m ? " · 예수금 미입력" : string.Empty;
-            res.SummaryText = $"• 권장 수량: {recommendedQty:N0}주 (약 {estAmount:N0}원 · 손절시 총자산 -{estRiskPct:F1}% / 비중 {estWeightPct:F1}%{cashNote})";
+            string krwSub = activeMarket == MarketRegion.US ? $" / {MarketFormatHelper.FormatKrwApprox(estAmount)}" : string.Empty;
+            res.SummaryText = $"• 권장 수량: {recommendedQty:N0}주 (약 {MarketFormatHelper.FormatPrice(estAmount, activeMarket)}{krwSub} · 손절시 총자산 -{estRiskPct:F1}% / 비중 {estWeightPct:F1}%{cashNote})";
             return res;
         }
     }
@@ -310,12 +417,15 @@ namespace GateHelper.StockAdvisor.Models
     public class StockHoldingItem
     {
         public string StockCode { get; set; } = string.Empty;
+        public string ReutersCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
         public int Quantity { get; set; } = 0;
         public decimal BuyPrice { get; set; } = 0m;
         public decimal CurrentPrice { get; set; } = 0m;
         public decimal ChangeRate { get; set; } = 0m;
         public decimal ChangePrice { get; set; } = 0m;
+        [JsonIgnore]
+        public bool IsOverMarketSession { get; set; } = false;
         public string Memo { get; set; } = string.Empty;
 
         /// <summary>
@@ -527,6 +637,7 @@ namespace GateHelper.StockAdvisor.Models
     public class StockRiskDiagnosis
     {
         public string StockCode { get; set; } = string.Empty;
+        public string ReutersCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
 
         /// <summary>
@@ -622,6 +733,7 @@ namespace GateHelper.StockAdvisor.Models
     /// </summary>
     public class PortfolioData
     {
+        public MarketRegion Market { get; set; } = MarketRegion.KR;
         public List<StockHoldingItem> Items { get; set; } = new List<StockHoldingItem>();
         public MarketBriefing LastBriefing { get; set; } = new MarketBriefing();
 
@@ -659,6 +771,9 @@ namespace GateHelper.StockAdvisor.Models
         public bool RadarExcludeEtf { get; set; } = true;
         public bool RadarUseMaxPrice { get; set; } = false;
         public string RadarMaxPriceMan { get; set; } = "30";
+
+        // 상단 시장뉴스 / 글로벌 매크로 수집 활성화 여부 (OFF 시 네트워크 요청 0건)
+        public bool EnableMarketNews { get; set; } = true;
     }
 
     public enum ToastAlertType
@@ -680,6 +795,7 @@ namespace GateHelper.StockAdvisor.Models
     {
         public DateTime AlertTime { get; set; } = DateTime.Now;
         public string StockCode { get; set; } = string.Empty;
+        public string ReutersCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
         public ToastAlertType AlertType { get; set; } = ToastAlertType.TargetHit;
         public decimal CurrentPrice { get; set; } = 0m;
@@ -708,6 +824,7 @@ namespace GateHelper.StockAdvisor.Models
     public class QuantAnalysisResult
     {
         public string StockCode { get; set; } = string.Empty;
+        public string ReutersCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
         public decimal CurrentPrice { get; set; } = 0m;
         public string MarketCapText { get; set; } = "-";

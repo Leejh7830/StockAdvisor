@@ -27,12 +27,19 @@ namespace GateHelper.StockAdvisor
 
         private bool _isPriceVerified = false;
         private decimal _verifiedCurrentPrice = 0m;
+        private string _verifiedReutersCode = string.Empty;
+        private MarketRegion _dialogMarket = MarketRegion.KR;
 
         public StockHoldingItem Item { get; private set; }
 
         public StockItemDialog(StockHoldingItem existingItem = null)
         {
-            this.Text = existingItem == null ? "📌 보유 / 관심 종목 등록" : "✏️ 종목 정보 수정";
+            _dialogMarket = existingItem != null
+                ? MarketFormatHelper.DetectMarket(existingItem.StockCode)
+                : MarketFormatHelper.ActiveMarket;
+
+            string marketLabel = _dialogMarket == MarketRegion.US ? " [미국 US]" : "";
+            this.Text = (existingItem == null ? "📌 보유 / 관심 종목 등록" : "✏️ 종목 정보 수정") + marketLabel;
             this.Size = new Size(540, 560);
             this.StartPosition = FormStartPosition.CenterParent;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -46,6 +53,7 @@ namespace GateHelper.StockAdvisor
             if (existingItem != null)
             {
                 Item = existingItem;
+                _verifiedReutersCode = existingItem.ReutersCode ?? string.Empty;
                 txtSearchQuery.Text = existingItem.StockName;
                 txtCode.Text = existingItem.StockCode;
                 txtName.Text = existingItem.StockName;
@@ -53,7 +61,7 @@ namespace GateHelper.StockAdvisor
                 numBuyPrice.Value = Math.Max(0, existingItem.BuyPrice);
                 txtMemo.Text = existingItem.Memo;
                 chkBrokerOrder.Checked = existingItem.IsBrokerOrderSet;
-                lblPreviewPrice.Text = $"현재가: {existingItem.CurrentPrice:N0}원 ({existingItem.ChangeRate:+0.00;-0.00}%)";
+                lblPreviewPrice.Text = $"현재가: {MarketFormatHelper.FormatPrice(existingItem.CurrentPrice, _dialogMarket)} ({existingItem.ChangeRate:+0.00;-0.00}%)";
                 _verifiedCurrentPrice = existingItem.CurrentPrice;
                 _isPriceVerified = true;
 
@@ -111,7 +119,8 @@ namespace GateHelper.StockAdvisor
             _searchPopup.StockSelected += async (item) =>
             {
                 txtSearchQuery.Text = item.Name;
-                await FetchPriceDirectAsync(item.Code, item.Name);
+                string fetchKey = item.IsForeign && !string.IsNullOrEmpty(item.ReutersCode) ? item.ReutersCode : item.Code;
+                await FetchPriceDirectAsync(fetchKey, item.Name);
             };
             this.FormClosing += (s, e) =>
             {
@@ -264,7 +273,7 @@ namespace GateHelper.StockAdvisor
             };
 
             // 6. 매수 평단가
-            var lblBuy = new Label { Text = "매수 평단가:", Font = lblFont, ForeColor = Color.FromArgb(180, 200, 220), Anchor = AnchorStyles.Left };
+            var lblBuy = new Label { Text = _dialogMarket == MarketRegion.US ? "매수 평단가($):" : "매수 평단가:", Font = lblFont, ForeColor = Color.FromArgb(180, 200, 220), Anchor = AnchorStyles.Left };
             numBuyPrice = new NumericUpDown
             {
                 Dock = DockStyle.Fill,
@@ -272,6 +281,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(32, 38, 50),
                 ForeColor = Color.White,
                 Maximum = 1000000000,
+                DecimalPlaces = _dialogMarket == MarketRegion.US ? 2 : 0,
                 ThousandsSeparator = true
             };
             SmartPriceStepHelper.Attach(numBuyPrice);
@@ -436,7 +446,7 @@ namespace GateHelper.StockAdvisor
 
             try
             {
-                var searchResults = await NaverStockPriceService.SearchStockAsync(query);
+                var searchResults = await NaverStockPriceService.SearchStockAsync(query, _dialogMarket);
                 if (searchResults == null || searchResults.Count == 0)
                 {
                     _searchPopup?.Close();
@@ -450,7 +460,10 @@ namespace GateHelper.StockAdvisor
                 {
                     _searchPopup?.Close();
                     txtSearchQuery.Text = searchResults[0].Name;
-                    return await FetchPriceDirectAsync(searchResults[0].Code, searchResults[0].Name);
+                    string fetchKey = searchResults[0].IsForeign && !string.IsNullOrEmpty(searchResults[0].ReutersCode)
+                        ? searchResults[0].ReutersCode
+                        : searchResults[0].Code;
+                    return await FetchPriceDirectAsync(fetchKey, searchResults[0].Name);
                 }
                 else
                 {
@@ -487,15 +500,20 @@ namespace GateHelper.StockAdvisor
                 {
                     txtCode.Text = priceInfo.StockCode;
                     txtName.Text = !string.IsNullOrEmpty(priceInfo.StockName) ? priceInfo.StockName : (fallbackName ?? string.Empty);
+                    _verifiedReutersCode = priceInfo.ReutersCode ?? string.Empty;
+                    if (priceInfo.IsForeign)
+                    {
+                        _dialogMarket = MarketRegion.US;
+                        numBuyPrice.DecimalPlaces = 2;
+                    }
 
                     if (numBuyPrice.Value == 0)
                     {
                         numBuyPrice.Value = priceInfo.CurrentPrice;
                     }
 
-                    string currency = priceInfo.IsForeign ? "$" : "원";
                     _verifiedCurrentPrice = priceInfo.CurrentPrice;
-                    lblPreviewPrice.Text = $"✔ 조회 성공: {txtName.Text} | 현재가 {priceInfo.CurrentPrice:N0}{currency} ({priceInfo.ChangeRate:+0.00;-0.00}%)";
+                    lblPreviewPrice.Text = $"✔ 조회 성공: {txtName.Text} | 현재가 {MarketFormatHelper.FormatPrice(priceInfo.CurrentPrice, _dialogMarket)} ({priceInfo.ChangeRate:+0.00;-0.00}%)";
                     lblPreviewPrice.ForeColor = Color.FromArgb(70, 230, 140);
                     _isPriceVerified = true;
                     return true;
@@ -572,14 +590,17 @@ namespace GateHelper.StockAdvisor
 
                 decimal totalBuyAmount = qty * buyPrice;
                 var warnings = new System.Collections.Generic.List<string>();
+                bool isUs = _dialogMarket == MarketRegion.US;
+                decimal lowPriceThreshold = isUs ? 1m : 100m;
+                decimal highTotalThreshold = isUs ? 25000m : 30000000m;
 
-                if (qty >= 1000 && buyPrice <= 100m)
+                if (qty >= 1000 && buyPrice <= lowPriceThreshold)
                 {
                     warnings.Add("🚨 [수량 ↔ 평단가 뒤바뀜 강력 의심!] 수량이 매우 크고 평단가가 매우 작습니다.");
                 }
-                if (buyPrice <= 100m)
+                if (buyPrice <= lowPriceThreshold)
                 {
-                    warnings.Add($"• 매수 평단가가 100원 이하({buyPrice:N0}원)로 비정상적으로 낮습니다.");
+                    warnings.Add($"• 매수 평단가가 기준 이하({MarketFormatHelper.FormatPrice(buyPrice, _dialogMarket)})로 비정상적으로 낮습니다.");
                 }
                 if (qty > 100)
                 {
@@ -590,25 +611,25 @@ namespace GateHelper.StockAdvisor
                     decimal diffRatio = Math.Abs(buyPrice - _verifiedCurrentPrice) / _verifiedCurrentPrice;
                     if (diffRatio >= 0.50m)
                     {
-                        warnings.Add($"• 입력 평단({buyPrice:N0}원)이 현재가({_verifiedCurrentPrice:N0}원)와 {diffRatio * 100m:F0}% 이상 차이납니다.");
+                        warnings.Add($"• 입력 평단({MarketFormatHelper.FormatPrice(buyPrice, _dialogMarket)})이 현재가({MarketFormatHelper.FormatPrice(_verifiedCurrentPrice, _dialogMarket)})와 {diffRatio * 100m:F0}% 이상 차이납니다.");
                     }
                 }
-                if (totalBuyAmount >= 30000000m)
+                if (totalBuyAmount >= highTotalThreshold)
                 {
-                    warnings.Add($"• 1종목 총 매수금액이 {totalBuyAmount:N0}원(3,000만원 이상)입니다.");
+                    warnings.Add($"• 1종목 총 매수금액이 {MarketFormatHelper.FormatPrice(totalBuyAmount, _dialogMarket)} 이상입니다.");
                 }
 
                 if (warnings.Count > 0)
                 {
-                    string currentPriceInfo = _verifiedCurrentPrice > 0m ? $" (현재가: {_verifiedCurrentPrice:N0}원)" : string.Empty;
+                    string currentPriceInfo = _verifiedCurrentPrice > 0m ? $" (현재가: {MarketFormatHelper.FormatPrice(_verifiedCurrentPrice, _dialogMarket)})" : string.Empty;
                     string msg =
                         "입력하신 보유 수량 또는 매수 평단가에 이상 징후가 감지되었습니다.\n" +
                         "수량과 평단가가 반대로 입력되지 않았는지 반드시 확인해 주세요!\n\n" +
                         string.Join("\n", warnings) + "\n\n" +
                         $"─────────────────────────\n" +
                         $"• 입력 수량 : {qty:N0}주\n" +
-                        $"• 입력 평단 : {buyPrice:N0}원{currentPriceInfo}\n" +
-                        $"• 총 매수금 : {totalBuyAmount:N0}원\n" +
+                        $"• 입력 평단 : {MarketFormatHelper.FormatPrice(buyPrice, _dialogMarket)}{currentPriceInfo}\n" +
+                        $"• 총 매수금 : {MarketFormatHelper.FormatPrice(totalBuyAmount, _dialogMarket)}\n" +
                         $"─────────────────────────\n\n" +
                         "정말 이대로 저장하시겠습니까?";
 
@@ -621,7 +642,7 @@ namespace GateHelper.StockAdvisor
 
                     if (confirm != DialogResult.Yes)
                     {
-                        if (buyPrice <= 100m) numBuyPrice.Focus();
+                        if (buyPrice <= lowPriceThreshold) numBuyPrice.Focus();
                         else numQuantity.Focus();
                         return;
                     }
@@ -630,6 +651,7 @@ namespace GateHelper.StockAdvisor
 
             // 유효성 검증 완료 후 최종 저장
             Item.StockCode = txtCode.Text.Trim();
+            Item.ReutersCode = _verifiedReutersCode;
             Item.StockName = txtName.Text.Trim();
             Item.Quantity = rdoWatchlist.Checked ? 0 : (int)numQuantity.Value;
             Item.BuyPrice = rdoWatchlist.Checked ? 0m : numBuyPrice.Value;
@@ -663,7 +685,7 @@ namespace GateHelper.StockAdvisor
 
             Action<decimal> applyStep = val =>
             {
-                decimal step = GetPriceStep(val);
+                decimal step = nud.DecimalPlaces > 0 ? (Math.Abs(val) >= 100m ? 1.0m : 0.25m) : GetPriceStep(val);
                 if (nud.Increment != step) nud.Increment = step;
             };
 

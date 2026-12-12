@@ -89,20 +89,81 @@ namespace GateHelper.StockAdvisor.Services
             };
 
         /// <summary>
+        /// 미국 주요 16대 핵심 빅테크·대형주 실적 발표 스케줄 프리셋
+        /// </summary>
+        private static readonly List<(string Code, string Name, int Month, int Day, string Period, string Consensus)> UsBellwetherPresets =
+            new List<(string, string, int, int, string, string)>
+            {
+                ("NVDA", "엔비디아 (NVDA)",        2, 26, "분기 실적 발표", "AI 데이터센터 매출 및 가이던스 핵심"),
+                ("AAPL", "애플 (AAPL)",            1, 30, "분기 실적 발표", "아이폰·서비스 부문 매출 및 마진"),
+                ("MSFT", "마이크로소프트 (MSFT)",   1, 29, "분기 실적 발표", "Azure 클라우드 성장률 및 AI CAPEX"),
+                ("AMZN", "아마존 (AMZN)",          2,  6, "분기 실적 발표", "AWS 성장률 및 영업이익률 추이"),
+                ("GOOGL","알파벳 (GOOGL)",         2,  4, "분기 실적 발표", "검색 광고 및 Google Cloud 성장"),
+                ("META", "메타 (META)",            1, 29, "분기 실적 발표", "광고 단가 상승 및 AI 투자 가이던스"),
+                ("TSLA", "테슬라 (TSLA)",          1, 29, "분기 실적 발표", "차량 인도량 마진 및 자율주행/에너지"),
+                ("AVGO", "브로드컴 (AVGO)",        3,  6, "분기 실적 발표", "AI 맞춤형 칩(ASIC) 수주 성장"),
+                ("AMD",  "AMD",                    2,  4, "분기 실적 발표", "MI300/MI350 데이터센터 GPU 매출"),
+                ("TSM",  "TSMC (TSM)",             1, 16, "분기 실적 발표", "선단 공정(3nm/2nm) 가동률 및 CAPEX"),
+                ("NFLX", "넷플릭스 (NFLX)",        1, 21, "분기 실적 발표", "글로벌 구독자 순증 및 광고 요금제"),
+                ("PLTR", "팔란티어 (PLTR)",        2,  3, "분기 실적 발표", "AIP 상업 부문 매출 성장률"),
+                ("LLY",  "일라이 릴리 (LLY)",      2,  6, "분기 실적 발표", "비만치료제(젭바운드/마운자로) 매출"),
+                ("JPM",  "JP모건 (JPM)",           1, 15, "분기 실적 발표", "순이자이익(NII) 및 IB 수수료 실적"),
+                ("COST", "코스트코 (COST)",        3,  6, "분기 실적 발표", "멤버십 갱신율 및 동일매장 매출"),
+                ("ORCL", "오라클 (ORCL)",          3, 10, "분기 실적 발표", "OCI 클라우드 인프라 수주 잔고")
+            };
+
+        /// <summary>
+        /// 미국 주요 종목의 실적 발표일이 D-withinDays(기본 3일) 이내인지 즉시 판별 (0ms, HTTP 0건, 연말/연초 자동 보정)
+        /// </summary>
+        public static EarningsScheduleItem GetUpcomingUsEarnings(string stockCode, int withinDays = 3)
+        {
+            if (string.IsNullOrWhiteSpace(stockCode)) return null;
+            string clean = stockCode.Trim().ToUpperInvariant().Split('.')[0];
+            DateTime today = DateTime.Today;
+
+            foreach (var p in UsBellwetherPresets)
+            {
+                if (!string.Equals(p.Code, clean, StringComparison.OrdinalIgnoreCase)) continue;
+
+                DateTime candidate = new DateTime(today.Year, p.Month, p.Day);
+                if ((candidate - today).Days < -30)
+                {
+                    candidate = new DateTime(today.Year + 1, p.Month, p.Day);
+                }
+                int diff = (candidate - today).Days;
+                if (diff >= 0 && diff <= withinDays)
+                {
+                    return new EarningsScheduleItem
+                    {
+                        StockCode = p.Code,
+                        StockName = p.Name,
+                        EarningsDate = candidate,
+                        PeriodTitle = p.Period,
+                        EstimatedConsensus = p.Consensus,
+                        IsImportantBellwether = true
+                    };
+                }
+                return null;
+            }
+            return null;
+        }
+
+        /// <summary>
         /// 전체 실적 발표 스케줄(포트폴리오 보유 종목 + 주요 대형주) 조회
         /// </summary>
         public static async Task<List<EarningsScheduleItem>> GetEarningsScheduleAsync(List<StockHoldingItem> portfolio)
         {
             var resultList = new List<EarningsScheduleItem>();
             int currentYear = DateTime.Today.Year;
+            bool isUs = MarketFormatHelper.ActiveMarket == MarketRegion.US;
 
-            // 1. 주요 대형주 프리셋 장착
+            // 1. 주요 대형주 프리셋 장착 (KR / US 분기)
             var codeMap = new Dictionary<string, EarningsScheduleItem>(StringComparer.OrdinalIgnoreCase);
+            var presets = isUs ? UsBellwetherPresets : BellwetherPresets;
 
-            foreach (var p in BellwetherPresets)
+            foreach (var p in presets)
             {
                 DateTime dt = new DateTime(currentYear, p.Month, p.Day);
-                // 만약 연말/연초일 경우 가장 가까운 실적 발표일로 보정
                 var item = new EarningsScheduleItem
                 {
                     StockCode = p.Code,
@@ -115,13 +176,13 @@ namespace GateHelper.StockAdvisor.Services
                 codeMap[p.Code] = item;
             }
 
-            // 2. 포트폴리오 종목 매핑 및 실시간 DART 공시 스크래핑
+            // 2. 포트폴리오 종목 매핑 및 실시간 DART 공시 스크래핑 (KR 전용)
             if (portfolio != null)
             {
                 foreach (var h in portfolio)
                 {
                     if (string.IsNullOrWhiteSpace(h.StockCode)) continue;
-                    string code = h.StockCode.TrimStart('0').PadLeft(6, '0');
+                    string code = isUs ? h.StockCode.Trim().ToUpperInvariant() : h.StockCode.TrimStart('0').PadLeft(6, '0');
 
                     if (codeMap.TryGetValue(code, out var existing))
                     {
@@ -129,9 +190,9 @@ namespace GateHelper.StockAdvisor.Services
                         existing.HoldingProfitRate = h.ProfitRate;
                         existing.CurrentPrice = h.CurrentPrice;
                     }
-                    else
+                    else if (!isUs)
                     {
-                        // 프리셋에 없는 종목: 네이버 공시 기반 동적 탐색
+                        // 프리셋에 없는 국내 종목: 네이버 공시 기반 동적 탐색
                         var dynamicItem = await ResolveDynamicEarningsDateAsync(code, h.StockName);
                         dynamicItem.IsHeld = true;
                         dynamicItem.HoldingProfitRate = h.ProfitRate;

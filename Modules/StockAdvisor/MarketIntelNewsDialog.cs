@@ -19,6 +19,8 @@ namespace GateHelper.StockAdvisor
     {
         private readonly GlobalMarketSnapshot _initialSnapshot;
         private readonly List<StockHoldingItem> _userHoldings;
+        private readonly Action<bool> _onToggleChanged;
+        private bool _isMarketNewsEnabled;
         private List<MarketNewsItem> _allNews = new List<MarketNewsItem>();
         private string _currentFilter = "ALL";
 
@@ -28,6 +30,7 @@ namespace GateHelper.StockAdvisor
         private Label _lblSoxStatus;
         private Label _lblNasdaqStatus;
         private Label _lblRiskSummary;
+        private Button _btnToggleNews;
         private Button _btnRefresh;
 
         private Panel _pnlFilterBar;
@@ -43,18 +46,66 @@ namespace GateHelper.StockAdvisor
         // 버튼 참조
         private readonly List<Button> _filterButtons = new List<Button>();
 
-        public MarketIntelNewsDialog(GlobalMarketSnapshot snapshot = null, List<StockHoldingItem> userHoldings = null)
+        public MarketIntelNewsDialog(
+            GlobalMarketSnapshot snapshot = null,
+            List<StockHoldingItem> userHoldings = null,
+            bool isMarketNewsEnabled = true,
+            Action<bool> onToggleChanged = null)
         {
             _initialSnapshot = snapshot;
             _userHoldings = userHoldings ?? new List<StockHoldingItem>();
+            _isMarketNewsEnabled = isMarketNewsEnabled;
+            _onToggleChanged = onToggleChanged;
             InitializeComponent();
             ApplyCyberGlowTheme();
+            UpdateToggleButtonVisual();
 
             this.Load += async (s, e) =>
             {
-                RenderMacroHeader(_initialSnapshot);
-                await RefreshDataAsync();
+                if (_isMarketNewsEnabled)
+                {
+                    RenderMacroHeader(_initialSnapshot);
+                    await RefreshDataAsync();
+                }
+                else
+                {
+                    RenderDisabledState();
+                }
             };
+        }
+
+        private void UpdateToggleButtonVisual()
+        {
+            if (_btnToggleNews != null)
+            {
+                if (_isMarketNewsEnabled)
+                {
+                    _btnToggleNews.Text = "● 시장뉴스 ON";
+                    _btnToggleNews.BackColor = Color.FromArgb(16, 48, 42);
+                    _btnToggleNews.ForeColor = Color.FromArgb(70, 230, 150);
+                    _btnToggleNews.FlatAppearance.BorderColor = Color.FromArgb(50, 180, 120);
+                }
+                else
+                {
+                    _btnToggleNews.Text = "○ 시장뉴스 OFF";
+                    _btnToggleNews.BackColor = Color.FromArgb(30, 34, 46);
+                    _btnToggleNews.ForeColor = Color.FromArgb(145, 160, 180);
+                    _btnToggleNews.FlatAppearance.BorderColor = Color.FromArgb(75, 85, 105);
+                }
+            }
+            if (_btnRefresh != null)
+            {
+                _btnRefresh.Enabled = _isMarketNewsEnabled;
+            }
+        }
+
+        private void RenderDisabledState()
+        {
+            _lblNvdaStatus.Text = "NVDA: OFF";
+            _lblSoxStatus.Text = "반도체(.SOX): OFF";
+            _lblNasdaqStatus.Text = "나스닥: OFF";
+            _lblRiskSummary.Text = "• 시장뉴스 자동 수집이 비활성화(OFF) 상태입니다. 우측 상단 [○ 시장뉴스 OFF] 버튼을 클릭하면 다시 활성화됩니다.";
+            _lvNews?.Items.Clear();
         }
 
         private void InitializeComponent()
@@ -122,17 +173,43 @@ namespace GateHelper.StockAdvisor
                 AutoSize = true
             };
 
-            _btnRefresh = CreateNeonButton("↻ 실시간 갱신", Color.FromArgb(0, 215, 255), 105, 28);
-            _btnRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            _btnRefresh.Location = new Point(_pnlHeader.Width - 120, 12);
+            var pnlHeaderBtns = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 250,
+                BackColor = Color.Transparent
+            };
+
+            _btnToggleNews = CreateNeonButton("● 시장뉴스 ON", Color.FromArgb(70, 230, 150), 128, 28);
+            _btnToggleNews.Location = new Point(4, 8);
+            _btnToggleNews.Click += async (s, e) =>
+            {
+                _isMarketNewsEnabled = !_isMarketNewsEnabled;
+                _onToggleChanged?.Invoke(_isMarketNewsEnabled);
+                UpdateToggleButtonVisual();
+                if (_isMarketNewsEnabled)
+                {
+                    await RefreshDataAsync();
+                }
+                else
+                {
+                    RenderDisabledState();
+                }
+            };
+
+            _btnRefresh = CreateNeonButton("↻ 실시간 갱신", Color.FromArgb(0, 215, 255), 108, 28);
+            _btnRefresh.Location = new Point(138, 8);
             _btnRefresh.Click += async (s, e) => await RefreshDataAsync();
+
+            pnlHeaderBtns.Controls.Add(_btnToggleNews);
+            pnlHeaderBtns.Controls.Add(_btnRefresh);
 
             _pnlHeader.Controls.Add(lblHeaderTitle);
             _pnlHeader.Controls.Add(_lblNvdaStatus);
             _pnlHeader.Controls.Add(_lblSoxStatus);
             _pnlHeader.Controls.Add(_lblNasdaqStatus);
             _pnlHeader.Controls.Add(_lblRiskSummary);
-            _pnlHeader.Controls.Add(_btnRefresh);
+            _pnlHeader.Controls.Add(pnlHeaderBtns);
 
             // 2. 필터 바 (단일 1줄 40px 고정: 좌측 4대 탭 + 우측 종목 드롭다운 콤보박스)
             // [사용자 요청 4] 종목이 많아도 절대 아래로 늘어나지 않고 뉴스테이블 공간을 100% 온전히 보존

@@ -23,24 +23,40 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(12, 8, 12, 8)
             };
 
-            // 좌측: 타이틀 및 시장 상태 신호등 뱃지
+            // 좌측: 타이틀, KR/US 마켓 전환 토글 및 시장 상태 신호등 뱃지
             var pnlLeft = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 415,
+                Width = 452,
                 BackColor = Color.Transparent
             };
 
             var lblHeaderTitle = new Label
             {
-                Text = "AI 주식 리스크 참모",
-                Font = new Font("Malgun Gothic", 10.2f, FontStyle.Bold),
+                Text = "StockAdvisor",
+                Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 255),
                 AutoSize = true,
                 Location = new Point(0, 8)
             };
 
-            // 신호등 뱃지 (가로 1행 단정 레이아웃 - 텍스트 잘림 방지 120px)
+            _btnMarketKr = CreateNeonButton("KR", Color.FromArgb(14, 62, 86), Color.FromArgb(0, 220, 255), Color.FromArgb(0, 235, 255));
+            _btnMarketKr.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _btnMarketKr.Size = new Size(38, 34);
+            _btnMarketKr.Location = new Point(106, 2);
+            _btnMarketKr.Click += (s, e) => SwitchMarket(MarketRegion.KR);
+
+            _btnMarketUs = CreateNeonButton("US", Color.FromArgb(26, 32, 44), Color.FromArgb(52, 64, 84), Color.FromArgb(135, 155, 180));
+            _btnMarketUs.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            _btnMarketUs.Size = new Size(38, 34);
+            _btnMarketUs.Location = new Point(146, 2);
+            _btnMarketUs.Click += (s, e) => SwitchMarket(MarketRegion.US);
+
+            var ttMarket = new ToolTip();
+            ttMarket.SetToolTip(_btnMarketKr, "국내 주식(KRX · 원화) 포트폴리오 모드");
+            ttMarket.SetToolTip(_btnMarketUs, "미국 주식(NASDAQ/NYSE · 달러) 포트폴리오 모드 (국내 데이터와 완전 분리 저장)");
+
+            // 신호등 뱃지 (가로 1행 단정 레이아웃 - 클릭 시 뉴스 창에서 ON/OFF 제어 가능)
             _lblTrafficLight = new Label
             {
                 Text = "● 시장안전 (뉴스)",
@@ -49,12 +65,17 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.FromArgb(70, 220, 140),
                 BackColor = Color.FromArgb(28, 36, 50),
                 BorderStyle = BorderStyle.None,
-                Size = new Size(120, 34),
-                Location = new Point(140, 2),
+                Size = new Size(124, 34),
+                Location = new Point(192, 2),
                 Cursor = Cursors.Hand
             };
             _lblTrafficLight.MouseEnter += (s, e) => _lblTrafficLight.BackColor = Color.FromArgb(42, 54, 74);
-            _lblTrafficLight.MouseLeave += (s, e) => _lblTrafficLight.BackColor = Color.FromArgb(28, 36, 50);
+            _lblTrafficLight.MouseLeave += (s, e) =>
+            {
+                _lblTrafficLight.BackColor = _enableMarketNews
+                    ? Color.FromArgb(28, 36, 50)
+                    : Color.FromArgb(22, 26, 36);
+            };
             _lblTrafficLight.Paint += (s, e) =>
             {
                 ControlPaint.DrawBorder(e.Graphics, _lblTrafficLight.ClientRectangle, Color.FromArgb(70, 85, 110), ButtonBorderStyle.Solid);
@@ -62,9 +83,9 @@ namespace GateHelper.StockAdvisor
             _lblTrafficLight.Click += (s, e) => ShowMarketIntelNewsDialog();
 
             var ttTraffic = new ToolTip();
-            ttTraffic.SetToolTip(_lblTrafficLight, "클릭 시 엔비디아(NVDA)/삼성전자/SK하이닉스 실시간 뉴스 및 글로벌 지표 브리핑이 열립니다.");
+            ttTraffic.SetToolTip(_lblTrafficLight, "클릭 시 실시간 뉴스 창이 열리며, 창 상단에서 시장뉴스 ON/OFF를 전환할 수 있습니다.");
 
-            // 시장 체온계 뱃지 (코스피 20일선 이격도 기반 실시간 과열/공포 측정기 - 우측 테두리 잘림 100% 방지)
+            // 시장 체온계 뱃지 (코스피/S&P500 20일선 이격도 기반 실시간 과열/공포 측정기)
             _lblMarketThermometer = new Label
             {
                 Text = "체온 36.5℃ [정상]",
@@ -74,7 +95,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(22, 40, 36),
                 BorderStyle = BorderStyle.None,
                 Size = new Size(122, 34),
-                Location = new Point(266, 2),
+                Location = new Point(322, 2),
                 Cursor = Cursors.Hand
             };
             _lblMarketThermometer.MouseEnter += (s, e) => _lblMarketThermometer.BackColor = Color.FromArgb(32, 54, 48);
@@ -88,9 +109,11 @@ namespace GateHelper.StockAdvisor
             _lblMarketThermometer.Click += (s, e) => ShowMarketThermometerDialog();
 
             var ttThermo = new ToolTip();
-            ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피 체온계 · 글로벌 공포탐욕 · 국내 개미지수)가 열립니다.");
+            ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피/S&P500 체온계 · 글로벌 공포탐욕)가 열립니다.");
 
             pnlLeft.Controls.Add(lblHeaderTitle);
+            pnlLeft.Controls.Add(_btnMarketKr);
+            pnlLeft.Controls.Add(_btnMarketUs);
             pnlLeft.Controls.Add(_lblTrafficLight);
             pnlLeft.Controls.Add(_lblMarketThermometer);
 
@@ -826,9 +849,17 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
+            Func<string> formatBulkPriceUnit = () =>
+            {
+                if (_activeMarket != MarketRegion.US) return "만원 이하";
+                if (decimal.TryParse(txtMaxPriceMan.Text.Trim(), out decimal usd) && usd > 0m)
+                    return $"$ 이하 ({MarketFormatHelper.FormatKrwApprox(usd)})";
+                return "$ 이하";
+            };
+
             var lblMaxPriceUnit = new Label
             {
-                Text = "만원 이하",
+                Text = formatBulkPriceUnit(),
                 Location = new Point(82, 116),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(195, 215, 240),
@@ -852,6 +883,7 @@ namespace GateHelper.StockAdvisor
                 if (isSyncingOptions) return;
                 string val = txtMaxPriceMan.Text.Trim();
                 MarketLeaderRadarDialog.SavedMaxPriceManText = val;
+                lblMaxPriceUnit.Text = formatBulkPriceUnit();
                 if (!string.IsNullOrEmpty(val) && !chkMaxPrice.Checked)
                 {
                     chkMaxPrice.Checked = true;
@@ -963,6 +995,7 @@ namespace GateHelper.StockAdvisor
                     chkIncludeEtf.Checked = !MarketLeaderRadarDialog.SavedExcludeEtf;
                     chkMaxPrice.Checked = MarketLeaderRadarDialog.SavedUseMaxPrice;
                     txtMaxPriceMan.Text = MarketLeaderRadarDialog.SavedMaxPriceManText;
+                    lblMaxPriceUnit.Text = formatBulkPriceUnit();
                     resetDesc();
                 }
                 finally

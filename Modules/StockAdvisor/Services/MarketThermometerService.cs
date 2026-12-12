@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using GateHelper.StockAdvisor.Models;
 using Newtonsoft.Json.Linq;
 
 namespace GateHelper.StockAdvisor.Services
@@ -41,8 +42,10 @@ namespace GateHelper.StockAdvisor.Services
             Timeout = TimeSpan.FromSeconds(6)
         };
 
-        private static MarketTemperatureResult _cachedResult = null;
-        private static DateTime _lastFetchTime = DateTime.MinValue;
+        private static MarketTemperatureResult _cachedKrResult = null;
+        private static DateTime _lastKrFetchTime = DateTime.MinValue;
+        private static MarketTemperatureResult _cachedUsResult = null;
+        private static DateTime _lastUsFetchTime = DateTime.MinValue;
         private static readonly TimeSpan CacheDuration = TimeSpan.FromSeconds(30);
         private static readonly object _cacheLock = new object();
 
@@ -57,18 +60,32 @@ namespace GateHelper.StockAdvisor.Services
             _httpClient.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         }
 
-        public static async Task<MarketTemperatureResult> GetMarketTemperatureAsync(bool forceRefresh = false)
+        public static Task<MarketTemperatureResult> GetMarketTemperatureAsync(bool forceRefresh = false)
+        {
+            return GetMarketTemperatureAsync(MarketFormatHelper.ActiveMarket, forceRefresh);
+        }
+
+        public static async Task<MarketTemperatureResult> GetMarketTemperatureAsync(MarketRegion market, bool forceRefresh = false)
         {
             lock (_cacheLock)
             {
-                if (!forceRefresh && _cachedResult != null && (DateTime.Now - _lastFetchTime) < CacheDuration)
+                if (market == MarketRegion.US)
                 {
-                    return _cachedResult;
+                    if (!forceRefresh && _cachedUsResult != null && (DateTime.Now - _lastUsFetchTime) < CacheDuration)
+                        return _cachedUsResult;
+                }
+                else
+                {
+                    if (!forceRefresh && _cachedKrResult != null && (DateTime.Now - _lastKrFetchTime) < CacheDuration)
+                        return _cachedKrResult;
                 }
             }
 
             var res = new MarketTemperatureResult();
-            string url = "https://m.stock.naver.com/api/index/KOSPI/price?pageSize=20&page=1";
+            string url = market == MarketRegion.US
+                ? "https://api.stock.naver.com/index/.INX/price?pageSize=20&page=1"
+                : "https://m.stock.naver.com/api/index/KOSPI/price?pageSize=20&page=1";
+            string indexLabel = market == MarketRegion.US ? "S&P 500" : "코스피";
 
             try
             {
@@ -88,7 +105,8 @@ namespace GateHelper.StockAdvisor.Services
                         return res;
                     }
 
-                    var jarr = JArray.Parse(json);
+                    var token = JToken.Parse(json);
+                    JArray jarr = token as JArray ?? (token is JObject jobj ? jobj["value"] as JArray : null);
                     if (jarr == null || jarr.Count == 0)
                     {
                         res.ErrorMessage = "데이터 없음";
@@ -156,7 +174,7 @@ namespace GateHelper.StockAdvisor.Services
                         res.BadgeText = $"체온 {temp:F1}℃ [과열]";
                         res.BadgeForeColor = Color.FromArgb(255, 95, 95);
                         res.BadgeBackColor = Color.FromArgb(52, 22, 28);
-                        res.MarketPhase = "코스피 20일선 급이격 단기 과열 슈팅 국면";
+                        res.MarketPhase = $"{indexLabel} 20일선 급이격 단기 과열 슈팅 국면";
                         res.CashRatioGuide = "현금 40% 이상 확보 권고";
                         res.ActionGuide = "추격 매수 엄금! 1차 목표가 도달 종목 30~50% 분할 익절하여 안전 현금을 확보하세요.";
                     }
@@ -203,8 +221,16 @@ namespace GateHelper.StockAdvisor.Services
 
                     lock (_cacheLock)
                     {
-                        _cachedResult = res;
-                        _lastFetchTime = DateTime.Now;
+                        if (market == MarketRegion.US)
+                        {
+                            _cachedUsResult = res;
+                            _lastUsFetchTime = DateTime.Now;
+                        }
+                        else
+                        {
+                            _cachedKrResult = res;
+                            _lastKrFetchTime = DateTime.Now;
+                        }
                     }
                     return res;
                 }

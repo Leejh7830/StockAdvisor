@@ -11,6 +11,7 @@ namespace GateHelper.StockAdvisor
     public class StockSellDialog : Form
     {
         private readonly StockHoldingItem _item;
+        private readonly MarketRegion _market;
 
         private NumericUpDown _numSellPrice;
         private NumericUpDown _numSellQty;
@@ -30,6 +31,7 @@ namespace GateHelper.StockAdvisor
         public StockSellDialog(StockHoldingItem item)
         {
             _item = item ?? throw new ArgumentNullException(nameof(item));
+            _market = MarketFormatHelper.DetectMarket(_item.StockCode);
             InitializeUi();
             UpdateEstimatedProfit();
         }
@@ -63,7 +65,7 @@ namespace GateHelper.StockAdvisor
 
             var lblInfo = new Label
             {
-                Text = $"보유 평단: {_item.BuyPrice:N0}원  |  현재가: {_item.CurrentPrice:N0}원  |  보유: {_item.Quantity:N0}주",
+                Text = $"보유 평단: {MarketFormatHelper.FormatPrice(_item.BuyPrice, _market)}  |  현재가: {MarketFormatHelper.FormatPrice(_item.CurrentPrice, _market)}  |  보유: {_item.Quantity:N0}주",
                 Font = new Font("Malgun Gothic", 8.5f),
                 ForeColor = Color.FromArgb(165, 185, 210),
                 Location = new Point(20, y),
@@ -73,9 +75,10 @@ namespace GateHelper.StockAdvisor
             y += 28;
 
             // 2. 판매 단가
+            bool isUs = _market == MarketRegion.US;
             var lblPrice = new Label
             {
-                Text = "판매 단가 (원)",
+                Text = isUs ? "판매 단가 ($)" : "판매 단가 (원)",
                 Location = new Point(20, y + 4),
                 Size = new Size(105, 22),
                 ForeColor = Color.FromArgb(215, 228, 245)
@@ -88,8 +91,8 @@ namespace GateHelper.StockAdvisor
                 Minimum = 0,
                 Maximum = 100000000,
                 ThousandsSeparator = true,
-                DecimalPlaces = 0,
-                Value = Math.Max(0, Math.Min(100000000, Math.Round(defaultPrice, 0))),
+                DecimalPlaces = isUs ? 2 : 0,
+                Value = Math.Max(0, Math.Min(100000000, Math.Round(defaultPrice, isUs ? 2 : 0))),
                 BackColor = Color.FromArgb(28, 34, 48),
                 ForeColor = Color.White,
                 Font = new Font("Malgun Gothic", 10f, FontStyle.Bold)
@@ -102,7 +105,7 @@ namespace GateHelper.StockAdvisor
             {
                 if (_item.CurrentPrice > 0)
                 {
-                    _numSellPrice.Value = Math.Min(_numSellPrice.Maximum, Math.Round(_item.CurrentPrice, 0));
+                    _numSellPrice.Value = Math.Min(_numSellPrice.Maximum, Math.Round(_item.CurrentPrice, isUs ? 2 : 0));
                 }
             };
 
@@ -328,7 +331,7 @@ namespace GateHelper.StockAdvisor
             decimal rate = buyPrice > 0 ? Math.Round((sellPrice - buyPrice) / buyPrice * 100m, 2) : 0m;
             string mode = (qty >= _item.Quantity) ? "전량 청산" : $"부분 매도 (잔여 {_item.Quantity - qty:N0}주)";
 
-            _lblEstProfit.Text = $"[{mode}]  예상 손익: {pnl:+#,##0;-#,##0;0}원 ({rate:+0.00;-0.00}%)";
+            _lblEstProfit.Text = $"[{mode}]  예상 손익: {MarketFormatHelper.FormatSignedAmount(pnl, _market)} ({rate:+0.00;-0.00}%)";
             if (pnl > 0) _lblEstProfit.ForeColor = Color.FromArgb(0, 230, 140);
             else if (pnl < 0) _lblEstProfit.ForeColor = Color.FromArgb(255, 100, 110);
             else _lblEstProfit.ForeColor = Color.FromArgb(200, 210, 225);

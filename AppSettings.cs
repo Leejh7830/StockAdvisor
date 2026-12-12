@@ -30,6 +30,9 @@ namespace GateHelper
         public string KbAccountNumber { get; set; }
         public bool KbIsMockTrading { get; set; }
 
+        // 시장뉴스 / 글로벌 매크로 자동 수집 활성화 여부 (KR/US 공통 영구 설정)
+        public bool EnableMarketNews { get; set; }
+
         public AppSettings() // 옵션 변수들
         {
             RemoveDuplicates = true;
@@ -49,6 +52,7 @@ namespace GateHelper
             KbAppSecretEncrypted = "";
             KbAccountNumber = "";
             KbIsMockTrading = true;
+            EnableMarketNews = true;
         }
     }
 }

@@ -65,6 +65,11 @@ namespace GateHelper.StockAdvisor.Services
             var result = new SupplyAndLandmineDto { StockCode = stockCode };
             if (string.IsNullOrWhiteSpace(stockCode)) return result;
 
+            if (MarketFormatHelper.IsUsTicker(stockCode))
+            {
+                return await AnalyzeUsAsync(stockCode).ConfigureAwait(false);
+            }
+
             try
             {
                 // 3개 엔드포인트 병렬 비동기 조회
@@ -137,6 +142,181 @@ namespace GateHelper.StockAdvisor.Services
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// 미국 주식 전용 월가 컨센서스(목표가·투자의견) 및 연간 재무 건전성(연속적자·부채비율) 병렬 분석기
+        /// </summary>
+        private static async Task<SupplyAndLandmineDto> AnalyzeUsAsync(string stockCode)
+        {
+            var result = new SupplyAndLandmineDto { StockCode = stockCode };
+            string clean = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(clean)) return result;
+
+            try
+            {
+                string reuters = clean.Contains(".") ? clean : $"{clean}.O";
+                string integJson = await FetchUsApiWithFallbackAsync(reuters, clean, "integration").ConfigureAwait(false);
+                string finJson = await FetchUsApiWithFallbackAsync(reuters, clean, "finance/annual").ConfigureAwait(false);
+
+                // 1. 월가 애널리스트 컨센서스 (수급 대체 팩터)
+                decimal recommMean = 0m;
+                decimal targetMean = 0m;
+                if (!string.IsNullOrWhiteSpace(integJson))
+                {
+                    var root = JObject.Parse(integJson);
+                    var consensus = root["consensusInfo"] as JObject;
+                    if (consensus != null)
+                    {
+                        string recommStr = consensus["recommMean"]?.ToString()?.Replace(",", "").Trim();
+                        string targetStr = consensus["priceTargetMean"]?.ToString()?.Replace(",", "").Trim();
+                        decimal.TryParse(recommStr, NumberStyles.Any, CultureInfo.InvariantCulture, out recommMean);
+                        decimal.TryParse(targetStr, NumberStyles.Any, CultureInfo.InvariantCulture, out targetMean);
+                    }
+                }
+
+                if (recommMean >= 4.0m)
+                {
+                    result.SupplyBadge = "월가강력매수";
+                    result.SupplyDetail = targetMean > 0m
+                        ? $"월가 컨센서스 강력매수 ({recommMean:F2}/5.0 · 목표가 ${targetMean:N2})"
+                        : $"월가 컨센서스 강력매수 ({recommMean:F2}/5.0)";
+                }
+                else if (recommMean >= 3.4m)
+                {
+                    result.SupplyBadge = "월가매수우위";
+                    result.SupplyDetail = targetMean > 0m
+                        ? $"월가 컨센서스 매수 우위 ({recommMean:F2}/5.0 · 목표가 ${targetMean:N2})"
+                        : $"월가 컨센서스 매수 우위 ({recommMean:F2}/5.0)";
+                }
+                else if (recommMean > 0m && recommMean <= 2.4m)
+                {
+                    result.SupplyBadge = "월가매도경고";
+                    result.SupplyDetail = $"월가 컨센서스 비중축소/매도 경고 ({recommMean:F2}/5.0)";
+                }
+                else if (recommMean > 0m)
+                {
+                    result.SupplyBadge = "월가중립";
+                    result.SupplyDetail = targetMean > 0m
+                        ? $"월가 컨센서스 중립 ({recommMean:F2}/5.0 · 목표가 ${targetMean:N2})"
+                        : $"월가 컨센서스 중립 ({recommMean:F2}/5.0)";
+                }
+                else
+                {
+                    result.SupplyBadge = "수급대기";
+                    result.SupplyDetail = "월가 컨센서스 집계 없음 (ETF 또는 신규/소형주)";
+                }
+
+                // 2. 미국 기업 재무 건전성 (연속 적자 · 부채비율)
+                decimal debtRatio = 0m;
+                int consecutiveLoss = 0;
+                if (!string.IsNullOrWhiteSpace(finJson))
+                {
+                    var root = JObject.Parse(finJson);
+                    var rowList = root["financeInfo"]?["rowList"] as JArray;
+                    if (rowList != null)
+                    {
+                        int currentYear = DateTime.Now.Year;
+                        foreach (var row in rowList)
+                        {
+                            string title = row["title"]?.ToString() ?? string.Empty;
+                            var cols = row["columns"] as JObject;
+                            if (cols == null) continue;
+
+                            if (title.Contains("영업이익"))
+                            {
+                                int lossRun = 0;
+                                foreach (var prop in cols.Properties())
+                                {
+                                    string key = prop.Name ?? string.Empty;
+                                    var cell = prop.Value as JObject;
+                                    if (cell == null) continue;
+                                    if (key.Contains("E") || cell["isConsensus"]?.ToString() == "Y") continue;
+                                    if (key.Length >= 4 && int.TryParse(key.Substring(0, 4), out int fy) && fy >= currentYear) continue;
+
+                                    string valStr = cell["value"]?.ToString()?.Replace(",", "").Trim();
+                                    if (string.IsNullOrEmpty(valStr) || valStr == "-") continue;
+
+                                    bool isMinus = cell["cx"]?.ToString() == "minus" ||
+                                                   (decimal.TryParse(valStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal opVal) && opVal < 0m);
+                                    if (isMinus) lossRun++;
+                                    else lossRun = 0;
+                                }
+                                consecutiveLoss = lossRun;
+                            }
+                            else if (title.Contains("부채비율"))
+                            {
+                                foreach (var prop in cols.Properties())
+                                {
+                                    string valStr = prop.Value["value"]?.ToString()?.Replace(",", "").Trim();
+                                    if (!string.IsNullOrEmpty(valStr) && valStr != "-" &&
+                                        decimal.TryParse(valStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal d))
+                                    {
+                                        debtRatio = d;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                result.DebtRatio = debtRatio;
+                result.ConsecutiveLossYears = consecutiveLoss;
+
+                if (consecutiveLoss >= 3)
+                {
+                    result.HasCriticalLandmine = true;
+                    result.LandmineBadge = "3년연속적자";
+                    result.LandmineDetail = "[재무지뢰] 3개년 연속 영업손실 기록 (실적 턴어라운드 확인 전 보수 접근)";
+                }
+                else if (debtRatio >= 250m)
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "부채주의";
+                    result.LandmineDetail = $"[재무주의] 부채비율 {debtRatio:F1}% 과다 (금리/재무 건전성 점검 필요)";
+                }
+                else
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "클린안전";
+                    result.LandmineDetail = debtRatio > 0m
+                        ? $"부채비율 {debtRatio:F0}% 건전 | 연속 적자 지뢰 0건"
+                        : "재무 지뢰 없음 (ETF 또는 재무 건전)";
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, $"StockIntelligenceService.AnalyzeUsAsync({stockCode})");
+            }
+
+            return result;
+        }
+
+        private static async Task<string> FetchUsApiWithFallbackAsync(string primaryReuters, string cleanCode, string endpoint)
+        {
+            try
+            {
+                using (var resp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{primaryReuters}/{endpoint}").ConfigureAwait(false))
+                {
+                    if (resp.IsSuccessStatusCode)
+                    {
+                        return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    }
+                }
+
+                if (!cleanCode.Contains("."))
+                {
+                    using (var respN = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cleanCode}.N/{endpoint}").ConfigureAwait(false))
+                    {
+                        if (respN.IsSuccessStatusCode)
+                        {
+                            return await respN.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        }
+                    }
+                }
+            }
+            catch { }
+            return null;
         }
 
         #region Internal Fetchers
@@ -649,8 +829,19 @@ namespace GateHelper.StockAdvisor.Services
             var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/integration";
-                string json = await _httpClient.GetStringAsync(url);
+                string json;
+                if (MarketFormatHelper.IsUsTicker(stockCode))
+                {
+                    string clean = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
+                    string reuters = clean.Contains(".") ? clean : $"{clean}.O";
+                    json = await FetchUsApiWithFallbackAsync(reuters, clean, "integration").ConfigureAwait(false);
+                }
+                else
+                {
+                    string url = $"https://m.stock.naver.com/api/stock/{stockCode}/integration";
+                    json = await _httpClient.GetStringAsync(url).ConfigureAwait(false);
+                }
+                if (string.IsNullOrWhiteSpace(json)) return dict;
                 var root = JObject.Parse(json);
                 var totalInfos = root["totalInfos"] as JArray;
                 if (totalInfos != null)
@@ -683,8 +874,19 @@ namespace GateHelper.StockAdvisor.Services
             var dict = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                string url = $"https://m.stock.naver.com/api/stock/{stockCode}/finance/annual";
-                string json = await _httpClient.GetStringAsync(url);
+                string json;
+                if (MarketFormatHelper.IsUsTicker(stockCode))
+                {
+                    string clean = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
+                    string reuters = clean.Contains(".") ? clean : $"{clean}.O";
+                    json = await FetchUsApiWithFallbackAsync(reuters, clean, "finance/annual").ConfigureAwait(false);
+                }
+                else
+                {
+                    string url = $"https://m.stock.naver.com/api/stock/{stockCode}/finance/annual";
+                    json = await _httpClient.GetStringAsync(url).ConfigureAwait(false);
+                }
+                if (string.IsNullOrWhiteSpace(json)) return dict;
                 var root = JObject.Parse(json);
                 var rowList = root["financeInfo"]?["rowList"] as JArray;
                 if (rowList == null) return dict;
@@ -734,12 +936,12 @@ namespace GateHelper.StockAdvisor.Services
             int sfScore = 5;
             if (intel != null)
             {
-                // 수급 반영
+                // 수급 반영 (국내 외인/기관 수급 + 미국 월가 컨센서스 통합 지원)
                 if (!string.IsNullOrEmpty(intel.SupplyBadge))
                 {
-                    if (intel.SupplyBadge.Contains("쌍끌이매수") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매수"))) sfScore += 2;
-                    else if (intel.SupplyBadge.Contains("외인") || intel.SupplyBadge.Contains("기관")) sfScore += 1;
-                    else if (intel.SupplyBadge.Contains("쌍끌이매도") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매도"))) sfScore -= 2;
+                    if (intel.SupplyBadge.Contains("쌍끌이매수") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매수")) || intel.SupplyBadge.Contains("월가강력매수")) sfScore += 2;
+                    else if (intel.SupplyBadge.Contains("외인") || intel.SupplyBadge.Contains("기관") || intel.SupplyBadge.Contains("월가매수")) sfScore += 1;
+                    else if (intel.SupplyBadge.Contains("쌍끌이매도") || (intel.SupplyBadge.Contains("메이저") && intel.SupplyBadge.Contains("매도")) || intel.SupplyBadge.Contains("월가매도")) sfScore -= 2;
                     else if (intel.SupplyBadge.Contains("개미")) sfScore -= 1;
                 }
 

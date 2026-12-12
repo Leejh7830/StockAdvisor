@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
@@ -53,7 +53,10 @@ namespace GateHelper.StockAdvisor
             _onEvaluateStock = onEvaluateStock;
             _initialSelectCode = initialSelectCode;
 
-            this.Text = "주도주 AI 매수 레이더 (코스피 100 + 코스닥 50)";
+            bool isUsRadar = MarketFormatHelper.ActiveMarket == MarketRegion.US;
+            this.Text = isUsRadar
+                ? "🇺🇸 미국 주도주 AI 매수 레이더 (NASDAQ · NYSE 시총/인기 상위 100+)"
+                : "주도주 AI 매수 레이더 (코스피 100 + 코스닥 50)";
             this.Size = new Size(1100, 700);
             this.StartPosition = FormStartPosition.CenterParent;
             this.BackColor = Color.FromArgb(18, 22, 32);
@@ -144,10 +147,11 @@ namespace GateHelper.StockAdvisor
             _btnTabVolume = CreateTabButton("★ 거래 폭발 (0)", RadarStrategyType.VolumeBreakout);
             _btnTabAll = CreateTabButton("전체 주도주 TOP 100", RadarStrategyType.AllLeaders);
 
+            bool isUsOpt = MarketFormatHelper.ActiveMarket == MarketRegion.US;
             var pnlRightOptions = new Panel
             {
                 Dock = DockStyle.Right,
-                Width = 285,
+                Width = isUsOpt ? 355 : 285,
                 BackColor = Color.Transparent
             };
 
@@ -180,9 +184,17 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
+            Func<string> formatRadarPriceUnit = () =>
+            {
+                if (MarketFormatHelper.ActiveMarket != MarketRegion.US) return "만원 이하";
+                if (decimal.TryParse(_txtMaxPriceMan.Text.Trim(), out decimal usd) && usd > 0m)
+                    return $"$ 이하 ({MarketFormatHelper.FormatKrwApprox(usd)})";
+                return "$ 이하";
+            };
+
             var lblMaxPriceUnit = new Label
             {
-                Text = "만원 이하",
+                Text = formatRadarPriceUnit(),
                 Location = new Point(70, 5),
                 AutoSize = true,
                 ForeColor = Color.FromArgb(200, 220, 245),
@@ -201,6 +213,7 @@ namespace GateHelper.StockAdvisor
             _txtMaxPriceMan.TextChanged += (s, e) =>
             {
                 SavedMaxPriceManText = _txtMaxPriceMan.Text.Trim();
+                lblMaxPriceUnit.Text = formatRadarPriceUnit();
                 if (!string.IsNullOrEmpty(SavedMaxPriceManText) && !_chkMaxPrice.Checked)
                 {
                     _chkMaxPrice.Checked = true;
@@ -215,7 +228,7 @@ namespace GateHelper.StockAdvisor
                 Text = "ETF/ETN 포함",
                 Font = new Font("Malgun Gothic", 8.8f),
                 ForeColor = Color.FromArgb(200, 220, 245),
-                Location = new Point(165, 5),
+                Location = new Point(isUsOpt ? 235 : 165, 5),
                 Size = new Size(115, 22),
                 Checked = !SavedExcludeEtf,
                 Cursor = Cursors.Hand
@@ -418,7 +431,9 @@ namespace GateHelper.StockAdvisor
             _btnRefresh.Enabled = false;
             _pbScan.Visible = true;
             _pbScan.Value = 10;
-            _lblStatus.Text = "코스피 100 + 코스닥 50 주도주 전 종목 시세 및 퀀트 정밀 스캔 중...";
+            _lblStatus.Text = MarketFormatHelper.ActiveMarket == MarketRegion.US
+                ? "미국 NASDAQ 100 · S&P 500 핵심 주도주 시세 및 퀀트 정밀 스캔 중..."
+                : "코스피 100 + 코스닥 50 주도주 전 종목 시세 및 퀀트 정밀 스캔 중...";
 
             var prog = new Progress<int>(pct =>
             {
@@ -487,8 +502,8 @@ namespace GateHelper.StockAdvisor
                 if (decimal.TryParse(_txtMaxPriceMan.Text.Trim(), out decimal parsedMan) && parsedMan > 0m)
                 {
                     maxPriceMan = parsedMan;
-                    decimal maxWon = parsedMan * 10000m;
-                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+                    decimal maxLimit = MarketFormatHelper.ActiveMarket == MarketRegion.US ? parsedMan : (parsedMan * 10000m);
+                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
                 }
             }
 
@@ -512,7 +527,9 @@ namespace GateHelper.StockAdvisor
             _btnTabAll.Text = $"전체 주도주 ({pool.Count})";
 
             string etfGuide = includeEtf ? " [ETF 포함]" : " [개별주만]";
-            string priceGuide = maxMan > 0m ? $" [{maxMan:N0}만원 이하]" : "";
+            string priceGuide = maxMan > 0m
+                ? (MarketFormatHelper.ActiveMarket == MarketRegion.US ? $" [${maxMan:N0} 이하]" : $" [{maxMan:N0}만원 이하]")
+                : "";
             _lblStatus.Text = $"스캔 완료: 총 {pool.Count}종목{etfGuide}{priceGuide} | 골든 눌림목 {goldenCount}종목 | 과매도 반등 {oversoldCount}종목 | 거래대금 폭발 {volumeCount}종목";
         }
 
@@ -542,13 +559,14 @@ namespace GateHelper.StockAdvisor
                     break;
             }
 
+            MarketRegion activeM = MarketFormatHelper.ActiveMarket;
             int rank = 1;
             foreach (var itm in targets)
             {
                 string rsiStr = itm.IsScanned && itm.Rsi > 0 ? $"{itm.Rsi:F1}" : "-";
                 string dispStr = itm.IsScanned && itm.Ma20 > 0 ? $"{itm.Ma20DisparityRate:+0.0;-0.0}%" : "-";
                 string stratStr = itm.IsScanned ? itm.PrimaryStrategyBadge : "-";
-                string buyStr = itm.RecommendedBuyPrice > 0 ? $"{itm.RecommendedBuyPrice:N0}" : "-";
+                string buyStr = itm.RecommendedBuyPrice > 0 ? MarketFormatHelper.FormatPriceValue(itm.RecommendedBuyPrice, activeM) : "-";
                 string regStr = itm.IsAlreadyInPortfolio ? "★ 등록됨" : "+ 담기";
 
                 var lvi = new ListViewItem(new[]
@@ -557,7 +575,7 @@ namespace GateHelper.StockAdvisor
                     itm.MarketType,
                     itm.StockCode,
                     itm.StockName,
-                    $"{itm.CurrentPrice:N0}",
+                    MarketFormatHelper.FormatPriceValue(itm.CurrentPrice, activeM),
                     $"{itm.ChangeRate:+0.00;-0.00;0.00}%",
                     itm.TradingValueText,
                     rsiStr,
@@ -651,7 +669,7 @@ namespace GateHelper.StockAdvisor
             if (_lvRadar.SelectedItems.Count > 0 && _lvRadar.SelectedItems[0].Tag is MarketLeaderItem itm)
             {
                 string statusTxt = itm.IsAlreadyInPortfolio ? "★ 이미 등록됨" : "우측 [+ 담기] 클릭 시 관심 등록";
-                _lblGuideBanner.Text = $"[{itm.StockName}] {itm.PrimaryStrategyGuide} | 권고 매수가: {itm.RecommendedBuyPrice:N0}원 ({statusTxt})";
+                _lblGuideBanner.Text = $"[{itm.StockName}] {itm.PrimaryStrategyGuide} | 권고 매수가: {MarketFormatHelper.Fmt(itm.RecommendedBuyPrice)} ({statusTxt})";
             }
         }
 
@@ -676,12 +694,12 @@ namespace GateHelper.StockAdvisor
                 lvi.SubItems[11].Text = "★ 등록됨";
                 lvi.SubItems[11].ForeColor = Color.FromArgb(0, 216, 255);
 
-                _lblGuideBanner.Text = $"[완료] [{itm.StockName}] 관심종목 추가 완료! (AI 권고 매수가: {itm.RecommendedBuyPrice:N0}원)";
+                _lblGuideBanner.Text = $"[완료] [{itm.StockName}] 관심종목 추가 완료! (AI 권고 매수가: {MarketFormatHelper.Fmt(itm.RecommendedBuyPrice)})";
 
                 string toastMsg = string.Format("[{0}]\n관심 종목에 등록되었습니다.", itm.StockName);
                 if (itm.RecommendedBuyPrice > 0)
                 {
-                    toastMsg += string.Format(" (매수가: {0:N0}원)", itm.RecommendedBuyPrice);
+                    toastMsg += $" (매수가: {MarketFormatHelper.Fmt(itm.RecommendedBuyPrice)})";
                 }
                 ToastNotification.Show(toastMsg, "관심 종목 등록 완료", ToastIcon.Success);
             }

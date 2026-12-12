@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using GateHelper.StockAdvisor.Models;
 using Newtonsoft.Json.Linq;
 
 namespace GateHelper.StockAdvisor.Services
@@ -44,6 +45,43 @@ namespace GateHelper.StockAdvisor.Services
         {
             Timeout = TimeSpan.FromSeconds(6)
         };
+        private static DateTime _lastUsdKrwFetched = DateTime.MinValue;
+        private static readonly TimeSpan UsdKrwCacheDuration = TimeSpan.FromMinutes(5);
+
+        /// <summary>
+        /// 네이버 실시간 하나은행 USD/KRW 환율 수집 (5분 RAM 캐시, 0B SSD I/O)
+        /// </summary>
+        public static async Task<decimal> FetchUsdKrwRateAsync(bool forceRefresh = false)
+        {
+            if (!forceRefresh && MarketFormatHelper.UsdKrwRate > 500m && (DateTime.Now - _lastUsdKrwFetched) < UsdKrwCacheDuration)
+            {
+                return MarketFormatHelper.UsdKrwRate;
+            }
+
+            try
+            {
+                string json = await _httpClient.GetStringAsync("https://api.stock.naver.com/marketindex/exchange/FX_USDKRW").ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(json))
+                {
+                    var root = JObject.Parse(json);
+                    string raw = root["exchangeInfo"]?["calcPrice"]?.ToString()
+                                 ?? root["exchangeInfo"]?["closePrice"]?.ToString();
+                    if (!string.IsNullOrWhiteSpace(raw))
+                    {
+                        raw = Regex.Replace(raw, @"[^\d.]", "");
+                        if (decimal.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal rate) && rate > 500m && rate < 5000m)
+                        {
+                            MarketFormatHelper.UsdKrwRate = rate;
+                            _lastUsdKrwFetched = DateTime.Now;
+                            return rate;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return MarketFormatHelper.UsdKrwRate;
+        }
 
         static NaverStockPriceService()
         {
@@ -60,7 +98,7 @@ namespace GateHelper.StockAdvisor.Services
         /// 종목명(예: "백화점", "에어로", "삼성", "NVDA") 또는 코드/티커(예: "035720")로
         /// 국내 전종목 마스터 사전(포함 검색) 및 네이버 공식 검색 통합 지원
         /// </summary>
-        public static async Task<List<StockSearchResultItem>> SearchStockAsync(string query)
+        public static async Task<List<StockSearchResultItem>> SearchStockAsync(string query, MarketRegion? preferredMarket = null)
         {
             var results = new List<StockSearchResultItem>();
             if (string.IsNullOrWhiteSpace(query)) return results;
@@ -68,13 +106,16 @@ namespace GateHelper.StockAdvisor.Services
             string clean = query.Trim();
             var seenCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            // 1. 국내 전종목 마스터 사전 검색 (단어 앞/중간/뒤 어디든 100% 매칭, 0ms 즉시 응답)
-            var localMatches = StockMasterService.Search(clean, 30);
-            foreach (var m in localMatches)
+            // 1. 국내 전종목 마스터 사전 검색 (미국장 모드일 때는 생략하여 미국 티커/종목만 깔끔하게 노출)
+            if (preferredMarket != MarketRegion.US)
             {
-                if (seenCodes.Add(m.Code))
+                var localMatches = StockMasterService.Search(clean, 30);
+                foreach (var m in localMatches)
                 {
-                    results.Add(m);
+                    if (seenCodes.Add(m.Code))
+                    {
+                        results.Add(m);
+                    }
                 }
             }
 
@@ -99,7 +140,10 @@ namespace GateHelper.StockAdvisor.Services
                             string nation = item["nationCode"]?.ToString() ?? "KOR";
                             string typeName = item["typeName"]?.ToString() ?? string.Empty;
 
-                            if (!string.IsNullOrEmpty(code) && seenCodes.Add(code))
+                            if (preferredMarket == MarketRegion.US && nation != "USA") continue;
+
+                            string uniqueKey = !string.IsNullOrEmpty(reuters) && nation != "KOR" ? reuters : code;
+                            if (!string.IsNullOrEmpty(code) && seenCodes.Add(uniqueKey))
                             {
                                 results.Add(new StockSearchResultItem
                                 {
@@ -144,6 +188,18 @@ namespace GateHelper.StockAdvisor.Services
                 if (directDto.IsSuccess)
                 {
                     return directDto;
+                }
+            }
+
+            // 1-2. 이미 로이터 코드(.O / .N / .A) 형식인 경우 해외 직통 조회
+            string upperRaw = raw.ToUpperInvariant();
+            if (upperRaw.EndsWith(".O") || upperRaw.EndsWith(".N") || upperRaw.EndsWith(".A"))
+            {
+                var directForeign = await FetchForeignPriceDirectAsync(upperRaw, string.Empty).ConfigureAwait(false);
+                if (directForeign.IsSuccess)
+                {
+                    directForeign.StockCode = upperRaw.Split('.')[0];
+                    return directForeign;
                 }
             }
 
@@ -326,10 +382,48 @@ namespace GateHelper.StockAdvisor.Services
                         result.ChangeRate = changeRate;
                     }
 
+                    string compStr = jobj["compareToPreviousClosePrice"]?.ToString() ?? "0";
+                    compStr = Regex.Replace(compStr, @"[^\d.-]", "");
+                    if (decimal.TryParse(compStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal changePrice))
+                    {
+                        result.ChangePrice = changePrice;
+                    }
+
+                    // 미국 프리마켓/애프터마켓 시세 반영 (정규장 외 시간대 실시간 대응)
+                    var overInfo = jobj["overMarketPriceInfo"];
+                    if (overInfo != null && overInfo.Type == JTokenType.Object && overInfo.HasValues)
+                    {
+                        string overStatus = overInfo["overMarketStatus"]?.ToString() ?? overInfo["marketStatus"]?.ToString() ?? string.Empty;
+                        string overPriceStr = Regex.Replace(overInfo["overPrice"]?.ToString() ?? "0", @"[^\d.-]", "");
+                        if (decimal.TryParse(overPriceStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overPrice) && overPrice > 0m)
+                        {
+                            // 정규장 종료/개장전 시간외 세션이 열려 있을 때 반영
+                            string marketStatus = jobj["marketStatus"]?.ToString() ?? string.Empty;
+                            if (!string.Equals(marketStatus, "OPEN", StringComparison.OrdinalIgnoreCase) &&
+                                !string.Equals(overStatus, "CLOSE", StringComparison.OrdinalIgnoreCase))
+                            {
+                                result.CurrentPrice = overPrice;
+                                result.IsOverMarketSession = true;
+
+                                string overRatioStr = Regex.Replace(overInfo["fluctuationsRatio"]?.ToString() ?? "0", @"[^\d.-]", "");
+                                if (decimal.TryParse(overRatioStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overRatio))
+                                {
+                                    result.ChangeRate = overRatio;
+                                }
+
+                                string overCompStr = Regex.Replace(overInfo["compareToPreviousClosePrice"]?.ToString() ?? "0", @"[^\d.-]", "");
+                                if (decimal.TryParse(overCompStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal overComp))
+                                {
+                                    result.ChangePrice = overComp;
+                                }
+                            }
+                        }
+                    }
+
                     if (result.CurrentPrice <= 0m)
                     {
                         result.IsSuccess = false;
-                        result.ErrorMessage = "해외 주식 현재가 수치 이상 (0원 응답)";
+                        result.ErrorMessage = "해외 주식 현재가 수치 이상 ($0 응답)";
                     }
                     else
                     {

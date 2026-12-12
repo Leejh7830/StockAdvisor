@@ -69,6 +69,8 @@ namespace GateHelper.StockAdvisor.Services
         public static async Task<IndicatorAnalysisResult> AnalyzeIndicatorsAsync(string stockCode, decimal currentPrice)
         {
             var result = new IndicatorAnalysisResult();
+            bool isUs = MarketFormatHelper.IsUsTicker(stockCode);
+            MarketRegion market = isUs ? MarketRegion.US : MarketRegion.KR;
             try
             {
                 var candles = await Fetch20DailyCandlesAsync(stockCode);
@@ -78,9 +80,9 @@ namespace GateHelper.StockAdvisor.Services
                     // 데이터가 부족하면 기본 안전값 유지 (IsSuccess = false 유지하여 기존 정상 캐시 덮어쓰기 방지)
                     if (currentPrice > 0)
                     {
-                        result.SupportPrice = RoundToKrxTick(currentPrice * 0.95m, roundDown: true);
-                        result.ResistancePrice = RoundToKrxTick(currentPrice * 1.05m, roundDown: true);
-                        result.TargetStopPrice = RoundToKrxTick(currentPrice * 0.93m, roundDown: true);
+                        result.SupportPrice = RoundToMarketTick(currentPrice * 0.95m, market, roundDown: true);
+                        result.ResistancePrice = RoundToMarketTick(currentPrice * 1.05m, market, roundDown: true);
+                        result.TargetStopPrice = RoundToMarketTick(currentPrice * 0.93m, market, roundDown: true);
                     }
                     result.DownsideRiskPercent = 5.0m;
                     return result;
@@ -150,7 +152,8 @@ namespace GateHelper.StockAdvisor.Services
                                         (result.Ma60 <= 0m || result.Ma20 >= result.Ma60);
                 if (isHealthyUptrend && result.Ma20 > result.SupportPrice)
                 {
-                    decimal dynamicSupport = Math.Min(Math.Round(result.Ma20, 0), Math.Round(currentPrice * 0.99m, 0));
+                    int roundDigits = isUs ? 2 : 0;
+                    decimal dynamicSupport = Math.Min(Math.Round(result.Ma20, roundDigits), Math.Round(currentPrice * 0.99m, roundDigits));
                     if (dynamicSupport > result.SupportPrice)
                     {
                         result.SupportPrice = dynamicSupport;
@@ -176,23 +179,38 @@ namespace GateHelper.StockAdvisor.Services
                         decimal avgVol = (decimal)prevSum / prevCount;
                         result.VolumeRatio = Math.Round(((decimal)candles[0].Volume / avgVol) * 100m, 1);
 
-                        // [장중 시간 보정 환산 거래량] KST(한국 표준시) 기준 국내 정규장 개장일에만 장중 페이스 환산 적용 (해외 시차·공휴일·미국주 왜곡 방지)
-                        DateTime now = StockVerdictHelper.KstNow;
-                        string cleanCodeForVol = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
-                        bool isOverseasForVol = cleanCodeForVol.EndsWith(".O") || cleanCodeForVol.EndsWith(".N") || cleanCodeForVol.EndsWith(".A") ||
-                                                System.Text.RegularExpressions.Regex.IsMatch(cleanCodeForVol, @"^[A-Z]{1,5}$");
+                        // [장중 시간 보정 환산 거래량] 국내(KST 09:00~15:30) 및 미국(ET 09:30~16:00) 정규장 개장일에만 장중 페이스 환산 적용
                         decimal timeFactor = 1.0m;
-                        if (!isOverseasForVol &&
-                            candles[0].Date.Date == now.Date &&
-                            now.DayOfWeek != DayOfWeek.Saturday &&
-                            now.DayOfWeek != DayOfWeek.Sunday)
+                        if (!isUs)
                         {
-                            var t = now.TimeOfDay;
-                            if (t >= TimeSpan.FromHours(9) && t < TimeSpan.FromMinutes(15 * 60 + 30))
+                            DateTime now = StockVerdictHelper.KstNow;
+                            if (candles[0].Date.Date == now.Date &&
+                                now.DayOfWeek != DayOfWeek.Saturday &&
+                                now.DayOfWeek != DayOfWeek.Sunday)
                             {
-                                double elapsedMin = (t - TimeSpan.FromHours(9)).TotalMinutes;
-                                // 개장 극초반(20분 이내) 노이즈 왜곡 방지를 위해 최소 20분 보정
-                                timeFactor = (decimal)Math.Max(20.0, Math.Min(390.0, elapsedMin)) / 390m;
+                                var t = now.TimeOfDay;
+                                if (t >= TimeSpan.FromHours(9) && t < TimeSpan.FromMinutes(15 * 60 + 30))
+                                {
+                                    double elapsedMin = (t - TimeSpan.FromHours(9)).TotalMinutes;
+                                    timeFactor = (decimal)Math.Max(20.0, Math.Min(390.0, elapsedMin)) / 390m;
+                                }
+                            }
+                        }
+                        else
+                        {
+                            DateTime usNow = StockVerdictHelper.UsNow;
+                            if (candles[0].Date.Date == usNow.Date &&
+                                usNow.DayOfWeek != DayOfWeek.Saturday &&
+                                usNow.DayOfWeek != DayOfWeek.Sunday)
+                            {
+                                var t = usNow.TimeOfDay;
+                                var usOpen = TimeSpan.FromMinutes(9 * 60 + 30);
+                                var usClose = TimeSpan.FromHours(16);
+                                if (t >= usOpen && t < usClose)
+                                {
+                                    double elapsedMin = (t - usOpen).TotalMinutes;
+                                    timeFactor = (decimal)Math.Max(20.0, Math.Min(390.0, elapsedMin)) / 390m;
+                                }
                             }
                         }
                         result.ProjectedVolumeRatio = Math.Round(result.VolumeRatio / timeFactor, 1);
@@ -315,7 +333,7 @@ namespace GateHelper.StockAdvisor.Services
                 {
                     // 주도주 레이더와 동일한 유연한 '골든 눌림목' 조건 (차트 6점 이상 + 20일선 이격 -4.5%~+3.5% 안착)
                     result.TimingBadge = "골든 눌림목";
-                    result.TimingWarning = $"[최적 진입] 20일선({result.Ma20:N0}원, 이격 {ma20Disp:+0.0;-0.0}%) 지지선 안착된 골든 눌림목 매수 구간";
+                    result.TimingWarning = $"[최적 진입] 20일선({MarketFormatHelper.FormatPrice(result.Ma20, market)}, 이격 {ma20Disp:+0.0;-0.0}%) 지지선 안착된 골든 눌림목 매수 구간";
                 }
                 else if (result.ChartScore >= 6)
                 {
@@ -336,7 +354,7 @@ namespace GateHelper.StockAdvisor.Services
                 // 8. [단일 진실 공급원(SSOT)] 손절가 및 1·2차 목표가 선행 산출 + 손익비(R/R) 정밀 보정
                 // (반드시 진입 타점 판정보다 먼저 실행하여, R/R이 나빠 RiskScore가 감점된 종목에 '과매도 분할매수존'이 잘못 부여되는 역전 현상 차단)
                 decimal stopBase = result.SupportPrice > 0 ? result.SupportPrice : currentPrice * 0.95m;
-                result.TargetStopPrice = RoundToKrxTick(stopBase * 0.97m, roundDown: true); // 지지선 -3% 이탈 시 손절선
+                result.TargetStopPrice = RoundToMarketTick(stopBase * 0.97m, market, roundDown: true); // 지지선 -3% 이탈 시 손절선
 
                 // [닻(Anchor) 고정 원칙 & 래칫(Ratchet) 상향 락: 장중 틱/순간 펌핑 및 경계선 핑퐁 왜곡 원천 차단]
                 // 익절가는 객관적인 20일 일봉 최고 매물대(ResistancePrice)에 닻을 내리고 고정합니다.
@@ -358,8 +376,8 @@ namespace GateHelper.StockAdvisor.Services
                     baseTarget = Math.Max(baseTarget, currentPrice * 1.05m);
                 }
 
-                result.RecommendedTargetPrice = RoundToKrxTick(baseTarget, roundDown: true);
-                result.SecondaryTargetPrice = RoundToKrxTick(result.RecommendedTargetPrice * 1.09m, roundDown: true);
+                result.RecommendedTargetPrice = RoundToMarketTick(baseTarget, market, roundDown: true);
+                result.SecondaryTargetPrice = RoundToMarketTick(result.RecommendedTargetPrice * 1.09m, market, roundDown: true);
 
                 decimal upside1 = currentPrice > 0 ? ((result.RecommendedTargetPrice - currentPrice) / currentPrice * 100m) : 0m;
 
@@ -394,9 +412,9 @@ namespace GateHelper.StockAdvisor.Services
                     decimal pullbackPrice = result.Ma20 > 0 ? result.Ma20 : currentPrice * 0.93m;
                     // 과열 시 1차 매수가도 절대 현재가보다 높을 수 없음
                     pullbackPrice = Math.Min(pullbackPrice, currentPrice * 0.96m);
-                    result.RecommendedBuyPrice = RoundToKrxTick(pullbackPrice, roundDown: true);
+                    result.RecommendedBuyPrice = RoundToMarketTick(pullbackPrice, market, roundDown: true);
                     result.EntryTimingBadge = "추격매수 금지 (대기)";
-                    result.EntryTimingGuide = $"현재가 과열권! 지금 사지 말고 20일선 눌림목({result.RecommendedBuyPrice:N0}원) 도달 시 진입 권고";
+                    result.EntryTimingGuide = $"현재가 과열권! 지금 사지 말고 20일선 눌림목({MarketFormatHelper.FormatPrice(result.RecommendedBuyPrice, market)}) 도달 시 진입 권고";
                 }
                 else if (result.Rsi <= 36.5m && result.Rsi > 0m && result.RiskScore >= 7)
                 {
@@ -404,9 +422,9 @@ namespace GateHelper.StockAdvisor.Services
                     decimal entryBase = (result.SupportPrice > 0 && result.SupportPrice <= currentPrice)
                         ? result.SupportPrice
                         : currentPrice;
-                    result.RecommendedBuyPrice = RoundToKrxTick(Math.Min(entryBase, currentPrice), roundDown: true);
+                    result.RecommendedBuyPrice = RoundToMarketTick(Math.Min(entryBase, currentPrice), market, roundDown: true);
                     result.EntryTimingBadge = "과매도 분할매수존";
-                    result.EntryTimingGuide = $"RSI({result.Rsi:F1}) 침체 및 지지선 안착 구간! 권고 매수가({result.RecommendedBuyPrice:N0}원) 분할 진입 유효 (방어선: {result.TargetStopPrice:N0}원)";
+                    result.EntryTimingGuide = $"RSI({result.Rsi:F1}) 침체 및 지지선 안착 구간! 권고 매수가({MarketFormatHelper.FormatPrice(result.RecommendedBuyPrice, market)}) 분할 진입 유효 (방어선: {MarketFormatHelper.FormatPrice(result.TargetStopPrice, market)})";
                 }
                 else
                 {
@@ -421,15 +439,15 @@ namespace GateHelper.StockAdvisor.Services
                         safeEntry = currentPrice;
                     }
 
-                    result.RecommendedBuyPrice = RoundToKrxTick(safeEntry, roundDown: true);
+                    result.RecommendedBuyPrice = RoundToMarketTick(safeEntry, market, roundDown: true);
                     result.EntryTimingBadge = "눌림목 분할 진입존";
-                    result.EntryTimingGuide = $"20일 지지선 부근({result.RecommendedBuyPrice:N0}원) 도달 시 분할 진입 유효 (방어선: {result.TargetStopPrice:N0}원)";
+                    result.EntryTimingGuide = $"20일 지지선 부근({MarketFormatHelper.FormatPrice(result.RecommendedBuyPrice, market)}) 도달 시 분할 진입 유효 (방어선: {MarketFormatHelper.FormatPrice(result.TargetStopPrice, market)})";
                 }
 
                 // [철벽 가격 계단 인터락] 권고 매수가는 어떠한 경우에도 손절가보다 높아야 함!
                 if (result.RecommendedBuyPrice <= result.TargetStopPrice)
                 {
-                    result.RecommendedBuyPrice = RoundToKrxTick(result.TargetStopPrice * 1.02m, roundDown: false);
+                    result.RecommendedBuyPrice = RoundToMarketTick(result.TargetStopPrice * 1.02m, market, roundDown: false);
                 }
 
                 // 10. AI 퀀트 권고 매도(익절) 배지 및 청산 시나리오 부여
@@ -437,22 +455,22 @@ namespace GateHelper.StockAdvisor.Services
                 if (result.Rsi >= 68.0m)
                 {
                     result.ExitTimingBadge = "RSI 과열 분할익절 (30~50%)";
-                    result.ExitTimingGuide = $"14일 RSI({result.Rsi:F1}) 과열 슈팅 구간! 1차 목표가({result.RecommendedTargetPrice:N0}원) 도달 시 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
+                    result.ExitTimingGuide = $"14일 RSI({result.Rsi:F1}) 과열 슈팅 구간! 1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 시 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
                 }
                 else if (currentPrice >= result.RecommendedTargetPrice * 0.98m)
                 {
                     result.ExitTimingBadge = "1차 목표가 근접 (익절 대기)";
-                    result.ExitTimingGuide = $"1차 저항 목표가({result.RecommendedTargetPrice:N0}원) 도달 직전! 분할 매도를 준비하세요. (돌파 시 2차: {result.SecondaryTargetPrice:N0}원)";
+                    result.ExitTimingGuide = $"1차 저항 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 직전! 분할 매도를 준비하세요. (돌파 시 2차: {MarketFormatHelper.FormatPrice(result.SecondaryTargetPrice, market)})";
                 }
                 else if (result.ChartScore <= 3)
                 {
                     result.ExitTimingBadge = "추세 이탈 (반등 시 비중축소)";
-                    result.ExitTimingGuide = $"역배열 하향 이탈 국면! 반등 시마다 비중을 축소하고, 손절 방어선({result.TargetStopPrice:N0}원) 이탈 시 전량 손절 권고";
+                    result.ExitTimingGuide = $"역배열 하향 이탈 국면! 반등 시마다 비중을 축소하고, 손절 방어선({MarketFormatHelper.FormatPrice(result.TargetStopPrice, market)}) 이탈 시 전량 손절 권고";
                 }
                 else
                 {
                     result.ExitTimingBadge = "추세 유지 (목표가 대기)";
-                    result.ExitTimingGuide = $"1차 목표가({result.RecommendedTargetPrice:N0}원, +{upside1:F1}%)까지 상승 여력 유효. 손절 방어선({result.TargetStopPrice:N0}원)을 지키며 홀딩";
+                    result.ExitTimingGuide = $"1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}, +{upside1:F1}%)까지 상승 여력 유효. 손절 방어선({MarketFormatHelper.FormatPrice(result.TargetStopPrice, market)})을 지키며 홀딩";
                 }
 
                 result.IsSuccess = true;
@@ -550,6 +568,15 @@ namespace GateHelper.StockAdvisor.Services
                 return res;
             }
             return 0m;
+        }
+
+        public static decimal RoundToMarketTick(decimal price, MarketRegion market, bool roundDown = true)
+        {
+            if (market == MarketRegion.US)
+            {
+                return MarketFormatHelper.RoundUsTick(price, roundDown);
+            }
+            return RoundToKrxTick(price, roundDown);
         }
 
         /// <summary>

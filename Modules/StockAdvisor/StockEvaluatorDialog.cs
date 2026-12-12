@@ -93,7 +93,7 @@ namespace GateHelper.StockAdvisor
 
             try
             {
-                var searchResults = await NaverStockPriceService.SearchStockAsync(cleanQuery);
+                var searchResults = await NaverStockPriceService.SearchStockAsync(cleanQuery, MarketFormatHelper.ActiveMarket);
                 if (searchResults == null || searchResults.Count == 0)
                 {
                     _searchPopup?.Close();
@@ -106,7 +106,10 @@ namespace GateHelper.StockAdvisor
                 {
                     _searchPopup?.Close();
                     _txtSearch.Text = searchResults[0].Name;
-                    await ExecuteDiagnosisAsync(searchResults[0].Code);
+                    string fetchKey = searchResults[0].IsForeign && !string.IsNullOrEmpty(searchResults[0].ReutersCode)
+                        ? searchResults[0].ReutersCode
+                        : searchResults[0].Code;
+                    await ExecuteDiagnosisAsync(fetchKey);
                 }
                 else
                 {
@@ -151,6 +154,7 @@ namespace GateHelper.StockAdvisor
                 }
 
                 string stockCode = priceInfo.StockCode;
+                string analysisCode = !string.IsNullOrWhiteSpace(priceInfo.ReutersCode) ? priceInfo.ReutersCode : stockCode;
                 string stockName = priceInfo.StockName;
                 decimal currentPrice = priceInfo.CurrentPrice;
                 decimal changeRate = priceInfo.ChangeRate;
@@ -161,8 +165,8 @@ namespace GateHelper.StockAdvisor
                 }
 
                 // 2. 기술적 지표, 수급·지뢰 인텔, 정통 퀀트 병렬 비동기 수집
-                var techTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(stockCode, currentPrice);
-                var intelTask = StockIntelligenceService.AnalyzeAsync(stockCode);
+                var techTask = TechnicalIndicatorService.AnalyzeIndicatorsAsync(analysisCode, currentPrice);
+                var intelTask = StockIntelligenceService.AnalyzeAsync(analysisCode);
 
                 await Task.WhenAll(techTask, intelTask);
 
@@ -170,7 +174,7 @@ namespace GateHelper.StockAdvisor
                 var intel = intelTask.Result;
 
                 // 3. 정통 퀀트 8대 필터 분석 (14일 RSI 연동)
-                var quant = await StockIntelligenceService.AnalyzeQuantAsync(stockCode, tech.Rsi);
+                var quant = await StockIntelligenceService.AnalyzeQuantAsync(analysisCode, tech.Rsi);
 
                 // 4. 단일 기준(Single Source of Truth) 통합 4대 팩터 점수 산출
                 var scoreRes = StockIntelligenceService.CalculateUnifiedScores(tech, intel, 0);
@@ -183,6 +187,7 @@ namespace GateHelper.StockAdvisor
                 _currentEvaluatedItem = new StockHoldingItem
                 {
                     StockCode = stockCode,
+                    ReutersCode = priceInfo.ReutersCode ?? string.Empty,
                     StockName = stockName,
                     CurrentPrice = currentPrice,
                     ChangeRate = changeRate,
@@ -262,10 +267,11 @@ namespace GateHelper.StockAdvisor
         private void RenderResults(StockPriceDto price, TechnicalIndicatorService.IndicatorAnalysisResult tech, SupplyAndLandmineDto intel, QuantAnalysisResult quant, int finalScore, PositionGrade grade, StockRiskDiagnosis aiDiag = null)
         {
             // 카드 1 갱신
+            MarketRegion market = price.IsForeign || MarketFormatHelper.IsUsTicker(price.StockCode) ? MarketRegion.US : MarketRegion.KR;
             _lblStockHeader.UseMnemonic = false;
             _lblStockHeader.Text = $"{price.StockName} ({price.StockCode})";
             string chgPrefix = price.ChangeRate > 0 ? "+" : "";
-            _lblPriceAndRate.Text = $"현재가: {price.CurrentPrice:N0}원 ({chgPrefix}{price.ChangeRate:F2}%)";
+            _lblPriceAndRate.Text = $"현재가: {MarketFormatHelper.FormatPrice(price.CurrentPrice, market)} ({chgPrefix}{price.ChangeRate:F2}%)";
             _lblPriceAndRate.ForeColor = price.ChangeRate > 0 ? Color.FromArgb(255, 95, 95) : (price.ChangeRate < 0 ? Color.FromArgb(85, 160, 255) : Color.White);
 
             _lblOverallScore.Text = $"최종 종합 점수 : {finalScore}점 / 10점";
@@ -283,9 +289,9 @@ namespace GateHelper.StockAdvisor
             int riskScore = _currentEvaluatedItem != null ? _currentEvaluatedItem.RiskScore : tech.RiskScore;
             _lblThreeScores.Text = $"• 차트: {tech.ChartScore}점 | 수급·재무: {sfScore}점 | 뉴스: {newsScore}점 | 손익비: {riskScore}점";
             
-            string buyPriceStr = tech.RecommendedBuyPrice > 0 ? $"{tech.RecommendedBuyPrice:N0}원" : "시장가 분할";
-            string secBuyStr = tech.SecondaryBuyPrice > 0 ? $" | 2차: {tech.SecondaryBuyPrice:N0}원" : "";
-            string stopPriceStr = tech.TargetStopPrice > 0 ? $"{tech.TargetStopPrice:N0}원" : "20일선 이탈";
+            string buyPriceStr = tech.RecommendedBuyPrice > 0 ? MarketFormatHelper.FormatPrice(tech.RecommendedBuyPrice, market) : "시장가 분할";
+            string secBuyStr = tech.SecondaryBuyPrice > 0 ? $" | 2차: {MarketFormatHelper.FormatPrice(tech.SecondaryBuyPrice, market)}" : "";
+            string stopPriceStr = tech.TargetStopPrice > 0 ? MarketFormatHelper.FormatPrice(tech.TargetStopPrice, market) : "20일선 이탈";
             decimal entryRef = tech.RecommendedBuyPrice > 0 ? tech.RecommendedBuyPrice : price.CurrentPrice;
             decimal upside1 = (entryRef > 0 && tech.RecommendedTargetPrice > 0)
                 ? ((tech.RecommendedTargetPrice - entryRef) / entryRef * 100m) : 0m;
@@ -294,7 +300,7 @@ namespace GateHelper.StockAdvisor
             StockVerdictInfo verdict = StockVerdictHelper.Evaluate(_currentEvaluatedItem);
 
             string sizingLine = verdict.CanBuy
-                ? PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash).SummaryText
+                ? PositionSizingHelper.CalculateConservativeOrder(entryRef, tech.TargetStopPrice, _totalAccountAmount, _depositCash, market).SummaryText
                 : "• 권장 수량: 0주 (매수 금지 종목)";
 
             string consensusLine = "• 증권사 목표가: 컨센서스 없음 (참고)";
@@ -312,13 +318,13 @@ namespace GateHelper.StockAdvisor
                         : (quant.ConsensusRecommMean >= 2.6m ? "중립" : "비중축소"));
                     recommPart = $" | 의견 {quant.ConsensusRecommMean:F2}/5 [{opin}]";
                 }
-                consensusLine = $"• 증권사 목표가: {quant.ConsensusTargetPrice:N0}원 ({cSign}{cUpside:F1}%){recommPart}";
+                consensusLine = $"• 증권사 목표가: {MarketFormatHelper.FormatPrice(quant.ConsensusTargetPrice, market)} ({cSign}{cUpside:F1}%){recommPart}";
             }
 
             _lblTechnicalFacts.Text = $"• 14일 RSI: {tech.Rsi:F1} | 5일 거래량: {tech.VolumeRatio:F0}%\n" +
-                                       $"• 20일 지지선: {(tech.SupportPrice > 0 ? $"{tech.SupportPrice:N0}원" : "-")} (하방 -{tech.DownsideRiskPercent:F1}%)\n" +
+                                       $"• 20일 지지선: {(tech.SupportPrice > 0 ? MarketFormatHelper.FormatPrice(tech.SupportPrice, market) : "-")} (하방 -{tech.DownsideRiskPercent:F1}%)\n" +
                                        $"• 1차 매수가: {buyPriceStr}{secBuyStr} (방어선: {stopPriceStr})\n" +
-                                       $"• 1차 목표가: {tech.RecommendedTargetPrice:N0}원 (+{upside1:F1}%) [2차: {tech.SecondaryTargetPrice:N0}원]\n" +
+                                       $"• 1차 목표가: {MarketFormatHelper.FormatPrice(tech.RecommendedTargetPrice, market)} (+{upside1:F1}%) [2차: {MarketFormatHelper.FormatPrice(tech.SecondaryTargetPrice, market)}]\n" +
                                        $"{consensusLine}\n" +
                                        $"{sizingLine}";
 
@@ -337,10 +343,12 @@ namespace GateHelper.StockAdvisor
 
             // 카드 2 갱신
             var supInfo = SupplyHelper.GetSupplyInfo(intel.SupplyBadge);
-            _lblSupplyBadge.Text = $"수급 주체: {supInfo.Text}";
+            _lblSupplyBadge.Text = market == MarketRegion.US ? $"월가/수급: {supInfo.Text}" : $"수급 주체: {supInfo.Text}";
             _lblSupplyBadge.ForeColor = supInfo.Color;
 
-            _lblSupplyDetails.Text = $"• {intel.SupplyDetail}\n• 최근 순매수 : 외인 {intel.ForeignNetQuantity:+#,##0;-#,##0;0}주 | 기관 {intel.OrganNetQuantity:+#,##0;-#,##0;0}주";
+            _lblSupplyDetails.Text = market == MarketRegion.US
+                ? $"• {intel.SupplyDetail}\n• 미국장 월가 컨센서스 및 거래량 수급 기반 분석"
+                : $"• {intel.SupplyDetail}\n• 최근 순매수 : 외인 {intel.ForeignNetQuantity:+#,##0;-#,##0;0}주 | 기관 {intel.OrganNetQuantity:+#,##0;-#,##0;0}주";
 
             _lblLandmineBadge.Text = $"지뢰 검증: {intel.LandmineBadge}";
             _lblLandmineBadge.ForeColor = intel.HasCriticalLandmine ? Color.FromArgb(255, 95, 95) : Color.FromArgb(100, 240, 140);

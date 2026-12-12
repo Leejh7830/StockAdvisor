@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Windows.Forms;
@@ -105,7 +105,7 @@ namespace GateHelper.StockAdvisor
 
             string headline = !string.IsNullOrEmpty(customMessage)
                 ? customMessage
-                : $"[{stockName} {triggerPrice:N0}원 {actionStatus}]";
+                : $"[{stockName} {MarketFormatHelper.Fmt(triggerPrice)} {actionStatus}]";
 
             // 1. 헤더 (종목명 + 가격 + 도달여부)
             var lblTitle = new Label
@@ -123,7 +123,7 @@ namespace GateHelper.StockAdvisor
             // 2. 서브 안내: 현재가 및 클릭 차트 이동 가이드
             var lblBody = new Label
             {
-                Text = $"현재가: {currentPrice:N0}원 ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
+                Text = $"현재가: {MarketFormatHelper.Fmt(currentPrice)} ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
                 Font = BodyFont,
                 ForeColor = Color.FromArgb(170, 190, 215),
                 Location = new Point(14, 43),
@@ -290,28 +290,28 @@ namespace GateHelper.StockAdvisor
                 switch (alertType)
                 {
                     case ToastAlertType.BuyHit:
-                        defaultMsg = $"[{stockName} {triggerPrice:N0}원 매수가 도달]";
+                        defaultMsg = $"[{stockName} {MarketFormatHelper.Fmt(triggerPrice)} 매수가 도달]";
                         break;
                     case ToastAlertType.TargetHit:
-                        defaultMsg = $"[{stockName} {triggerPrice:N0}원 매도가 도달]";
+                        defaultMsg = $"[{stockName} {MarketFormatHelper.Fmt(triggerPrice)} 매도가 도달]";
                         break;
                     case ToastAlertType.StopHit:
-                        defaultMsg = $"[{stockName} {triggerPrice:N0}원 손절가 도달]";
+                        defaultMsg = $"[{stockName} {MarketFormatHelper.Fmt(triggerPrice)} 손절가 도달]";
                         break;
                     case ToastAlertType.TargetNear:
-                        defaultMsg = $"[{stockName} 익절가 {triggerPrice:N0}원 도달임박(1.5%내)]";
+                        defaultMsg = $"[{stockName} 익절가 {MarketFormatHelper.Fmt(triggerPrice)} 도달임박(1.5%내)]";
                         break;
                     case ToastAlertType.StopNear:
-                        defaultMsg = $"[{stockName} 손절가 {triggerPrice:N0}원 접근경고(1.5%내)]";
+                        defaultMsg = $"[{stockName} 손절가 {MarketFormatHelper.Fmt(triggerPrice)} 접근경고(1.5%내)]";
                         break;
                     case ToastAlertType.BuyNear:
-                        defaultMsg = $"[{stockName} AI 매수가 {triggerPrice:N0}원 도달임박(1.5%내)]";
+                        defaultMsg = $"[{stockName} AI 매수가 {MarketFormatHelper.Fmt(triggerPrice)} 도달임박(1.5%내)]";
                         break;
                     case ToastAlertType.TargetChanged:
-                        defaultMsg = $"[{stockName} AI 권고 익절가 {triggerPrice:N0}원으로 변동]";
+                        defaultMsg = $"[{stockName} AI 권고 익절가 {MarketFormatHelper.Fmt(triggerPrice)}으로 변동]";
                         break;
                     case ToastAlertType.StopChanged:
-                        defaultMsg = $"[{stockName} AI 권고 손절가 {triggerPrice:N0}원으로 변동]";
+                        defaultMsg = $"[{stockName} AI 권고 손절가 {MarketFormatHelper.Fmt(triggerPrice)}으로 변동]";
                         break;
                     default:
                         defaultMsg = $"[{stockName} 가격 알림]";
