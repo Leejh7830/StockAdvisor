@@ -688,7 +688,7 @@ namespace GateHelper.StockAdvisor
 
         private void UpdateEarningsRadarButtonBadge(List<EarningsScheduleItem> schedules = null)
         {
-            if (_btnEarningsRadar == null) return;
+            if (_mnuEarningsRadar == null) return;
 
             int urgentCount = _portfolio.Items.Count(x => x.EarningsDaysRemaining.HasValue && x.EarningsDaysRemaining.Value >= 0 && x.EarningsDaysRemaining.Value <= 7);
             int minDays = _portfolio.Items
@@ -700,34 +700,13 @@ namespace GateHelper.StockAdvisor
             if (urgentCount > 0)
             {
                 string badge = minDays == 0 ? "오늘!" : $"D-{minDays}";
-                _earningsRadarButtonText = $"실적발표 {badge}";
-                if (minDays == 0)
-                {
-                    _btnEarningsRadar.BackColor = Color.FromArgb(58, 20, 28);
-                    _btnEarningsRadar.FlatAppearance.BorderColor = Color.FromArgb(255, 80, 80);
-                    _btnEarningsRadar.ForeColor = Color.FromArgb(255, 120, 120);
-                }
-                else if (minDays <= 3)
-                {
-                    _btnEarningsRadar.BackColor = Color.FromArgb(48, 28, 16);
-                    _btnEarningsRadar.FlatAppearance.BorderColor = Color.FromArgb(255, 160, 50);
-                    _btnEarningsRadar.ForeColor = Color.FromArgb(255, 200, 100);
-                }
-                else
-                {
-                    _btnEarningsRadar.BackColor = Color.FromArgb(42, 34, 18);
-                    _btnEarningsRadar.FlatAppearance.BorderColor = Color.FromArgb(255, 215, 64);
-                    _btnEarningsRadar.ForeColor = Color.FromArgb(255, 235, 150);
-                }
-                _btnEarningsRadar.Invalidate();
+                _mnuEarningsRadar.Text = $"📅 실적발표 캘린더 && 어닝 레이더 ({badge} · {urgentCount}건)";
+                _mnuEarningsRadar.ForeColor = minDays <= 3 ? Color.FromArgb(200, 40, 40) : SystemColors.ControlText;
             }
             else
             {
-                _earningsRadarButtonText = "실적발표";
-                _btnEarningsRadar.BackColor = Color.FromArgb(42, 24, 46);
-                _btnEarningsRadar.FlatAppearance.BorderColor = Color.FromArgb(210, 110, 255);
-                _btnEarningsRadar.ForeColor = Color.FromArgb(245, 225, 255);
-                _btnEarningsRadar.Invalidate();
+                _mnuEarningsRadar.Text = "📅 실적발표 캘린더 && 어닝 레이더";
+                _mnuEarningsRadar.ForeColor = SystemColors.ControlText;
             }
         }
 
@@ -1002,6 +981,21 @@ namespace GateHelper.StockAdvisor
                         {
                             newAlertCount++;
                             var target = leader;
+                            decimal buyP = target.RecommendedBuyPrice;
+                            decimal tgtP = target.RecommendedTargetPrice;
+                            decimal stpP = target.TargetStopPrice > 0m
+                                ? target.TargetStopPrice
+                                : (target.SupportPrice > 0m ? Math.Round(target.SupportPrice * 0.97m, 0) : 0m);
+                            decimal baseP = buyP > 0m ? buyP : target.CurrentPrice;
+
+                            string tgtStr = tgtP > 0m
+                                ? (baseP > 0m ? $"{tgtP:N0}원 ({(tgtP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{tgtP:N0}원")
+                                : "미산출";
+                            string stpStr = stpP > 0m
+                                ? (baseP > 0m ? $"{stpP:N0}원 ({(stpP - baseP) / baseP * 100m:+0.0;-0.0}%)" : $"{stpP:N0}원")
+                                : "미산출";
+                            string radarMsg = $"[주도주 레이더 {target.FinalScore}점] 매수추천가 {buyP:N0}원 | 이익목표가 {tgtStr} | 손절가 {stpStr}";
+
                             if (this.IsHandleCreated && !this.IsDisposed)
                             {
                                 this.BeginInvoke(new Action(() =>
@@ -1012,7 +1006,8 @@ namespace GateHelper.StockAdvisor
                                         {
                                             BringHostWindowToFront();
                                             ShowMarketLeaderRadarDialog(target.StockCode);
-                                        });
+                                        },
+                                        message: radarMsg);
                                 }));
                             }
                             if (newAlertCount >= 3) break;

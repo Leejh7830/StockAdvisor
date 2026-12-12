@@ -174,29 +174,12 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
-            _btnEarningsRadar = CreateNeonButton("", Color.FromArgb(42, 24, 46), Color.FromArgb(210, 110, 255), Color.FromArgb(245, 225, 255));
-            _btnEarningsRadar.Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold);
-            _btnEarningsRadar.Size = new Size(92, 34);
-            _btnEarningsRadar.Margin = new Padding(2, 1, 2, 1);
-            _btnEarningsRadar.Click += (s, e) => ShowEarningsRadarDialog();
-
-            // 사용자 요청: 실적발표 버튼 텍스트 수평/수직 정중앙 정렬 (상단 치우침 100% 박멸)
-            _btnEarningsRadar.Paint += (s, e) =>
-            {
-                var g = e.Graphics;
-                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-                string displayText = string.IsNullOrEmpty(_earningsRadarButtonText) ? "실적발표" : _earningsRadarButtonText;
-                TextRenderer.DrawText(g, displayText, _btnEarningsRadar.Font, _btnEarningsRadar.ClientRectangle, _btnEarningsRadar.ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-            };
-
-            _btnMarketCloseReport = CreateNeonButton("장마감 결산", Color.FromArgb(48, 34, 18), Color.FromArgb(255, 175, 45), Color.FromArgb(255, 235, 180));
-            _btnMarketCloseReport.Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold);
-            _btnMarketCloseReport.Size = new Size(82, 34);
-            _btnMarketCloseReport.Margin = new Padding(2, 1, 2, 1);
-            _btnMarketCloseReport.Click += (s, e) => ShowMarketCloseReportDialog();
-
-            // 부가 도구 드롭다운 메뉴 (공간 절약 및 사용자 맞춤 메뉴화 - 불필요한 이모지 및 중복 메뉴 제거)
+            // 부가 도구 드롭다운 메뉴 (공간 절약 및 사용자 맞춤 메뉴화)
             var cmsMoreTools = new ContextMenuStrip();
+            var mnuMarketClose = new ToolStripMenuItem("🌇 정규장 마감 결산 리포트");
+            mnuMarketClose.Click += (s, e) => ShowMarketCloseReportDialog();
+            _mnuEarningsRadar = new ToolStripMenuItem("📅 실적발표 캘린더 && 어닝 레이더");
+            _mnuEarningsRadar.Click += (s, e) => ShowEarningsRadarDialog();
             var mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 && 섹터·테마 대장주");
             mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
             var mnuKeyStock = new ToolStripMenuItem("중요 종목 요약 브리핑");
@@ -216,6 +199,8 @@ namespace GateHelper.StockAdvisor
             var mnuHelpScore = new ToolStripMenuItem("AI 종목 종합 평가 점수 산출 기준 안내");
             mnuHelpScore.Click += (s, e) => ShowScoreHelpDialog();
 
+            cmsMoreTools.Items.Add(mnuMarketClose);
+            cmsMoreTools.Items.Add(_mnuEarningsRadar);
             cmsMoreTools.Items.Add(mnuMoneyFlow);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuKeyStock);
@@ -244,8 +229,6 @@ namespace GateHelper.StockAdvisor
             flpButtons.Controls.Add(_btnLeaderRadar);
             flpButtons.Controls.Add(_btnEvaluateStock);
             flpButtons.Controls.Add(_btnRefreshPrice);
-            flpButtons.Controls.Add(_btnEarningsRadar);
-            flpButtons.Controls.Add(_btnMarketCloseReport);
             flpButtons.Controls.Add(btnMoreTools);
 
             pnlHeader.Controls.Add(flpButtons);
@@ -320,20 +303,15 @@ namespace GateHelper.StockAdvisor
             _lvStocks.Columns.Add("보유", 45, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("손익금(원)", 80, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("수익률", 65, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("AI 등급", 50, HorizontalAlignment.Center);
+            _lvStocks.Columns.Add("종합점수", 72, HorizontalAlignment.Center);
             _lvStocks.Columns.Add("수급(외인·기관)", 100, HorizontalAlignment.Center);
             _lvStocks.Columns.Add("지뢰검증", 75, HorizontalAlignment.Center);
             _lvStocks.Columns.Add("14일 RSI", 60, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("5일 거래량", 72, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("종합점수", 65, HorizontalAlignment.Center);
-            _lvStocks.Columns.Add("타이밍 안전벨트", 125, HorizontalAlignment.Center);
-            _lvStocks.Columns.Add("최종 액션", 90, HorizontalAlignment.Center);
+            _lvStocks.Columns.Add("최종 액션", 112, HorizontalAlignment.Center);
 
-            // 표시 순서 최적화:
-            // 1. 가장 중요한 [최종 액션](데이터 인덱스 14)을 [AI 등급](표시 7) 바로 뒤인 [표시 위치 8]로 전진 배치! (0.1초 직관성 확보)
-            // 2. 보조지표인 [타이밍 안전벨트](데이터 인덱스 13)는 종합점수 뒤인 [표시 위치 14]로 이동
-            _lvStocks.Columns[14].DisplayIndex = 8;
-            _lvStocks.Columns[13].DisplayIndex = 14;
+            // 표시 순서 최적화: [최종 액션](데이터 인덱스 12)을 [종합점수](표시 7) 바로 뒤인 [표시 위치 8]로 전진 배치!
+            _lvStocks.Columns[12].DisplayIndex = 8;
 
             _lvStocks.Resize += (s, e) => AutoFitLastColumn();
             _lvStocks.SelectedIndexChanged += LvStocks_SelectedIndexChanged;
@@ -618,7 +596,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(18, 26, 38),
                 BorderStyle = BorderStyle.FixedSingle,
                 Dock = DockStyle.Top,
-                Height = 64,
+                Height = 82,
                 Padding = new Padding(8, 4, 8, 4),
                 TextAlign = ContentAlignment.MiddleLeft
             };
@@ -627,13 +605,13 @@ namespace GateHelper.StockAdvisor
             _miniChart = new MiniCandleChartControl
             {
                 Dock = DockStyle.Top,
-                Height = 168
+                Height = 156
             };
 
             // 5. 진단 스펙 & 수급 지뢰 요약 바 (권고 액션 중복 제거 후 2줄 압축)
             _lblDetailSummary = new Label
             {
-                Text = "• AI 등급: -   |   종합 점수: -점\n• 수급: -   |   지뢰: -",
+                Text = "• 종합 점수: -점 / 10점\n• 수급: -   |   지뢰: -",
                 Font = new Font("Malgun Gothic", 8.8f),
                 ForeColor = Color.FromArgb(190, 210, 235),
                 Dock = DockStyle.Top,
@@ -997,7 +975,7 @@ namespace GateHelper.StockAdvisor
 
         private void AutoFitLastColumn()
         {
-            if (_lvStocks == null || _lvStocks.Columns.Count < 15) return;
+            if (_lvStocks == null || _lvStocks.Columns.Count < 13) return;
             try
             {
                 // 화면 표시 순서상 가장 마지막(DisplayIndex가 가장 큰) 컬럼을 찾아서 남은 폭을 채워줌

@@ -257,7 +257,7 @@ namespace GateHelper.StockAdvisor
 
             _lblGradeBadge = new Label
             {
-                Text = "AI 등급: -",
+                Text = "종목 체력: -",
                 Font = new Font("Malgun Gothic", 10f, FontStyle.Bold),
                 ForeColor = Color.Silver,
                 Dock = DockStyle.Top,

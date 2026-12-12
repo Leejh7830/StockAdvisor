@@ -271,7 +271,11 @@ namespace GateHelper.StockAdvisor
             _lblOverallScore.Text = $"최종 종합 점수 : {finalScore}점 / 10점";
             _lblOverallScore.ForeColor = finalScore >= 8 ? Color.FromArgb(255, 215, 0) : (finalScore <= 2 ? Color.FromArgb(255, 95, 95) : Color.FromArgb(255, 225, 120));
 
-            _lblGradeBadge.Text = $"AI 등급: {GradeHelper.GetGradeDescription(grade)}";
+            string tierDesc = finalScore >= 8 ? "최우량 (8~10점)"
+                : (finalScore >= 6 ? "양호 (6~7점 · 매수 후보)"
+                : (finalScore >= 4 ? "보통/주의 (4~5점 · 관망)"
+                : "위험 (0~3점 · 매수 금지)"));
+            _lblGradeBadge.Text = $"종목 체력: {tierDesc}";
             _lblGradeBadge.ForeColor = GradeHelper.GetGradeColor(grade);
 
             int sfScore = _currentEvaluatedItem != null ? _currentEvaluatedItem.SupplyFinanceScore : 5;

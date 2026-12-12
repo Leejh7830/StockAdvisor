@@ -119,6 +119,14 @@ namespace GateHelper.StockAdvisor
                     string profitAmtDisplay = item.IsWatchlist ? "- " : $"{item.ProfitAmount:+0,0;-0,0;0}";
                     string profitRateDisplay = item.IsWatchlist ? "- " : $"{item.ProfitRate:+0.00;-0.00;0.00}%";
 
+                    string actionDisplay = verdict.BadgeText;
+                    if (verdict.CanBuy)
+                    {
+                        string tbRaw = item.TimingBadge ?? string.Empty;
+                        if (tbRaw.Contains("골든") || tbRaw.Contains("눌림목")) actionDisplay = "매수추천(눌림목)";
+                        else if (tbRaw.Contains("과매도")) actionDisplay = "매수추천(과매도)";
+                    }
+
                     var lvi = new ListViewItem(new[]
                     {
                         item.StockName,                                      // 0: 종목명 (체크박스 탑재)
@@ -128,14 +136,12 @@ namespace GateHelper.StockAdvisor
                         qtyDisplay,                                          // 4: 보유수량
                         profitAmtDisplay,                                    // 5: 손익금(원)
                         profitRateDisplay,                                   // 6: 수익률
-                        gradeText,                                           // 7: AI 등급
+                        finalScoreText,                                      // 7: 종합점수 (0~10점 단일화)
                         supplyInfo.Text,                                     // 8: 수급(외인·기관)
                         landmineInfo.Text,                                   // 9: 지뢰검증 (우수/안전/주의/위험)
                         rsiText,                                             // 10: 14일 RSI
                         volText,                                             // 11: 5일 거래량
-                        finalScoreText,                                      // 12: ★종합점수
-                        item.TimingBadge,                                    // 13: 타이밍 안전벨트
-                        verdict.BadgeText                                    // 14: 최종 액션 (신호등 뱃지)
+                        actionDisplay                                        // 12: 최종 액션 (매수 전략 통합)
                     });
 
                     lvi.Tag = item;
@@ -186,8 +192,11 @@ namespace GateHelper.StockAdvisor
                     else if (item.ProfitRate < 0) lvi.SubItems[6].ForeColor = Color.FromArgb(85, 160, 255);
                     else lvi.SubItems[6].ForeColor = Color.FromArgb(180, 190, 205);
 
-                    // 7: AI 등급 (A, B, C, F 4색, 정적 폰트 캐시 사용으로 GC 0B)
-                    lvi.SubItems[7].ForeColor = GradeHelper.GetGradeColor(item.Grade);
+                    // 7: 종합점수 (8~10점 매수추천 에메랄드, 6~7점 노랑, 4~5점 주황, 0~3점 빨강)
+                    if (item.FinalScore >= 8) lvi.SubItems[7].ForeColor = Color.FromArgb(0, 230, 118);
+                    else if (item.FinalScore >= 6) lvi.SubItems[7].ForeColor = Color.FromArgb(255, 215, 70);
+                    else if (item.FinalScore >= 4) lvi.SubItems[7].ForeColor = Color.FromArgb(255, 160, 65);
+                    else lvi.SubItems[7].ForeColor = Color.FromArgb(255, 95, 95);
                     lvi.SubItems[7].Font = SubItemBoldFont;
 
                     bool isDangerAction = verdict.BadgeText.Contains("급락") || verdict.BadgeText.Contains("매수금지") || verdict.BadgeText.Contains("비중축소");
@@ -220,23 +229,9 @@ namespace GateHelper.StockAdvisor
                     if (item.VolumeRatio >= 140m) lvi.SubItems[11].ForeColor = Color.FromArgb(0, 230, 200);
                     else lvi.SubItems[11].ForeColor = Color.FromArgb(200, 215, 235);
 
-                    // 12: ★ 최종점수
-                    if (item.FinalScore >= 8) lvi.SubItems[12].ForeColor = Color.FromArgb(255, 215, 0); // 골드
-                    else if (item.FinalScore <= 3) lvi.SubItems[12].ForeColor = Color.FromArgb(255, 110, 110);
-                    else lvi.SubItems[12].ForeColor = Color.FromArgb(235, 240, 255);
-
-                    // 13: 타이밍 안전벨트 (위험 상태일 때는 골든/과매도 배지가 밝은 초록색으로 튀지 않게 뮤트 처리)
-                    string tb = item.TimingBadge ?? string.Empty;
-                    if (tb.Contains("과열")) lvi.SubItems[13].ForeColor = Color.FromArgb(255, 75, 95);
-                    else if (tb.Contains("골든")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(130, 165, 175) : Color.FromArgb(0, 230, 118);
-                    else if (tb.Contains("눌림목")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(160, 155, 130) : Color.FromArgb(255, 210, 60);
-                    else if (tb.Contains("과매도")) lvi.SubItems[13].ForeColor = isDangerAction ? Color.FromArgb(130, 165, 175) : Color.FromArgb(0, 230, 118);
-                    else if (tb.Contains("비중축소") || tb.Contains("보유불필요")) lvi.SubItems[13].ForeColor = Color.FromArgb(255, 90, 90);
-                    else lvi.SubItems[13].ForeColor = Color.FromArgb(190, 200, 215);
-
-                    // 14: 최종 액션 (신호등 뱃지)
-                    lvi.SubItems[14].ForeColor = verdict.ListBadgeColor;
-                    lvi.SubItems[14].Font = SubItemBoldFont;
+                    // 12: 최종 액션 (신호등 뱃지 + 매수 전략 통합)
+                    lvi.SubItems[12].ForeColor = verdict.ListBadgeColor;
+                    lvi.SubItems[12].Font = SubItemBoldFont;
 
                     lvi.UseItemStyleForSubItems = false;
                     _lvStocks.Items.Add(lvi);
@@ -463,9 +458,51 @@ namespace GateHelper.StockAdvisor
                 sizingLine = "• 권장 수량: 0주 (매수 금지 종목)";
             }
 
+            // 현재가 기준 남은 거리(%) 즉시 표시 (암산 없이 MTS 대응 시점 파악)
+            string distanceLine;
+            if (item.CurrentPrice > 0m)
+            {
+                if (!item.IsWatchlist)
+                {
+                    string toTarget = targetPrice > 0m
+                        ? $"목표까지 {((targetPrice - item.CurrentPrice) / item.CurrentPrice * 100m):+0.0;-0.0;0.0}%"
+                        : "목표 -";
+                    string toStop = stopPrice > 0m
+                        ? $"손절 여유 {((stopPrice - item.CurrentPrice) / item.CurrentPrice * 100m):+0.0;-0.0;0.0}%"
+                        : "손절 -";
+                    distanceLine = $"• 현재가 거리: {toTarget}   |   {toStop}";
+                }
+                else
+                {
+                    decimal refBuy = item.RecommendedBuyPrice > 0m ? item.RecommendedBuyPrice : item.SupportPrice;
+                    string toBuy;
+                    if (refBuy > 0m)
+                    {
+                        decimal buyGap = (refBuy - item.CurrentPrice) / item.CurrentPrice * 100m;
+                        toBuy = buyGap >= 0m
+                            ? $"1차 매수가 도달 ({buyGap:+0.0;0.0}%)"
+                            : $"1차 매수가까지 {buyGap:0.0}% 남음";
+                    }
+                    else
+                    {
+                        toBuy = "매수가 산출 대기";
+                    }
+
+                    string toTarget = targetPrice > 0m
+                        ? $"   |   목표까지 {((targetPrice - item.CurrentPrice) / item.CurrentPrice * 100m):+0.0;-0.0;0.0}%"
+                        : string.Empty;
+                    distanceLine = $"• 현재가 거리: {toBuy}{toTarget}";
+                }
+            }
+            else
+            {
+                distanceLine = "• 현재가 거리: 시세 수신 대기";
+            }
+
             _lblDetailPriceTargets.Text =
                 $"{verdict.BuyPriceText}\n" +
                 $"• 목표가: {targetStr}   |   손절가: {stopStr}\n" +
+                $"{distanceLine}\n" +
                 $"{sizingLine}";
 
             // 4. 진단 스펙 & 수급 지뢰 요약 (권고 액션은 상단 결론 바가 전담하므로 중복 제거)
@@ -476,9 +513,10 @@ namespace GateHelper.StockAdvisor
             string mineBadgeDisplay = $"[{landmineInfo.Text}] {rawMineBadge}";
             var diag = item.LastDiagnosis;
 
+            string scoreTier = item.FinalScore >= 8 ? "최우량" : (item.FinalScore >= 6 ? "양호" : (item.FinalScore >= 4 ? "보통" : "위험"));
             _lblDetailSummary.Text =
-                $"• AI 등급: {GradeHelper.GetGradeDescription(item.Grade)}  |  종합 점수: {item.FinalScore}점 / 10점\n" +
-                $"• 수급: {supBadge}  |  지뢰: {mineBadgeDisplay}  |  세부: 차트{item.ChartScore}·수급{item.SupplyFinanceScore}·뉴스{item.NewsScore}·손익{item.RiskScore}";
+                $"• 종합 점수: {item.FinalScore}점 / 10점 ({scoreTier})  |  세부: 차트{item.ChartScore}·수급{item.SupplyFinanceScore}·뉴스{item.NewsScore}·손익{item.RiskScore}\n" +
+                $"• 수급: {supBadge}  |  지뢰: {mineBadgeDisplay}";
 
             // 5. 20일 일봉 & AI 타점 미니 차트 갱신
             _miniChart?.SetData(item);
@@ -650,9 +688,9 @@ namespace GateHelper.StockAdvisor
             else
             {
                 _sortColumn = e.Column;
-                // 금액/수익률/지표/점수 컬럼(1~6번, 10~12번) 및 최종 액션(14번: 매수추천 우선)은 내림차순 우선
-                // 7번(AI 등급: A->B->C->F) 및 텍스트 컬럼(0:종목명, 8:수급, 9:지뢰, 13:타이밍)은 오름차순 우선
-                _sortOrder = ((e.Column >= 1 && e.Column <= 6) || (e.Column >= 10 && e.Column <= 12) || e.Column == 14) ? SortOrder.Descending : SortOrder.Ascending;
+                // 금액/수익률/종합점수/지표 컬럼(1~7번, 10~11번) 및 최종 액션(12번: 매수추천 우선)은 내림차순 우선
+                // 텍스트 컬럼(0:종목명, 8:수급, 9:지뢰)은 오름차순 우선
+                _sortOrder = ((e.Column >= 1 && e.Column <= 7) || (e.Column >= 10 && e.Column <= 12)) ? SortOrder.Descending : SortOrder.Ascending;
             }
 
             UpdateColumnHeaderSortArrows();
@@ -732,8 +770,8 @@ namespace GateHelper.StockAdvisor
                 case 6: // 수익률 (수치 정렬)
                     result = itemX.ProfitRate.CompareTo(itemY.ProfitRate);
                     break;
-                case 7: // AI 등급 (A, B, C, F)
-                    result = itemX.Grade.CompareTo(itemY.Grade);
+                case 7: // 종합점수 (0~10점 수치 정렬)
+                    result = itemX.FinalScore.CompareTo(itemY.FinalScore);
                     break;
                 case 8: // 수급(외인·기관) (우선순위 정렬: 메이저 매수 > 외인/기관 연속 > 외인/기관 일반 > 수급공방 > 개미홀로 > 메이저 매도)
                     result = SupplyHelper.GetSupplyPriority(itemX).CompareTo(SupplyHelper.GetSupplyPriority(itemY));
@@ -747,15 +785,9 @@ namespace GateHelper.StockAdvisor
                 case 11: // 5일 거래량 (수치 정렬)
                     result = itemX.VolumeRatio.CompareTo(itemY.VolumeRatio);
                     break;
-                case 12: // ★종합점수 (수치 정렬)
-                    result = itemX.FinalScore.CompareTo(itemY.FinalScore);
-                    break;
-                case 13: // 타이밍 안전벨트
-                    result = string.Compare(itemX.TimingBadge, itemY.TimingBadge, StringComparison.CurrentCultureIgnoreCase);
-                    break;
-                case 14: // 권고 지침 / 최종 액션 (우선순위 정렬: 매수추천 > 과열주의 > 관망 > 급락주의 > 비중축소/매수금지)
-                    string actX = lviX.SubItems.Count > 14 ? lviX.SubItems[14].Text : string.Empty;
-                    string actY = lviY.SubItems.Count > 14 ? lviY.SubItems[14].Text : string.Empty;
+                case 12: // 권고 지침 / 최종 액션 (우선순위 정렬: 매수추천 > 과열주의 > 관망 > 급락주의 > 비중축소/매수금지)
+                    string actX = lviX.SubItems.Count > 12 ? lviX.SubItems[12].Text : string.Empty;
+                    string actY = lviY.SubItems.Count > 12 ? lviY.SubItems[12].Text : string.Empty;
                     int prioX = StockVerdictHelper.GetActionPriority(actX);
                     int prioY = StockVerdictHelper.GetActionPriority(actY);
                     result = prioX.CompareTo(prioY);

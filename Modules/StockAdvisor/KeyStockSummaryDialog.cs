@@ -69,20 +69,20 @@ namespace GateHelper.StockAdvisor
                 Height = 24
             };
 
-            int countA = _items.Count(x => x.Grade == PositionGrade.A);
-            int countB = _items.Count(x => x.Grade == PositionGrade.B);
-            int countC = _items.Count(x => x.Grade == PositionGrade.C);
-            int countF = _items.Count(x => x.Grade == PositionGrade.F);
+            int countTop = _items.Count(x => x.FinalScore >= 8);
+            int countGood = _items.Count(x => x.FinalScore >= 6 && x.FinalScore <= 7);
+            int countMid = _items.Count(x => x.FinalScore >= 4 && x.FinalScore <= 5);
+            int countRisk = _items.Count(x => x.FinalScore <= 3);
             int countHold = _items.Count(x => !x.IsWatchlist);
             int countWatch = _items.Count(x => x.IsWatchlist);
 
             var lblSummary = new Label
             {
                 Text = $"• 보유: {countHold}개 | 관심: {countWatch}개  |  " +
-                       $"[초록:우수] A: {countA}개  |  " +
-                       $"[노랑:양호] B: {countB}개  |  " +
-                       $"[주황:주의] C: {countC}개  |  " +
-                       $"[빨강:위험] F: {countF}개",
+                       $"최우량(8점↑): {countTop}개  |  " +
+                       $"양호(6~7점): {countGood}개  |  " +
+                       $"보통(4~5점): {countMid}개  |  " +
+                       $"위험(3점↓): {countRisk}개",
                 Font = new Font("Segoe UI", 9.5f),
                 ForeColor = Color.FromArgb(210, 225, 245),
                 Dock = DockStyle.Fill,
@@ -195,13 +195,12 @@ namespace GateHelper.StockAdvisor
             lv.Columns.Add("코드", 62, HorizontalAlignment.Center);
             lv.Columns.Add("현재가", 75, HorizontalAlignment.Right);
             lv.Columns.Add("수익률", 68, HorizontalAlignment.Right);
-            lv.Columns.Add("AI 등급", 55, HorizontalAlignment.Center);
+            lv.Columns.Add("종합점수", 65, HorizontalAlignment.Center);
             lv.Columns.Add("수급", 85, HorizontalAlignment.Center);
             lv.Columns.Add("지뢰검증", 85, HorizontalAlignment.Center);
             lv.Columns.Add("14일 RSI", 60, HorizontalAlignment.Right);
-            lv.Columns.Add("종합점수", 70, HorizontalAlignment.Center);
             lv.Columns.Add("타이밍 안전벨트", 110, HorizontalAlignment.Center);
-            lv.Columns.Add("권고 지침 및 핵심 사유", 260);
+            lv.Columns.Add("권고 지침 및 핵심 사유", 290);
 
             typeof(ListView).InvokeMember("DoubleBuffered",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.SetProperty,
@@ -233,11 +232,10 @@ namespace GateHelper.StockAdvisor
                     item.StockCode,
                     $"{item.CurrentPrice:N0}원",
                     rateStr,
-                    item.Grade.ToString(),
+                    scoreStr,
                     supplyInfo.Text,
                     landmineInfo.Text,
                     rsiStr,
-                    scoreStr,
                     item.TimingBadge,
                     actionStr
                 });
@@ -249,8 +247,11 @@ namespace GateHelper.StockAdvisor
                 else if (item.ProfitRate > 0) lvi.SubItems[3].ForeColor = Color.FromArgb(255, 95, 95);
                 else if (item.ProfitRate < 0) lvi.SubItems[3].ForeColor = Color.FromArgb(85, 160, 255);
 
-                // AI 등급 (SubItem 4)
-                lvi.SubItems[4].ForeColor = GradeHelper.GetGradeColor(item.Grade);
+                // 종합점수 (SubItem 4: 8~10점 에메랄드, 6~7점 노랑, 4~5점 주황, 0~3점 빨강)
+                if (item.FinalScore >= 8) lvi.SubItems[4].ForeColor = Color.FromArgb(0, 230, 118);
+                else if (item.FinalScore >= 6) lvi.SubItems[4].ForeColor = Color.FromArgb(255, 215, 70);
+                else if (item.FinalScore >= 4) lvi.SubItems[4].ForeColor = Color.FromArgb(255, 160, 65);
+                else lvi.SubItems[4].ForeColor = Color.FromArgb(255, 95, 95);
                 lvi.SubItems[4].Font = BoldFont;
 
                 // 수급 (SubItem 5)
@@ -265,17 +266,17 @@ namespace GateHelper.StockAdvisor
                 if (item.Rsi >= 68.0m) lvi.SubItems[7].ForeColor = Color.FromArgb(255, 80, 80);
                 else if (item.Rsi <= 36.5m && item.Rsi > 0) lvi.SubItems[7].ForeColor = Color.FromArgb(80, 180, 255);
 
-                // 종합점수 (SubItem 8)
-                if (item.FinalScore >= 8) lvi.SubItems[8].ForeColor = Color.FromArgb(255, 215, 0);
-                else if (item.FinalScore <= 3) lvi.SubItems[8].ForeColor = Color.FromArgb(255, 110, 110);
-
-                // 타이밍 뱃지 색상 (SubItem 9)
+                // 타이밍 뱃지 색상 (SubItem 8)
                 string tb = item.TimingBadge ?? string.Empty;
-                if (tb.Contains("과열")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 75, 95);
-                else if (tb.Contains("골든")) lvi.SubItems[9].ForeColor = Color.FromArgb(0, 230, 118);
-                else if (tb.Contains("눌림목")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 210, 60);
-                else if (tb.Contains("과매도")) lvi.SubItems[9].ForeColor = Color.FromArgb(0, 230, 118);
-                else if (tb.Contains("비중축소") || tb.Contains("보유불필요")) lvi.SubItems[9].ForeColor = Color.FromArgb(255, 90, 90);
+                if (tb.Contains("과열")) lvi.SubItems[8].ForeColor = Color.FromArgb(255, 75, 95);
+                else if (tb.Contains("골든")) lvi.SubItems[8].ForeColor = Color.FromArgb(0, 230, 118);
+                else if (tb.Contains("눌림목")) lvi.SubItems[8].ForeColor = Color.FromArgb(255, 210, 60);
+                else if (tb.Contains("과매도")) lvi.SubItems[8].ForeColor = Color.FromArgb(0, 230, 118);
+                else if (tb.Contains("비중축소") || tb.Contains("보유불필요")) lvi.SubItems[8].ForeColor = Color.FromArgb(255, 90, 90);
+
+                // 최종 액션 색상 (SubItem 9)
+                lvi.SubItems[9].ForeColor = verdict.ListBadgeColor;
+                lvi.SubItems[9].Font = BoldFont;
 
                 lvi.UseItemStyleForSubItems = false;
                 lv.Items.Add(lvi);

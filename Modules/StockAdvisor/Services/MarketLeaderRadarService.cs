@@ -42,6 +42,8 @@ namespace GateHelper.StockAdvisor.Services
         public decimal Ma20DisparityRate { get; set; } = 0m; // 20일선 이격도 (%)
         public decimal SupportPrice { get; set; } = 0m;
         public decimal RecommendedBuyPrice { get; set; } = 0m;
+        public decimal RecommendedTargetPrice { get; set; } = 0m;
+        public decimal TargetStopPrice { get; set; } = 0m;
         public int ChartScore { get; set; } = 0;
         public int SupplyFinanceScore { get; set; } = 0;
         public int RiskScore { get; set; } = 0;
@@ -213,6 +215,10 @@ namespace GateHelper.StockAdvisor.Services
                             item.ProjectedVolumeRatio = ind.ProjectedVolumeRatio;
                             item.Ma20 = ind.Ma20;
                             item.SupportPrice = ind.SupportPrice;
+                            item.RecommendedTargetPrice = ind.RecommendedTargetPrice > 0m ? ind.RecommendedTargetPrice : ind.ResistancePrice;
+                            item.TargetStopPrice = ind.TargetStopPrice > 0m
+                                ? ind.TargetStopPrice
+                                : (ind.SupportPrice > 0m ? Math.Round(ind.SupportPrice * 0.97m, 0) : 0m);
                             item.ChartScore = unified.ChartScore;
                             item.SupplyFinanceScore = unified.SupplyFinanceScore;
                             item.RiskScore = unified.RiskScore;

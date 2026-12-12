@@ -160,7 +160,7 @@ namespace GateHelper.StockAdvisor
                         : "미산출";
                     string holdTag = itm.IsWatchlist ? "관심" : "보유";
 
-                    lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.Grade}등급·{itm.FinalScore}점/{holdTag}]");
+                    lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.FinalScore}점/{holdTag}]");
                     lines.Add($"   • 현재가: {itm.CurrentPrice:N0}원 ({pickChgSign}{itm.ChangeRate:F2}%)");
                     lines.Add($"   • 매수추천가: {buyStr}");
                     lines.Add($"   • 이익목표가: {targetStr}");
@@ -200,7 +200,7 @@ namespace GateHelper.StockAdvisor
 
             return $"📊 [{matched.StockName} ({matched.StockCode})] (기준: {syncStamp})\n" +
                    $"• 현재가: {matched.CurrentPrice:N0}원 ({chgSign}{matched.ChangeRate:F2}%)\n" +
-                   $"• AI 등급: {matched.Grade}등급 ({matched.FinalScore}점) | 최종액션: [{verdict.BadgeText}]\n" +
+                   $"• 종합 점수: {matched.FinalScore}점 / 10점 | 최종액션: [{verdict.BadgeText}]\n" +
                    $"• 권고 매수가: {matched.RecommendedBuyPrice:N0}원\n" +
                    $"• 목표가: {tgt:N0}원 | 손절가: {stp:N0}원\n" +
                    $"• 14일 RSI: {matched.Rsi:F1} | 수급: {matched.MajorSupplyBadge}\n" +

@@ -166,7 +166,7 @@ namespace GateHelper.StockAdvisor
             _lvItems.Columns.Add("종목명 (체크)", 155);
             _lvItems.Columns.Add("현재가", 84, HorizontalAlignment.Right);
             _lvItems.Columns.Add("등락률", 72, HorizontalAlignment.Right);
-            _lvItems.Columns.Add("등급·점수", 78, HorizontalAlignment.Center);
+            _lvItems.Columns.Add("종합점수", 68, HorizontalAlignment.Center);
             _lvItems.Columns.Add("수급", 98, HorizontalAlignment.Center);
             _lvItems.Columns.Add(_isAddMode ? "AI 전략 타점" : "제외 사유", 320);
 

@@ -32,9 +32,7 @@ namespace GateHelper.StockAdvisor
         private Button _btnOption;
         private Button _btnAlertHistory; // 실시간 가격 도달 알림 기록 열기
         private static readonly List<StockAlertLogItem> _alertHistory = new List<StockAlertLogItem>();
-        private Button _btnEarningsRadar; // 실적 발표 D-Day 레이더
-        private string _earningsRadarButtonText = "실적발표";
-        private Button _btnMarketCloseReport; // 장마감 결산 & 포트폴리오 리뷰
+        private ToolStripMenuItem _mnuEarningsRadar; // 실적 발표 D-Day 레이더 (부가 도구 메뉴)
 
         private Timer _autoSyncTimer;
         private DateTime _lastAutoPriceSyncTime = DateTime.MinValue;
@@ -116,13 +114,13 @@ namespace GateHelper.StockAdvisor
         private bool _isDoubleClick = false;       // 더블클릭 시 체크박스 오동작 방지
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
-        // 리스트뷰 컬럼 정렬 상태
-        private int _sortColumn = 14;
+        // 리스트뷰 컬럼 정렬 상태 (12: 최종 액션 우선)
+        private int _sortColumn = 12;
         private SortOrder _sortOrder = SortOrder.Descending;
         private static readonly string[] OriginalColumnNames = new[]
         {
-            "종목명 (앱주문체크)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "AI 등급",
-            "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "종합점수", "타이밍 안전벨트", "최종 액션"
+            "종목명 (앱주문체크)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "종합점수",
+            "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
         };
         private GlobalMarketSnapshot _macroSnapshot;
 
@@ -1206,7 +1204,7 @@ namespace GateHelper.StockAdvisor
                     StockName = x.StockName,
                     CurrentPrice = x.CurrentPrice,
                     ChangeRate = x.ChangeRate,
-                    GradeScoreText = $"{x.Grade} · {x.FinalScore}점",
+                    GradeScoreText = $"{x.FinalScore}점",
                     SupplyBadge = x.SupplyBadge,
                     ReasonOrStrategy = x.PrimaryStrategyBadge,
                     TagObject = x
@@ -1282,7 +1280,7 @@ namespace GateHelper.StockAdvisor
                     StockName = x.StockName,
                     CurrentPrice = x.CurrentPrice,
                     ChangeRate = x.ChangeRate,
-                    GradeScoreText = $"{x.Grade} · {x.FinalScore}점",
+                    GradeScoreText = $"{x.FinalScore}점",
                     SupplyBadge = x.MajorSupplyBadge,
                     ReasonOrStrategy = reason,
                     TagObject = x
