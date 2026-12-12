@@ -62,7 +62,10 @@ namespace GateHelper.StockAdvisor
             _searchPopup.StockSelected += async (item) =>
             {
                 _txtSearch.Text = item.Name;
-                await ExecuteDiagnosisAsync(item.Code);
+                string fetchKey = item.IsForeign && !string.IsNullOrEmpty(item.ReutersCode)
+                    ? item.ReutersCode
+                    : item.Code;
+                await ExecuteDiagnosisAsync(fetchKey);
             };
             this.FormClosing += (s, e) =>
             {

@@ -213,7 +213,7 @@ namespace GateHelper.StockAdvisor.Services
                 if (!string.IsNullOrWhiteSpace(finJson))
                 {
                     var root = JObject.Parse(finJson);
-                    var rowList = root["financeInfo"]?["rowList"] as JArray;
+                    var rowList = (root["financeInfo"]?["rowList"] ?? root["rowList"]) as JArray;
                     if (rowList != null)
                     {
                         int currentYear = DateTime.Now.Year;
@@ -223,7 +223,7 @@ namespace GateHelper.StockAdvisor.Services
                             var cols = row["columns"] as JObject;
                             if (cols == null) continue;
 
-                            if (title.Contains("영업이익"))
+                            if (title.Contains("영업이익") || string.Equals(title, "EBIT", StringComparison.OrdinalIgnoreCase))
                             {
                                 int lossRun = 0;
                                 foreach (var prop in cols.Properties())
@@ -296,21 +296,25 @@ namespace GateHelper.StockAdvisor.Services
         {
             try
             {
-                using (var resp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{primaryReuters}/{endpoint}").ConfigureAwait(false))
-                {
-                    if (resp.IsSuccessStatusCode)
-                    {
-                        return await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                    }
-                }
-
+                var candidates = new List<string> { primaryReuters };
                 if (!cleanCode.Contains("."))
                 {
-                    using (var respN = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cleanCode}.N/{endpoint}").ConfigureAwait(false))
+                    candidates.Add(cleanCode);
+                    candidates.Add($"{cleanCode}.N");
+                    candidates.Add($"{cleanCode}.A");
+                }
+
+                foreach (var cand in candidates)
+                {
+                    using (var resp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cand}/{endpoint}").ConfigureAwait(false))
                     {
-                        if (respN.IsSuccessStatusCode)
+                        if (resp.IsSuccessStatusCode)
                         {
-                            return await respN.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (!string.IsNullOrWhiteSpace(body) && body.Length > 10)
+                            {
+                                return body;
+                            }
                         }
                     }
                 }
@@ -644,11 +648,26 @@ namespace GateHelper.StockAdvisor.Services
                     result.ConsensusDate = cDateStr;
                 }
 
-                // 1. 시가총액 (10,000억원 = 1조원 이상)
+                // 1. 시가총액 (국내 1조원 이상 / 미국 $1B(10억 USD) 이상)
                 string capRaw = integ.ContainsKey("시총") ? integ["시총"] : "-";
                 result.MarketCapText = capRaw;
                 bool capPassed = false;
-                if (capRaw.Contains("조"))
+                if (capRaw.Contains("USD"))
+                {
+                    if (capRaw.Contains("조"))
+                    {
+                        capPassed = true;
+                    }
+                    else if (capRaw.Contains("억"))
+                    {
+                        string numPart = capRaw.Replace("USD", "").Replace("억", "").Replace(",", "").Trim();
+                        if (decimal.TryParse(numPart, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal capEokUsd))
+                        {
+                            capPassed = (capEokUsd >= 10m); // 10억 USD ($1B) 이상
+                        }
+                    }
+                }
+                else if (capRaw.Contains("조"))
                 {
                     capPassed = true; // 1조 이상 무조건 통과
                 }
@@ -830,17 +849,39 @@ namespace GateHelper.StockAdvisor.Services
             try
             {
                 string json;
+                string basicJsonUs = null;
                 if (MarketFormatHelper.IsUsTicker(stockCode))
                 {
                     string clean = (stockCode ?? string.Empty).Trim().ToUpperInvariant();
                     string reuters = clean.Contains(".") ? clean : $"{clean}.O";
-                    json = await FetchUsApiWithFallbackAsync(reuters, clean, "integration").ConfigureAwait(false);
+                    var tInteg = FetchUsApiWithFallbackAsync(reuters, clean, "integration");
+                    var tBasic = FetchUsApiWithFallbackAsync(reuters, clean, "basic");
+                    await Task.WhenAll(tInteg, tBasic).ConfigureAwait(false);
+                    json = tInteg.Result;
+                    basicJsonUs = tBasic.Result;
                 }
                 else
                 {
                     string url = $"https://m.stock.naver.com/api/stock/{stockCode}/integration";
                     json = await _httpClient.GetStringAsync(url).ConfigureAwait(false);
                 }
+
+                // 미국 종목은 시총·PER·PBR·배당수익률이 basic의 stockItemTotalInfos에 존재
+                if (!string.IsNullOrWhiteSpace(basicJsonUs))
+                {
+                    var bRoot = JObject.Parse(basicJsonUs);
+                    var bInfos = bRoot["stockItemTotalInfos"] as JArray;
+                    if (bInfos != null)
+                    {
+                        foreach (var item in bInfos)
+                        {
+                            string k = item["key"]?.ToString() ?? string.Empty;
+                            string v = item["value"]?.ToString() ?? string.Empty;
+                            if (!string.IsNullOrEmpty(k)) dict[k] = v;
+                        }
+                    }
+                }
+
                 if (string.IsNullOrWhiteSpace(json)) return dict;
                 var root = JObject.Parse(json);
                 var totalInfos = root["totalInfos"] as JArray;
@@ -888,7 +929,7 @@ namespace GateHelper.StockAdvisor.Services
                 }
                 if (string.IsNullOrWhiteSpace(json)) return dict;
                 var root = JObject.Parse(json);
-                var rowList = root["financeInfo"]?["rowList"] as JArray;
+                var rowList = (root["financeInfo"]?["rowList"] ?? root["rowList"]) as JArray;
                 if (rowList == null) return dict;
 
                 foreach (var row in rowList)
@@ -908,6 +949,26 @@ namespace GateHelper.StockAdvisor.Services
                         }
                     }
                     dict[title] = latestVal;
+                }
+
+                // 미국 종목(finance/annual)은 '영업이익률'·'ROE' 행 대신 매출액·EBIT·PER·PBR·ROA를 제공하므로 정밀 파생 산출
+                if (!dict.ContainsKey("영업이익률") &&
+                    dict.TryGetValue("매출액", out decimal rev) && rev > 0m &&
+                    dict.TryGetValue("EBIT", out decimal ebit))
+                {
+                    dict["영업이익률"] = Math.Round(ebit / rev * 100m, 2);
+                }
+                if (!dict.ContainsKey("ROE"))
+                {
+                    if (dict.TryGetValue("PER", out decimal perVal) && perVal > 0m &&
+                        dict.TryGetValue("PBR", out decimal pbrVal) && pbrVal > 0m)
+                    {
+                        dict["ROE"] = Math.Round((pbrVal / perVal) * 100m, 2); // ROE = PBR / PER
+                    }
+                    else if (dict.TryGetValue("ROA", out decimal roaVal) && roaVal != 0m)
+                    {
+                        dict["ROE"] = roaVal;
+                    }
                 }
             }
             catch { }

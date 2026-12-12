@@ -497,22 +497,33 @@ namespace GateHelper.StockAdvisor.Services
                 : $"https://m.stock.naver.com/api/stock/{cleanCode}/price?pageSize=60&page=1";
 
             string json = null;
-            using (var response = await _httpClient.GetAsync(url).ConfigureAwait(false))
+            if (isOverseas && !cleanCode.Contains("."))
             {
-                if (response.IsSuccessStatusCode)
+                // 나스닥(.O) -> NYSE/AMEX 무접미사(KO, SPY 등) -> .N -> .A 순으로 폴백 조회
+                string[] candidates = new[] { $"{cleanCode}.O", cleanCode, $"{cleanCode}.N", $"{cleanCode}.A" };
+                foreach (var cand in candidates)
                 {
-                    json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    using (var resp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cand}/price?pageSize=60&page=1").ConfigureAwait(false))
+                    {
+                        if (resp.IsSuccessStatusCode)
+                        {
+                            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            if (!string.IsNullOrWhiteSpace(body) && body.Length > 10)
+                            {
+                                json = body;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
-
-            if (json == null && isOverseas && !cleanCode.Contains("."))
+            else
             {
-                // .O 실패 시 .N 시도
-                using (var fallbackResp = await _httpClient.GetAsync($"https://api.stock.naver.com/stock/{cleanCode}.N/price?pageSize=60&page=1").ConfigureAwait(false))
+                using (var response = await _httpClient.GetAsync(url).ConfigureAwait(false))
                 {
-                    if (fallbackResp.IsSuccessStatusCode)
+                    if (response.IsSuccessStatusCode)
                     {
-                        json = await fallbackResp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                        json = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
                     }
                 }
             }

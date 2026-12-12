@@ -164,6 +164,10 @@ namespace GateHelper.StockAdvisor.Services
             foreach (var p in presets)
             {
                 DateTime dt = new DateTime(currentYear, p.Month, p.Day);
+                if (isUs && (dt - DateTime.Today).Days < -30)
+                {
+                    dt = new DateTime(currentYear + 1, p.Month, p.Day);
+                }
                 var item = new EarningsScheduleItem
                 {
                     StockCode = p.Code,

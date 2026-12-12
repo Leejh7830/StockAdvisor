@@ -204,10 +204,15 @@ namespace GateHelper.StockAdvisor.Services
             }
 
             // 2. 종목명 또는 해외 티커(또는 위 직통 조회가 실패한 경우): 네이버 지능형 검색 시도
-            var searchResults = await SearchStockAsync(raw).ConfigureAwait(false);
+            MarketRegion? preferred = MarketFormatHelper.IsUsTicker(raw)
+                ? MarketRegion.US
+                : (MarketFormatHelper.ActiveMarket == MarketRegion.US ? MarketRegion.US : (MarketRegion?)null);
+            var searchResults = await SearchStockAsync(raw, preferred).ConfigureAwait(false);
             if (searchResults.Count > 0)
             {
-                var matched = searchResults[0]; // 가장 정확한 첫 번째 매칭
+                // 미국 티커 직입력 시 코드가 정확히 일치하는 해외 종목 최우선 선택
+                var matched = searchResults.Find(x => x.IsForeign && string.Equals(x.Code, raw, StringComparison.OrdinalIgnoreCase))
+                              ?? searchResults[0];
 
                 if (matched.IsForeign)
                 {
