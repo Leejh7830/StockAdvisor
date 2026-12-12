@@ -406,7 +406,7 @@ namespace GateHelper.StockAdvisor
                 {
                     if (topPick != null)
                     {
-                        _lblFinalVerdict.Text = $"【 오늘의 알짜 탑픽 추천 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
+                        _lblFinalVerdict.Text = $"【 오늘의 핵심 매수추천 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
                         _lblFinalVerdict.BackColor = Color.FromArgb(18, 48, 32);
                         _lblFinalVerdict.ForeColor = Color.FromArgb(100, 255, 180);
                     }

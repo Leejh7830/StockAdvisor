@@ -212,7 +212,7 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(14)
             };
 
-            _btnScoreHelp = CreateButton("❓ 4대 진단 점수 및 등급 산출 기준 열기", Color.FromArgb(20, 45, 65), Color.FromArgb(0, 216, 255), Color.FromArgb(220, 245, 255));
+            _btnScoreHelp = CreateButton("❓ 4대 진단 종합점수 산출 기준 열기", Color.FromArgb(20, 45, 65), Color.FromArgb(0, 216, 255), Color.FromArgb(220, 245, 255));
             _btnScoreHelp.Location = new Point(16, 30);
             _btnScoreHelp.Size = new Size(310, 36);
             _btnScoreHelp.Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold);

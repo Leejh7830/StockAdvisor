@@ -59,13 +59,46 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static DateTime UsNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, UsEasternTimeZone);
 
+        // KRX 음력·대체공휴일 목록 (2025~2028) — 고정 공휴일(1/1, 3/1, 5/1, 5/5, 6/6, 8/15, 10/3, 10/9, 12/25, 12/31)은 자동 판별
+        private static readonly System.Collections.Generic.HashSet<string> KrxVariableHolidays = new System.Collections.Generic.HashSet<string>
+        {
+            // 2025
+            "2025-01-27", "2025-01-28", "2025-01-29", "2025-01-30", "2025-03-03", "2025-05-06", "2025-06-03",
+            "2025-10-06", "2025-10-07", "2025-10-08",
+            // 2026
+            "2026-02-16", "2026-02-17", "2026-02-18", "2026-03-02", "2026-05-25", "2026-06-03",
+            "2026-08-17", "2026-09-24", "2026-09-25", "2026-10-05",
+            // 2027
+            "2027-02-08", "2027-02-09", "2027-05-13", "2027-08-16", "2027-09-14", "2027-09-15", "2027-09-16",
+            "2027-10-04", "2027-10-11", "2027-12-27",
+            // 2028
+            "2028-01-26", "2028-01-27", "2028-01-28", "2028-05-02", "2028-10-02", "2028-10-04"
+        };
+
         /// <summary>
-        /// KRX 정규장 개장 시간 여부 (한국 표준시 평일 09:00 ~ 15:30).
+        /// KRX 공식 휴장일(법정 공휴일·근로자의날·연말 휴장일) 여부 (KST 날짜 기준)
+        /// </summary>
+        public static bool IsKrxHoliday(DateTime kstDate)
+        {
+            int m = kstDate.Month;
+            int d = kstDate.Day;
+            if ((m == 1 && d == 1) || (m == 3 && d == 1) || (m == 5 && d == 1) || (m == 5 && d == 5) ||
+                (m == 6 && d == 6) || (m == 8 && d == 15) || (m == 10 && d == 3) || (m == 10 && d == 9) ||
+                (m == 12 && d == 25) || (m == 12 && d == 31))
+            {
+                return true;
+            }
+            return KrxVariableHolidays.Contains(kstDate.ToString("yyyy-MM-dd"));
+        }
+
+        /// <summary>
+        /// KRX 정규장 개장 시간 여부 (한국 표준시 평일 09:00 ~ 15:30, 법정 공휴일·휴장일 제외).
         /// </summary>
         public static bool IsKrxRegularMarketHours()
         {
             DateTime kst = KstNow;
             if (kst.DayOfWeek == DayOfWeek.Saturday || kst.DayOfWeek == DayOfWeek.Sunday) return false;
+            if (IsKrxHoliday(kst)) return false;
             var t = kst.TimeOfDay;
             return t >= TimeSpan.FromHours(9) && t <= TimeSpan.FromMinutes(15 * 60 + 30);
         }

@@ -938,6 +938,36 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void ConvertSelectedWatchlistToHolding()
+        {
+            if (_lvStocks.SelectedItems.Count == 0)
+            {
+                ToastNotification.Show("보유 전환할 관심 종목을 먼저 선택해주세요.", "선택 필요", ToastIcon.Warning);
+                return;
+            }
+            var item = _lvStocks.SelectedItems[0].Tag as StockHoldingItem;
+            if (item == null || !item.IsWatchlist) return;
+
+            using (var dlg = new StockItemDialog(item, forceConvertToHolding: true))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK && item.Quantity > 0)
+                {
+                    if (string.IsNullOrWhiteSpace(item.EntryStrategy))
+                    {
+                        item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
+                    }
+                    SavePortfolio();
+                    UpdateUi();
+                    _ = RefreshPricesAsync();
+                    ToastNotification.Show(
+                        $"[{item.StockName}] 보유 전환 완료 ({item.Quantity:N0}주 · 평단 {MarketFormatHelper.FormatPrice(item.BuyPrice, _activeMarket)})",
+                        "🛒 매수 완료",
+                        ToastIcon.Success,
+                        autoCloseMs: 3000);
+                }
+            }
+        }
+
         private void EditSelectedStock()
         {
             if (_lvStocks.SelectedItems.Count == 0)

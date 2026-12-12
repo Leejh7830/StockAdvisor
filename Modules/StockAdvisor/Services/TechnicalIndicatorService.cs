@@ -186,7 +186,8 @@ namespace GateHelper.StockAdvisor.Services
                             DateTime now = StockVerdictHelper.KstNow;
                             if (candles[0].Date.Date == now.Date &&
                                 now.DayOfWeek != DayOfWeek.Saturday &&
-                                now.DayOfWeek != DayOfWeek.Sunday)
+                                now.DayOfWeek != DayOfWeek.Sunday &&
+                                !StockVerdictHelper.IsKrxHoliday(now))
                             {
                                 var t = now.TimeOfDay;
                                 if (t >= TimeSpan.FromHours(9) && t < TimeSpan.FromMinutes(15 * 60 + 30))

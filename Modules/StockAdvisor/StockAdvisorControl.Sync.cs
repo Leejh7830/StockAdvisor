@@ -584,6 +584,7 @@ namespace GateHelper.StockAdvisor
                 {
                     DateTime kstNow = StockVerdictHelper.KstNow;
                     if (kstNow.DayOfWeek != DayOfWeek.Saturday && kstNow.DayOfWeek != DayOfWeek.Sunday &&
+                        !StockVerdictHelper.IsKrxHoliday(kstNow) &&
                         kstNow.Hour == 9 && kstNow.Minute <= 1 && !_hasTriggeredMarketOpenSync)
                     {
                         _hasTriggeredMarketOpenSync = true;
@@ -684,7 +685,7 @@ namespace GateHelper.StockAdvisor
                                         string reEntryMsg =
                                             $"🟢 [하락장 진정 — 분할 재진입 시그널]\n" +
                                             $"• 시장 체온이 공포(34.5℃ 미만)에서 {res.Temperature:F1}℃로 회복되었습니다.\n" +
-                                            $"• 보유 현금의 20~30%부터 우량주(A·B등급 눌림목) 단계적 분할 재진입을 검토하세요.";
+                                            $"• 보유 현금의 20~30%부터 우량주(6점↑ 눌림목) 단계적 분할 재진입을 검토하세요.";
 
                                         ToastNotification.Show(reEntryMsg, "하락장 진정 · 재진입 시그널", ToastIcon.Success);
 

@@ -32,14 +32,17 @@ namespace GateHelper.StockAdvisor
 
         public StockHoldingItem Item { get; private set; }
 
-        public StockItemDialog(StockHoldingItem existingItem = null)
+        public StockItemDialog(StockHoldingItem existingItem = null, bool forceConvertToHolding = false)
         {
             _dialogMarket = existingItem != null
                 ? MarketFormatHelper.DetectMarket(existingItem.StockCode)
                 : MarketFormatHelper.ActiveMarket;
 
             string marketLabel = _dialogMarket == MarketRegion.US ? " [미국 US]" : "";
-            this.Text = (existingItem == null ? "📌 보유 / 관심 종목 등록" : "✏️ 종목 정보 수정") + marketLabel;
+            string baseTitle = existingItem == null
+                ? "📌 보유 / 관심 종목 등록"
+                : (forceConvertToHolding ? "🛒 관심종목 매수 완료 (보유 전환)" : "✏️ 종목 정보 수정");
+            this.Text = baseTitle + marketLabel;
             this.Size = new Size(540, 560);
             this.StartPosition = FormStartPosition.CenterParent;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -65,7 +68,21 @@ namespace GateHelper.StockAdvisor
                 _verifiedCurrentPrice = existingItem.CurrentPrice;
                 _isPriceVerified = true;
 
-                if (existingItem.IsWatchlist)
+                if (forceConvertToHolding)
+                {
+                    rdoHolding.Checked = true;
+                    numQuantity.Value = Math.Max(1, existingItem.Quantity);
+                    decimal defaultBuy = existingItem.CurrentPrice > 0m
+                        ? (_dialogMarket == MarketRegion.US ? Math.Round(existingItem.CurrentPrice, 2) : Math.Round(existingItem.CurrentPrice, 0))
+                        : existingItem.BuyPrice;
+                    numBuyPrice.Value = Math.Max(0, Math.Min(numBuyPrice.Maximum, defaultBuy));
+                    this.Shown += (s, e) =>
+                    {
+                        numQuantity.Focus();
+                        numQuantity.Select(0, numQuantity.Text.Length);
+                    };
+                }
+                else if (existingItem.IsWatchlist)
                 {
                     rdoWatchlist.Checked = true;
                 }
