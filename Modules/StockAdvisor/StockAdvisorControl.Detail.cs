@@ -292,8 +292,8 @@ namespace GateHelper.StockAdvisor
                 UpdateDetailPanel(null);
             }
 
-            // 5. 오늘의 AI 알짜 추천주 (0~3개) 배너 실시간 갱신
-            UpdateTopPickBanner();
+            // 5. 미등록 매수추천 종목 탐색 시 [일괄관리] 버튼 1회 점멸 알림 갱신 (3분 캐시·단일비행)
+            _ = RefreshBulkManageBlinkAsync();
         }
 
         public void SetFilterMode(StockFilterMode mode)

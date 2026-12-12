@@ -122,10 +122,6 @@
       <DependentUpon>StockAdvisorControl.cs</DependentUpon>
       <SubType>UserControl</SubType>
     </Compile>
-    <Compile Include="Modules\StockAdvisor\StockAdvisorControl.TopPickBanner.cs">
-      <DependentUpon>StockAdvisorControl.cs</DependentUpon>
-      <SubType>UserControl</SubType>
-    </Compile>
     <EmbeddedResource Include="Modules\StockAdvisor\Resources\stock_master.json" />
   </ItemGroup>
 </Project>

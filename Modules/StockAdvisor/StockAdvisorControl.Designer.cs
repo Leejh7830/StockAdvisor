@@ -15,8 +15,8 @@ namespace GateHelper.StockAdvisor
                 _kbSyncTimer?.Dispose();
                 _telegramPollTimer?.Stop();
                 _telegramPollTimer?.Dispose();
-                _topPickBlinkTimer?.Stop();
-                _topPickBlinkTimer?.Dispose();
+                _bulkManageBlinkTimer?.Stop();
+                _bulkManageBlinkTimer?.Dispose();
                 if (components != null)
                 {
                     components.Dispose();

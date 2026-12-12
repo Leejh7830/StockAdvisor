@@ -52,6 +52,11 @@ namespace GateHelper.StockAdvisor
         private Button _btnBulkManage;
         private ToolStripDropDown _bulkManageDropDown;
         private bool _isBulkAddingLeaders = false;
+        private Timer _bulkManageBlinkTimer;
+        private bool _bulkBlinkToggleState = false;
+        private bool _isRefreshingBulkBlink = false;
+        private string _lastUnownedBuySignature = string.Empty;
+        private string _acknowledgedUnownedBuySignature = string.Empty;
         private Label _lblFilterSummary;
         private StockFilterMode _filterMode = StockFilterMode.All;
         private ListView _lvStocks;
@@ -993,6 +998,147 @@ namespace GateHelper.StockAdvisor
                 dlg.ShowDialog(this);
             }
             UpdateUi();
+        }
+
+        private void InitBulkManageBlinkTimer()
+        {
+            if (_bulkManageBlinkTimer != null) return;
+            _bulkManageBlinkTimer = new Timer { Interval = 650 };
+            _bulkManageBlinkTimer.Tick += (s, e) =>
+            {
+                if (_btnBulkManage == null || _btnBulkManage.IsDisposed || !_btnBulkManage.Enabled)
+                {
+                    _bulkManageBlinkTimer.Stop();
+                    return;
+                }
+
+                bool hasUnseen = !string.IsNullOrEmpty(_lastUnownedBuySignature) &&
+                                 !string.Equals(_lastUnownedBuySignature, _acknowledgedUnownedBuySignature, StringComparison.OrdinalIgnoreCase);
+                if (!hasUnseen)
+                {
+                    _bulkManageBlinkTimer.Stop();
+                    ResetBulkManageButtonAppearance();
+                    return;
+                }
+
+                _bulkBlinkToggleState = !_bulkBlinkToggleState;
+                if (_bulkBlinkToggleState)
+                {
+                    _btnBulkManage.BackColor = Color.FromArgb(0, 180, 125);
+                    _btnBulkManage.ForeColor = Color.FromArgb(10, 18, 24);
+                    _btnBulkManage.FlatAppearance.BorderColor = Color.FromArgb(0, 245, 160);
+                }
+                else
+                {
+                    _btnBulkManage.BackColor = Color.FromArgb(20, 68, 92);
+                    _btnBulkManage.ForeColor = Color.FromArgb(180, 245, 255);
+                    _btnBulkManage.FlatAppearance.BorderColor = Color.FromArgb(0, 216, 255);
+                }
+            };
+            this.Disposed += (s, e) => { _bulkManageBlinkTimer?.Stop(); _bulkManageBlinkTimer?.Dispose(); };
+            _ = RefreshBulkManageBlinkAsync();
+        }
+
+        private async Task RefreshBulkManageBlinkAsync()
+        {
+            if (_isRefreshingBulkBlink || _portfolio == null) return;
+            _isRefreshingBulkBlink = true;
+            try
+            {
+                var leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false).ConfigureAwait(false);
+                if (leaders == null || leaders.Count == 0 || this.IsDisposed || !this.IsHandleCreated) return;
+
+                this.BeginInvoke(new Action(() => UpdateBulkManageBlinkFromLeaders(leaders)));
+            }
+            catch { }
+            finally
+            {
+                _isRefreshingBulkBlink = false;
+            }
+        }
+
+        private void ResetBulkManageButtonAppearance()
+        {
+            if (_btnBulkManage == null || _btnBulkManage.IsDisposed) return;
+            _btnBulkManage.BackColor = Color.FromArgb(24, 34, 52);
+            _btnBulkManage.ForeColor = Color.FromArgb(145, 220, 255);
+            _btnBulkManage.FlatAppearance.BorderColor = Color.FromArgb(65, 115, 170);
+            if (_btnBulkManage.Enabled)
+            {
+                _btnBulkManage.Text = "⚙ 일괄관리 ▾";
+            }
+        }
+
+        private void AcknowledgeBulkManageBlink()
+        {
+            _acknowledgedUnownedBuySignature = _lastUnownedBuySignature;
+            _bulkManageBlinkTimer?.Stop();
+            ResetBulkManageButtonAppearance();
+        }
+
+        /// <summary>
+        /// 주도주 레이더 스캔 결과 중 내 목록에 미등록된 매수추천 종목이 포착되면
+        /// [⚙ 일괄관리 ▾] 버튼을 1회 점멸 알림 (클릭 시 즉시 해제, 신규 종목 포착 시에만 재점멸)
+        /// </summary>
+        private void UpdateBulkManageBlinkFromLeaders(List<MarketLeaderItem> leaders)
+        {
+            if (_portfolio == null || _btnBulkManage == null || _btnBulkManage.IsDisposed || leaders == null) return;
+
+            bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
+            bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
+            decimal maxPriceMan = 0m;
+            if (useMaxPrice)
+            {
+                decimal.TryParse((MarketLeaderRadarDialog.SavedMaxPriceManText ?? string.Empty).Trim(), out maxPriceMan);
+            }
+
+            var existingCodes = new HashSet<string>(
+                _portfolio.Items.Select(x => (x.StockCode ?? string.Empty).Trim().TrimStart('0')),
+                StringComparer.OrdinalIgnoreCase);
+
+            IEnumerable<MarketLeaderItem> q = leaders;
+            if (excludeEtf) q = q.Where(x => !x.IsEtf);
+            if (useMaxPrice && maxPriceMan > 0m)
+            {
+                decimal maxWon = maxPriceMan * 10000m;
+                q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxWon);
+            }
+
+            var unownedCodes = q.Where(x =>
+                    x.IsScanned &&
+                    !string.IsNullOrWhiteSpace(x.StockCode) &&
+                    !existingCodes.Contains(x.StockCode.Trim().TrimStart('0')) &&
+                    !x.HasCriticalLandmine &&
+                    x.CanBuy &&
+                    x.ChangeRate > StockVerdictHelper.PlungeThresholdPercent &&
+                    (x.Grade == PositionGrade.A || x.Grade == PositionGrade.B))
+                .Select(x => x.StockCode.Trim().TrimStart('0'))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (unownedCodes.Count == 0)
+            {
+                _lastUnownedBuySignature = string.Empty;
+                _bulkManageBlinkTimer?.Stop();
+                ResetBulkManageButtonAppearance();
+                return;
+            }
+
+            string currentSig = string.Join(",", unownedCodes);
+            _lastUnownedBuySignature = currentSig;
+
+            bool hasUnseen = !string.Equals(currentSig, _acknowledgedUnownedBuySignature, StringComparison.OrdinalIgnoreCase);
+            if (hasUnseen && _btnBulkManage.Enabled)
+            {
+                _btnBulkManage.Text = $"⚙ 일괄관리 +{unownedCodes.Count} ▾";
+                _bulkManageBlinkTimer?.Start();
+            }
+            else
+            {
+                _bulkManageBlinkTimer?.Stop();
+                ResetBulkManageButtonAppearance();
+            }
         }
 
         private async Task BulkAddRecommendedLeadersAsync()

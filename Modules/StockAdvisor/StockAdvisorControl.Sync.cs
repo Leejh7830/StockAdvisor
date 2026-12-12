@@ -969,6 +969,11 @@ namespace GateHelper.StockAdvisor
                 var leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false).ConfigureAwait(false);
                 if (leaders == null || leaders.Count == 0) return;
 
+                if (this.IsHandleCreated && !this.IsDisposed)
+                {
+                    this.BeginInvoke(new Action(() => UpdateBulkManageBlinkFromLeaders(leaders)));
+                }
+
                 int newAlertCount = 0;
 
                 foreach (var leader in leaders)

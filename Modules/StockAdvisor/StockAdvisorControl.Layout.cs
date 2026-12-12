@@ -544,6 +544,7 @@ namespace GateHelper.StockAdvisor
             _btnBulkManage.FlatAppearance.BorderColor = Color.FromArgb(65, 115, 170);
             _btnBulkManage.FlatAppearance.MouseOverBackColor = Color.FromArgb(34, 48, 72);
             InitializeBulkManageDropDown();
+            InitBulkManageBlinkTimer();
 
             flpFilter.Controls.Add(_btnFilterAll);
             flpFilter.Controls.Add(_btnFilterHolding);
@@ -566,15 +567,11 @@ namespace GateHelper.StockAdvisor
             _pnlListFilter.Controls.Add(_lblFilterSummary);
             _pnlListFilter.Controls.Add(flpFilter);
 
-            InitTopPickBanner();
-
             _splitMain.Panel1.Controls.Add(_lvStocks);
             _splitMain.Panel1.Controls.Add(_pnlListFilter);
-            _splitMain.Panel1.Controls.Add(_pnlTopPickBanner);
 
-            // WinForms DockStyle.Top 인터락: SendToBack()이 가장 바깥쪽(화면 최상단)에 배치됨
-            _pnlTopPickBanner.SendToBack();
-            _pnlListFilter.BringToFront();
+            // WinForms DockStyle.Top 인터락: 필터바를 상단에 고정하고 리스트뷰를 Fill 영역으로 배치
+            _pnlListFilter.SendToBack();
             _lvStocks.BringToFront();
 
             // 우측: 선택 종목 AI 상세 진단 카드 (440px 와이드 레이아웃)
@@ -968,6 +965,9 @@ namespace GateHelper.StockAdvisor
 
             _btnBulkManage.Click += (s, e) =>
             {
+                // 일괄관리 버튼 클릭 시 미등록 매수추천 점멸 알림 즉시 해제 (1회 알림)
+                AcknowledgeBulkManageBlink();
+
                 // 열린 상태에서 버튼 재클릭 시 AutoClose 직후 다시 열리는 현상 방지 (정확한 열기/닫기 토글)
                 if (_bulkManageDropDown.Visible)
                 {
