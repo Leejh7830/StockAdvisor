@@ -22,9 +22,19 @@ namespace GateHelper.StockAdvisor
                 if (_portfolio == null || !_portfolio.EnableMobilePushAlert) return;
                 if (string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) || string.IsNullOrWhiteSpace(_portfolio.TelegramChatId)) return;
 
-                // KST 심야 시간대(22:00 ~ 06:59 KST)에만 20초 주기로 완화 (해외 시차와 무관하게 한국 장중 5초 빠른 응답 유지)
-                int hour = StockVerdictHelper.KstNow.Hour;
-                int targetInterval = (hour >= 7 && hour < 22) ? 5000 : 20000;
+                // 활성 시장별 활동 시간대 5초 빠른 응답 / 심야 20초 절전 (KR: KST 07~21시, US: ET 08~19시)
+                int activeHour = _activeMarket == MarketRegion.US
+                    ? StockVerdictHelper.UsNow.Hour
+                    : StockVerdictHelper.KstNow.Hour;
+                bool isFastWindow = _activeMarket == MarketRegion.US
+                    ? (activeHour >= 8 && activeHour < 20)
+                    : (activeHour >= 7 && activeHour < 22);
+                if (!isFastWindow && _portfolio.EnableAutoMarketSwitchForAlerts &&
+                    (StockVerdictHelper.IsKrxRegularMarketHours() || StockVerdictHelper.IsUsRegularMarketHours()))
+                {
+                    isFastWindow = true;
+                }
+                int targetInterval = isFastWindow ? 5000 : 20000;
                 if (_telegramPollTimer != null && _telegramPollTimer.Interval != targetInterval)
                 {
                     _telegramPollTimer.Interval = targetInterval;
@@ -87,9 +97,21 @@ namespace GateHelper.StockAdvisor
                        "• 종목명 (예: LG전자) : 해당 종목 실시간 시세·AI타점·링크 조회";
             }
 
+            // 자동 전환 옵션이 켜져 있으면 현재 개장 중인 시장(KR/US)으로 자동 전환 후 조회
+            try
+            {
+                if (this.IsHandleCreated && !this.IsDisposed)
+                {
+                    if (this.InvokeRequired) this.Invoke(new Action(() => TryAutoSwitchToOpenMarket()));
+                    else TryAutoSwitchToOpenMarket();
+                }
+            }
+            catch { }
+
             var snapshot = CapturePortfolioSnapshotSafe();
             var itemsSnapshot = snapshot.Items;
             string syncStamp = snapshot.SyncTimeText;
+            string mktTag = _activeMarket == MarketRegion.US ? "[US]" : "[KR]";
 
             if (cmd == "/잔고" || cmd == "잔고")
             {
@@ -102,7 +124,7 @@ namespace GateHelper.StockAdvisor
 
                 var lines = new List<string>
                 {
-                    $"💼 [내 계좌 실시간 잔고 브리핑] (기준: {syncStamp})",
+                    $"💼 {mktTag} [내 계좌 실시간 잔고 브리핑] (기준: {syncStamp})",
                     $"• 총 자산: {MarketFormatHelper.Fmt((totalEval + cash))} (예수금: {MarketFormatHelper.Fmt(cash)})",
                     $"• 주식 평가: {MarketFormatHelper.Fmt(totalEval)}",
                     $"• 평가 손익: {MarketFormatHelper.FmtSigned(totalPnl)} ({totalRate:+0.00;-0.00}%)",
@@ -130,12 +152,12 @@ namespace GateHelper.StockAdvisor
 
                 if (picks.Count == 0)
                 {
-                    return $"🟢 [매수추천 종목 현황] (기준: {syncStamp})\n현재 등록된 종목 중 즉시 매수추천 타점에 진입한 종목이 없습니다.";
+                    return $"🟢 {mktTag} [매수추천 종목 현황] (기준: {syncStamp})\n현재 등록된 종목 중 즉시 매수추천 타점에 진입한 종목이 없습니다.";
                 }
 
                 var lines = new List<string>
                 {
-                    $"🟢 [현재 매수추천 종목 ({picks.Count}건)] (기준: {syncStamp})",
+                    $"🟢 {mktTag} [현재 매수추천 종목 ({picks.Count}건)] (기준: {syncStamp})",
                     "────────────────────"
                 };
 
@@ -177,7 +199,7 @@ namespace GateHelper.StockAdvisor
 
             if (cmd == "/체온" || cmd == "체온" || cmd == "/시장" || cmd == "시장")
             {
-                return $"🌡️ [실시간 시장 체온] (기준: {syncStamp})\n• 현재 상태: {snapshot.MarketThermo}\n• 등록 종목: 보유 {itemsSnapshot.Count(x => !x.IsWatchlist)}개 / 관심 {itemsSnapshot.Count(x => x.IsWatchlist)}개";
+                return $"🌡️ {mktTag} [실시간 시장 체온] (기준: {syncStamp})\n• 현재 상태: {snapshot.MarketThermo}\n• 등록 종목: 보유 {itemsSnapshot.Count(x => !x.IsWatchlist)}개 / 관심 {itemsSnapshot.Count(x => x.IsWatchlist)}개";
             }
 
             // 종목명 또는 종목코드 검색
@@ -196,9 +218,9 @@ namespace GateHelper.StockAdvisor
             string chgSign = matched.ChangeRate >= 0 ? "+" : "";
             decimal tgt = matched.RecommendedTargetPrice > 0 ? matched.RecommendedTargetPrice : matched.ResistancePrice;
             decimal stp = matched.TargetStopPrice > 0 ? matched.TargetStopPrice : (matched.SupportPrice > 0 ? matched.SupportPrice * 0.97m : 0m);
-            string link = MobilePushAlertService.BuildNaverMobileUrl(matched.StockCode);
+            string link = MobilePushAlertService.BuildNaverMobileUrl(matched.StockCode, matched.ReutersCode);
 
-            return $"📊 [{matched.StockName} ({matched.StockCode})] (기준: {syncStamp})\n" +
+            return $"📊 {mktTag} [{matched.StockName} ({matched.StockCode})] (기준: {syncStamp})\n" +
                    $"• 현재가: {MarketFormatHelper.Fmt(matched.CurrentPrice)} ({chgSign}{matched.ChangeRate:F2}%)\n" +
                    $"• 종합 점수: {matched.FinalScore}점 / 10점 | 최종액션: [{verdict.BadgeText}]\n" +
                    $"• 권고 매수가: {MarketFormatHelper.Fmt(matched.RecommendedBuyPrice)}\n" +

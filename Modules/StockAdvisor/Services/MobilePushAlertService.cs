@@ -121,10 +121,16 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
-        public static string BuildNaverMobileUrl(string stockCode)
+        public static string BuildNaverMobileUrl(string stockCode, string reutersCode = null)
         {
             if (string.IsNullOrWhiteSpace(stockCode)) return string.Empty;
-            string clean = stockCode.Trim().PadLeft(6, '0');
+            string raw = stockCode.Trim();
+            if (MarketFormatHelper.IsUsTicker(raw) || !string.IsNullOrWhiteSpace(reutersCode))
+            {
+                string worldKey = !string.IsNullOrWhiteSpace(reutersCode) ? reutersCode.Trim() : raw.ToUpperInvariant();
+                return $"https://m.stock.naver.com/worldstock/stock/{worldKey}/total";
+            }
+            string clean = raw.PadLeft(6, '0');
             return $"https://m.stock.naver.com/domestic/stock/{clean}/total";
         }
 
@@ -137,9 +143,13 @@ namespace GateHelper.StockAdvisor.Services
 
             try
             {
-                string badge = GetAlertLabel(alertItem.AlertType);
+                string mktPrefix = (portfolio.Market == MarketRegion.US || MarketFormatHelper.IsUsTicker(alertItem.StockCode)) ? "[US] " : "[KR] ";
+                string badge = mktPrefix + GetAlertLabel(alertItem.AlertType);
                 string sign = alertItem.ChangeRate >= 0 ? "+" : "";
-                string link = BuildNaverMobileUrl(alertItem.StockCode);
+                var matchedItem = portfolio.Items?.Find(x =>
+                    !string.IsNullOrWhiteSpace(x.StockCode) &&
+                    x.StockCode.TrimStart('0').Equals((alertItem.StockCode ?? string.Empty).TrimStart('0'), StringComparison.OrdinalIgnoreCase));
+                string link = BuildNaverMobileUrl(alertItem.StockCode, matchedItem?.ReutersCode);
                 string linkLine = !string.IsNullOrEmpty(link) ? $"\n👉 네이버 증권: {link}" : "";
                 string tradePlanLines = BuildTradePlanLines(portfolio, alertItem);
 

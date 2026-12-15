@@ -536,6 +536,8 @@ namespace GateHelper.StockAdvisor
             // [초절전 백그라운드 감시 모드] 메인 창이 최소화/트레이 상태일 때 (활성 마켓 정규장 시간에만 감시 — 비정규장/휴장 시 API 호출 0건)
             if (isMinimizedOrHidden && anyAlertEnabled)
             {
+                // 옵션 활성화 시 현재 개장 중인 시장(KR/US)으로 자동 전환하여 탭 변경 없이 24시간 대응
+                TryAutoSwitchToOpenMarket();
                 if (!IsRegularMarketHours()) return;
                 int intervalMin = Math.Max(1, _portfolio.PriceSyncIntervalMinutes);
                 if (_lastAutoPriceSyncTime == DateTime.MinValue || now - _lastAutoPriceSyncTime >= TimeSpan.FromMinutes(intervalMin))

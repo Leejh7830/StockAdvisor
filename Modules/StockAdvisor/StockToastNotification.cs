@@ -32,10 +32,13 @@ namespace GateHelper.StockAdvisor
         private static readonly SolidBrush BrushStop = new SolidBrush(Color.FromArgb(255, 75, 85));
         private static readonly SolidBrush BrushNear = new SolidBrush(Color.FromArgb(255, 193, 7));
         private static readonly SolidBrush BrushChanged = new SolidBrush(Color.FromArgb(180, 140, 255));
+        private static readonly SolidBrush BrushGaugeTrack = new SolidBrush(Color.FromArgb(30, 38, 54));
 
         private readonly Action _onClickAction;
         private readonly ToastAlertType _alertType;
         private readonly Timer _autoCloseTimer;
+        private readonly DateTime _createdUtc;
+        private double _remainingRatio = 1.0;
 
         public StockToastNotification(
             string stockName,
@@ -54,7 +57,7 @@ namespace GateHelper.StockAdvisor
             this.ShowInTaskbar = false;
             this.TopMost = true;
             this.StartPosition = FormStartPosition.Manual;
-            this.Size = new Size(390, 78);
+            this.Size = new Size(390, 82);
             this.BackColor = Color.FromArgb(16, 20, 30);
             this.ForeColor = Color.White;
             this.DoubleBuffered = true;
@@ -103,9 +106,10 @@ namespace GateHelper.StockAdvisor
                     break;
             }
 
+            var itemMarket = MarketFormatHelper.DetectMarket(stockCode);
             string headline = !string.IsNullOrEmpty(customMessage)
                 ? customMessage
-                : $"[{stockName} {MarketFormatHelper.Fmt(triggerPrice)} {actionStatus}]";
+                : $"[{stockName} {MarketFormatHelper.FormatPrice(triggerPrice, itemMarket)} {actionStatus}]";
 
             // 1. 헤더 (종목명 + 가격 + 도달여부)
             var lblTitle = new Label
@@ -113,22 +117,24 @@ namespace GateHelper.StockAdvisor
                 Text = headline,
                 Font = TitleFont,
                 ForeColor = accentColor,
-                Location = new Point(14, 12),
+                Location = new Point(14, 11),
                 Size = new Size(344, 24),
                 BackColor = Color.Transparent,
-                AutoEllipsis = true
+                AutoEllipsis = true,
+                UseMnemonic = false
             };
             lblTitle.Click += (s, e) => HandleClick();
 
             // 2. 서브 안내: 현재가 및 클릭 차트 이동 가이드
             var lblBody = new Label
             {
-                Text = $"현재가: {MarketFormatHelper.Fmt(currentPrice)} ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
+                Text = $"현재가: {MarketFormatHelper.FormatPrice(currentPrice, itemMarket)} ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
                 Font = BodyFont,
                 ForeColor = Color.FromArgb(170, 190, 215),
-                Location = new Point(14, 43),
+                Location = new Point(14, 42),
                 Size = new Size(305, 20),
-                BackColor = Color.Transparent
+                BackColor = Color.Transparent,
+                UseMnemonic = false
             };
             lblBody.Click += (s, e) => HandleClick();
 
@@ -192,14 +198,25 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
-            // 10분 후 자동 닫힘 타이머 (클릭 없이 장시간 화면에 방치되는 현상 방지)
-            _autoCloseTimer = new Timer { Interval = AutoCloseDurationMs };
+            // 10분 후 자동 닫힘 타이머 + 하단 잔여 시간 게이지 갱신 (Zero-Resource: 1초 주기, 하단 4px 영역만 부분 무효화)
+            _createdUtc = DateTime.UtcNow;
+            _autoCloseTimer = new Timer { Interval = 1000 };
             _autoCloseTimer.Tick += (s, e) =>
             {
-                _autoCloseTimer.Stop();
+                double elapsedMs = (DateTime.UtcNow - _createdUtc).TotalMilliseconds;
+                _remainingRatio = Math.Max(0.0, Math.Min(1.0, 1.0 - (elapsedMs / AutoCloseDurationMs)));
+                if (elapsedMs >= AutoCloseDurationMs)
+                {
+                    _autoCloseTimer.Stop();
+                    if (!this.IsDisposed)
+                    {
+                        this.Close();
+                    }
+                    return;
+                }
                 if (!this.IsDisposed)
                 {
-                    this.Close();
+                    this.Invalidate(new Rectangle(4, this.Height - 5, this.Width - 5, 4));
                 }
             };
             _autoCloseTimer.Start();
@@ -252,6 +269,17 @@ namespace GateHelper.StockAdvisor
 
             e.Graphics.DrawRectangle(borderPen, 0, 0, this.Width - 1, this.Height - 1);
             e.Graphics.FillRectangle(accentBrush, 0, 0, 4, this.Height);
+
+            // 하단 자동 닫힘 잔여 시간 게이지 바 (4px)
+            int gaugeX = 4;
+            int gaugeY = this.Height - 5;
+            int gaugeMaxW = this.Width - 5;
+            e.Graphics.FillRectangle(BrushGaugeTrack, gaugeX, gaugeY, gaugeMaxW, 4);
+            int fillW = (int)Math.Round(gaugeMaxW * _remainingRatio);
+            if (fillW > 0)
+            {
+                e.Graphics.FillRectangle(accentBrush, gaugeX, gaugeY, fillW, 4);
+            }
         }
 
         protected override void Dispose(bool disposing)

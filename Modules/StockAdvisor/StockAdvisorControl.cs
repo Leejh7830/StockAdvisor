@@ -237,6 +237,37 @@ namespace GateHelper.StockAdvisor
 
         #region Business Logic & Data Binding
 
+        /// <summary>
+        /// [백그라운드·텔레그램 자동 시장 전환]
+        /// 옵션이 켜져 있을 때 현재 정규장이 개장 중인 시장(KR 또는 US)과 활성 탭이 다르면 자동으로 전환합니다.
+        /// (KR 09:00~15:30 KST / US 09:30~16:00 ET — 두 시장은 겹치지 않음)
+        /// </summary>
+        private bool TryAutoSwitchToOpenMarket()
+        {
+            if (_portfolio == null || !_portfolio.EnableAutoMarketSwitchForAlerts) return false;
+
+            MarketRegion? openMarket = null;
+            if (StockVerdictHelper.IsKrxRegularMarketHours())
+            {
+                openMarket = MarketRegion.KR;
+            }
+            else if (StockVerdictHelper.IsUsRegularMarketHours())
+            {
+                openMarket = MarketRegion.US;
+            }
+
+            if (!openMarket.HasValue || openMarket.Value == _activeMarket) return false;
+
+            SwitchMarket(openMarket.Value);
+            // 반대 시장 파일의 이전 옵션값으로 자동 전환이 꺼지지 않도록 옵션 상태 유지
+            if (_portfolio != null && !_portfolio.EnableAutoMarketSwitchForAlerts)
+            {
+                _portfolio.EnableAutoMarketSwitchForAlerts = true;
+                SavePortfolio();
+            }
+            return true;
+        }
+
         private void SwitchMarket(MarketRegion targetMarket)
         {
             if (_activeMarket == targetMarket) return;
@@ -358,6 +389,28 @@ namespace GateHelper.StockAdvisor
             {
                 LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.LoadPortfolio");
                 _portfolio = new PortfolioData { Market = _activeMarket };
+            }
+
+            // 미국장 포트폴리오에 텔레그램 봇 설정이 비어 있으면 국내(KR) DPAPI 설정에서 자동 상속 (재입력 불필요 · 암호화 유지)
+            if (_activeMarket == MarketRegion.US && _portfolio != null &&
+                (string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) || string.IsNullOrWhiteSpace(_portfolio.TelegramChatId)))
+            {
+                try
+                {
+                    string krJson = DpapiHelper.LoadEncryptedFile(SaveFilePathKr);
+                    if (!string.IsNullOrWhiteSpace(krJson))
+                    {
+                        var krPort = JsonConvert.DeserializeObject<PortfolioData>(krJson);
+                        if (krPort != null && !string.IsNullOrWhiteSpace(krPort.TelegramBotToken) && !string.IsNullOrWhiteSpace(krPort.TelegramChatId))
+                        {
+                            _portfolio.TelegramBotToken = krPort.TelegramBotToken;
+                            _portfolio.TelegramChatId = krPort.TelegramChatId;
+                            _portfolio.EnableMobilePushAlert = krPort.EnableMobilePushAlert;
+                            SavePortfolio();
+                        }
+                    }
+                }
+                catch { }
             }
 
             // 저장된 주도주·일괄관리 공통 필터 복원 및 영구 저장 콜백 연결

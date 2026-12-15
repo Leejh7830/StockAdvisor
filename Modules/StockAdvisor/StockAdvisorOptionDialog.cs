@@ -16,6 +16,7 @@ namespace GateHelper.StockAdvisor
         private ComboBox _cboAiInterval;
         private CheckBox _chkEnablePriceAlert;
         private CheckBox _chkEnableLeaderRadarAlert;
+        private CheckBox _chkAutoMarketSwitch;
         private CheckBox _chkEnableMobilePush;
         private TextBox _txtTelegramToken;
         private TextBox _txtTelegramChatId;
@@ -39,8 +40,8 @@ namespace GateHelper.StockAdvisor
         private void InitializeComponent()
         {
             Text = "주식 리스크 참모 환경 설정 (StockAdvisor Options)";
-            ClientSize = new Size(640, 790);
-            MinimumSize = new Size(640, 790);
+            ClientSize = new Size(640, 820);
+            MinimumSize = new Size(640, 820);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -80,7 +81,7 @@ namespace GateHelper.StockAdvisor
             {
                 Text = "⏱️ 실시간 자동 동기화 & 목표가/손절가 알림 설정",
                 Location = new Point(5, 64),
-                Size = new Size(590, 320),
+                Size = new Size(590, 350),
                 ForeColor = Color.FromArgb(120, 210, 255),
                 Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
                 Padding = new Padding(14)
@@ -174,6 +175,17 @@ namespace GateHelper.StockAdvisor
                 Cursor = Cursors.Hand
             };
 
+            // (4-2) 백그라운드·텔레그램 개장 시장 자동 전환 옵션
+            _chkAutoMarketSwitch = new CheckBox
+            {
+                Text = "🌐 백그라운드·텔레그램 알림 시 현재 개장 중인 시장(KR/US)으로 자동 전환",
+                Location = new Point(16, 218),
+                Size = new Size(555, 26),
+                Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(110, 220, 255),
+                Cursor = Cursors.Hand
+            };
+
             // (5) 토큰 안심 가이드 박스
             var lblTokenTip = new Label
             {
@@ -182,7 +194,7 @@ namespace GateHelper.StockAdvisor
                        "• AI 진단은 전체 종목을 1회의 API 호출로 묶어서 분석하므로, 5분 주기로도 장중(6.5시간) 동안\n" +
                        "  총 78회만 호출됩니다. (무료 한도 1,500회의 약 5.2%에 불과하여 한도 부담이 없습니다.)\n" +
                        "• 창이 최소화되거나 다른 탭으로 전환 시 그래픽 연산은 중지되고 초절전 감시만 작동합니다.",
-                Location = new Point(16, 224),
+                Location = new Point(16, 254),
                 Size = new Size(556, 82),
                 BackColor = Color.FromArgb(24, 30, 44),
                 ForeColor = Color.FromArgb(160, 205, 240),
@@ -192,6 +204,7 @@ namespace GateHelper.StockAdvisor
             };
 
             grpSync.Controls.Add(lblTokenTip);
+            grpSync.Controls.Add(_chkAutoMarketSwitch);
             grpSync.Controls.Add(_chkEnableLeaderRadarAlert);
             grpSync.Controls.Add(_chkEnablePriceAlert);
             grpSync.Controls.Add(_cboAiInterval);
@@ -205,7 +218,7 @@ namespace GateHelper.StockAdvisor
             var grpDocs = new GroupBox
             {
                 Text = "📖 점수 산출 기준 및 연동 설정 바로가기",
-                Location = new Point(5, 395),
+                Location = new Point(5, 425),
                 Size = new Size(590, 140),
                 ForeColor = Color.FromArgb(255, 205, 110),
                 Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
@@ -266,7 +279,7 @@ namespace GateHelper.StockAdvisor
             var grpMobilePush = new GroupBox
             {
                 Text = "📱 스마트폰 실시간 푸시 알림 (텔레그램 봇)",
-                Location = new Point(5, 545),
+                Location = new Point(5, 575),
                 Size = new Size(590, 140),
                 ForeColor = Color.FromArgb(0, 230, 150),
                 Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
@@ -431,6 +444,7 @@ namespace GateHelper.StockAdvisor
 
             _chkEnablePriceAlert.Checked = _portfolio.EnablePriceTouchAlert;
             _chkEnableLeaderRadarAlert.Checked = _portfolio.EnableLeaderRadarAutoAlert;
+            _chkAutoMarketSwitch.Checked = _portfolio.EnableAutoMarketSwitchForAlerts;
 
             _chkEnableMobilePush.Checked = _portfolio.EnableMobilePushAlert;
             _txtTelegramToken.Text = _portfolio.TelegramBotToken ?? string.Empty;
@@ -474,6 +488,7 @@ namespace GateHelper.StockAdvisor
 
             _portfolio.EnablePriceTouchAlert = _chkEnablePriceAlert.Checked;
             _portfolio.EnableLeaderRadarAutoAlert = _chkEnableLeaderRadarAlert.Checked;
+            _portfolio.EnableAutoMarketSwitchForAlerts = _chkAutoMarketSwitch.Checked;
 
             _portfolio.EnableMobilePushAlert = _chkEnableMobilePush.Checked;
             _portfolio.TelegramBotToken = _txtTelegramToken.Text.Trim();
