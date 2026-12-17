@@ -176,12 +176,18 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// 텔레그램 봇으로 들어온 원격 조회 명령어(/잔고, /추천, /체온, 종목명)를 경량 폴링하여 응답합니다.
+        /// 텔레그램 봇으로 들어온 원격 조회 명령어(/잔고, /추천, /주도주, /금액설정, /kr, /us 등)를 경량 폴링하여 비동기 응답합니다.
         /// (인가된 본인 Chat ID의 메시지에만 응답하여 계좌 정보 보안 100% 유지)
         /// </summary>
-        public static async Task PollAndHandleTelegramCommandsAsync(PortfolioData portfolio, Func<string, string> commandHandler)
+        public static Task PollAndHandleTelegramCommandsAsync(PortfolioData portfolio, Func<string, string> commandHandler)
         {
-            if (_isPolling || portfolio == null || !portfolio.EnableMobilePushAlert || commandHandler == null) return;
+            if (commandHandler == null) return Task.CompletedTask;
+            return PollAndHandleTelegramCommandsAsync(portfolio, text => Task.FromResult(commandHandler(text)));
+        }
+
+        public static async Task PollAndHandleTelegramCommandsAsync(PortfolioData portfolio, Func<string, Task<string>> commandHandlerAsync)
+        {
+            if (_isPolling || portfolio == null || !portfolio.EnableMobilePushAlert || commandHandlerAsync == null) return;
             if (string.IsNullOrWhiteSpace(portfolio.TelegramBotToken) || string.IsNullOrWhiteSpace(portfolio.TelegramChatId)) return;
 
             _isPolling = true;
@@ -236,7 +242,7 @@ namespace GateHelper.StockAdvisor.Services
                         continue; // 인가된 내 채팅방이 아니면 보안상 무시
                     }
 
-                    string reply = commandHandler(text);
+                    string reply = await commandHandlerAsync(text).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(reply))
                     {
                         await SendTelegramAsync(token, authorizedChatId, reply).ConfigureAwait(false);

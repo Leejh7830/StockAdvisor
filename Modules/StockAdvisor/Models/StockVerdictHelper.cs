@@ -300,9 +300,9 @@ namespace GateHelper.StockAdvisor.Models
                          && !item.HasCriticalLandmine && !isSharpDrop;
 
             // [회피/비중축소 인터락 — 100% 실시간 정량 팩트 기준 독립]
-            // 종합 4점 이하(F등급 및 하위 C등급), 치명적 지뢰 발생, 또는 보유 종목 손절 방어선 실제 이탈 시
-            // (Gemini AI 토큰 소진/통신 실패 여부와 무관하게 100% 동일한 객관 판정 유지)
-            bool isAvoid = (item.Grade == PositionGrade.F || item.FinalScore <= 4 || item.HasCriticalLandmine || isStopBreached);
+            // 종합 3점 이하(위험 구간), 치명적 지뢰 발생, 또는 보유 종목 손절 방어선 실제 이탈 시에만 매수금지/비중축소 발령
+            // (4~5점은 '관망' 완충 구간으로 두어 6점↔4점 경계선에서 매수추천↔매수금지 극단적 핑퐁 방지)
+            bool isAvoid = (item.Grade == PositionGrade.F || item.FinalScore <= 3 || item.HasCriticalLandmine || isStopBreached);
 
             // 보유 종목 손절가 이탈 또는 치명적 지뢰는 당일 급락(-4%)보다 최우선으로 비중축소/매수금지 경보 발령
             bool isHardAvoid = item.HasCriticalLandmine || isStopBreached;

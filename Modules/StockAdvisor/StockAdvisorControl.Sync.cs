@@ -387,6 +387,34 @@ namespace GateHelper.StockAdvisor
                         UpdateDiagnoseButtonStatus(true, syncTime: DateTime.Now);
                     }
                     UpdatePriceRefreshButtonStatus(true, syncTime: DateTime.Now);
+
+                    // 3. 수동 [AI 참모 진단] 클릭 시: 내 계좌 전체 다각도 포트폴리오 종합 코칭 팝업 표시 (자동 주기 진단 시 미실행 — 토큰 0 소모)
+                    if (!isSilent && this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        try
+                        {
+                            UpdateDiagnoseButtonStatus(false, "코칭 생성 중...");
+                            var sentimentTask = MarketSentimentService.GetSentimentSnapshotAsync(forceRefresh: false);
+                            var sentimentSnap = await sentimentTask;
+                            var coaching = await GeminiRiskAdvisorService.GeneratePortfolioCoachingAsync(
+                                _portfolio, _marketTemperature, sentimentSnap, _activeMarket);
+
+                            UpdateDiagnoseButtonStatus(true, diagResult.IsFallbackUsed ? $"정량룰 {DateTime.Now:HH:mm}" : null, diagResult.IsFallbackUsed ? (DateTime?)null : DateTime.Now);
+
+                            if (!this.IsDisposed && coaching != null)
+                            {
+                                Form ownerForm = this.FindForm();
+                                using (var dlg = new PortfolioCoachingDialog(coaching, _activeMarket))
+                                {
+                                    dlg.ShowDialog(ownerForm ?? (IWin32Window)this);
+                                }
+                            }
+                        }
+                        catch (Exception coachEx)
+                        {
+                            LogManager.LogException(coachEx, LogManager.Level.Warning, "StockAdvisorControl.PortfolioCoaching");
+                        }
+                    }
                 }
                 else
                 {

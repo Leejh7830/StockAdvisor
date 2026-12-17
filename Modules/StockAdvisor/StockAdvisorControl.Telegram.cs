@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
@@ -12,6 +13,7 @@ namespace GateHelper.StockAdvisor
         #region [Telegram Two-Way Remote Query Bot]
 
         private bool _isPollingTelegram = false;
+        private DateTime _telegramManualMarketOverrideUntilUtc = DateTime.MinValue;
 
         private void SetupTelegramPollTimer()
         {
@@ -43,7 +45,7 @@ namespace GateHelper.StockAdvisor
                 _isPollingTelegram = true;
                 try
                 {
-                    await MobilePushAlertService.PollAndHandleTelegramCommandsAsync(_portfolio, HandleTelegramCommand);
+                    await MobilePushAlertService.PollAndHandleTelegramCommandsAsync(_portfolio, HandleTelegramCommandAsync);
                 }
                 catch { }
                 finally
@@ -81,7 +83,7 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private string HandleTelegramCommand(string rawText)
+        private async Task<string> HandleTelegramCommandAsync(string rawText)
         {
             string cmd = (rawText ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(cmd)) return string.Empty;
@@ -91,27 +93,310 @@ namespace GateHelper.StockAdvisor
                 cmd == "/도움" || cmd == "도움" || cmd == "?")
             {
                 return "🤖 [StockAdvisor 주식 참모 원격 명령어 안내]\n" +
+                       "• /kr · /us : 국내(KR) / 미국(US) 시장 원격 전환 (30분 고정)\n" +
+                       "• /자동 : 개장 시장 자동 전환 모드 복귀\n" +
                        "• /잔고 : 내 보유 계좌 평가손익 및 종목별 현황\n" +
-                       "• /추천 : 지금 [매수추천] 종목 (현재가·매수가·목표가·손절가)\n" +
+                       "• /추천 : 내 보유·관심 종목 중 [매수추천] 조회\n" +
+                       "• /전체추천 (또는 /주도주) : 시장 전체 주도주 스캔 → 신규 매수추천 자동 관심등록 + 브리핑\n" +
+                       "• /금액설정 200 (또는 해제) : 가격 필터 설정 (KR: 만원 단위 / US: 달러 단위)\n" +
                        "• /체온 : 현재 시장 체온 및 증시 온도계\n" +
-                       "• 종목명 (예: LG전자) : 해당 종목 실시간 시세·AI타점·링크 조회";
+                       "• 종목명 (예: LG전자, NVDA) : 해당 종목 실시간 시세·AI타점·링크 조회";
             }
 
-            // 자동 전환 옵션이 켜져 있으면 현재 개장 중인 시장(KR/US)으로 자동 전환 후 조회
-            try
+            // 원격 시장 수동 전환 명령어 (/kr, /us, /국내, /미국, /자동)
+            bool reqKr = cmd.Equals("/kr", StringComparison.OrdinalIgnoreCase) || cmd.Equals("kr", StringComparison.OrdinalIgnoreCase) ||
+                         cmd == "/국내" || cmd == "국내" || cmd == "/한국" || cmd == "한국";
+            bool reqUs = cmd.Equals("/us", StringComparison.OrdinalIgnoreCase) || cmd.Equals("us", StringComparison.OrdinalIgnoreCase) ||
+                         cmd == "/미국" || cmd == "미국";
+            bool reqAuto = cmd.Equals("/auto", StringComparison.OrdinalIgnoreCase) || cmd == "/자동" || cmd == "자동";
+
+            if (reqKr || reqUs)
             {
-                if (this.IsHandleCreated && !this.IsDisposed)
+                if (_isAiDiagnosing || _isRefreshingPrice)
                 {
-                    if (this.InvokeRequired) this.Invoke(new Action(() => TryAutoSwitchToOpenMarket()));
-                    else TryAutoSwitchToOpenMarket();
+                    return "⏳ 현재 시세/AI 진단이 진행 중입니다. 몇 초 뒤 다시 /kr 또는 /us 를 입력해 주세요.";
                 }
+
+                MarketRegion target = reqUs ? MarketRegion.US : MarketRegion.KR;
+                try
+                {
+                    if (this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        Action doSwitch = () =>
+                        {
+                            SwitchMarket(target);
+                            if (_portfolio != null && _portfolio.EnableAutoMarketSwitchForAlerts == false)
+                            {
+                                // 수동 전환 시 기존 자동전환 설정은 건드리지 않고 30분 임시 고정만 적용
+                            }
+                        };
+                        if (this.InvokeRequired) this.Invoke(doSwitch);
+                        else doSwitch();
+                    }
+                    _telegramManualMarketOverrideUntilUtc = DateTime.UtcNow.AddMinutes(30);
+                }
+                catch (Exception ex)
+                {
+                    return $"❌ 시장 전환 실패: {ex.Message}";
+                }
+
+                var swSnap = CapturePortfolioSnapshotSafe();
+                int hCnt = swSnap.Items.Count(x => !x.IsWatchlist && x.Quantity > 0);
+                int wCnt = swSnap.Items.Count(x => x.IsWatchlist);
+                string flag = target == MarketRegion.US ? "🇺🇸 미국 주식(US)" : "🇰🇷 국내 주식(KR)";
+                return $"✅ [{flag} 모드로 전환 완료]\n" +
+                       $"• 등록 종목: 보유 {hCnt}개 / 관심 {wCnt}개 (기준: {swSnap.SyncTimeText})\n" +
+                       $"• 앞으로 30분간 {target} 모드로 고정되며, /잔고·/추천·/체온이 해당 시장 기준으로 조회됩니다.\n" +
+                       $"• (자동 시장 전환 즉시 복귀: /자동)";
             }
-            catch { }
+
+            if (reqAuto)
+            {
+                _telegramManualMarketOverrideUntilUtc = DateTime.MinValue;
+                try
+                {
+                    if (this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        if (this.InvokeRequired) this.Invoke(new Action(() => TryAutoSwitchToOpenMarket()));
+                        else TryAutoSwitchToOpenMarket();
+                    }
+                }
+                catch { }
+                string curFlag = _activeMarket == MarketRegion.US ? "🇺🇸 미국(US)" : "🇰🇷 국내(KR)";
+                return $"🌐 [개장 시장 자동 전환 복귀 완료]\n• 현재 활성 시장: {curFlag}";
+            }
+
+            // 자동 전환 옵션이 켜져 있고 수동 고정 중이 아니면, 현재 개장 중인 시장(KR/US)으로 자동 전환 후 조회
+            if (DateTime.UtcNow >= _telegramManualMarketOverrideUntilUtc)
+            {
+                try
+                {
+                    if (this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        if (this.InvokeRequired) this.Invoke(new Action(() => TryAutoSwitchToOpenMarket()));
+                        else TryAutoSwitchToOpenMarket();
+                    }
+                }
+                catch { }
+            }
 
             var snapshot = CapturePortfolioSnapshotSafe();
             var itemsSnapshot = snapshot.Items;
             string syncStamp = snapshot.SyncTimeText;
-            string mktTag = _activeMarket == MarketRegion.US ? "[US]" : "[KR]";
+            MarketRegion activeMkt = _activeMarket;
+            string mktTag = activeMkt == MarketRegion.US ? "[US]" : "[KR]";
+
+            // 가격 필터 원격 설정 (/금액설정 200, /금액설정 해제, /금액설정)
+            if (cmd.StartsWith("/금액설정", StringComparison.OrdinalIgnoreCase) || cmd.StartsWith("금액설정", StringComparison.OrdinalIgnoreCase))
+            {
+                string arg = cmd.TrimStart('/').Substring("금액설정".Length).Trim();
+                bool isUsMkt = activeMkt == MarketRegion.US;
+                string unitLabel = isUsMkt ? "달러($)" : "만원";
+
+                if (string.IsNullOrEmpty(arg))
+                {
+                    string curState = MarketLeaderRadarDialog.SavedUseMaxPrice && !string.IsNullOrWhiteSpace(MarketLeaderRadarDialog.SavedMaxPriceManText)
+                        ? (isUsMkt ? $"${MarketLeaderRadarDialog.SavedMaxPriceManText} 이하" : $"{MarketLeaderRadarDialog.SavedMaxPriceManText}만원 이하")
+                        : "미설정 (전체 가격대)";
+                    return $"💵 {mktTag} [현재 가격 필터 설정]\n" +
+                           $"• 현재 설정: {curState}\n" +
+                           $"• 변경 예시: /금액설정 {(isUsMkt ? "200" : "30")} ({unitLabel} 기준)\n" +
+                           $"• 필터 해제: /금액설정 해제 (또는 /금액설정 0)";
+                }
+
+                bool clearFilter = arg == "0" || arg.Equals("해제", StringComparison.OrdinalIgnoreCase) ||
+                                   arg.Equals("off", StringComparison.OrdinalIgnoreCase) || arg.Equals("전체", StringComparison.OrdinalIgnoreCase);
+
+                if (clearFilter)
+                {
+                    Action clearAct = () =>
+                    {
+                        MarketLeaderRadarDialog.SavedUseMaxPrice = false;
+                        if (_portfolio != null)
+                        {
+                            _portfolio.RadarUseMaxPrice = false;
+                            SavePortfolio();
+                        }
+                    };
+                    try
+                    {
+                        if (this.IsHandleCreated && !this.IsDisposed)
+                        {
+                            if (this.InvokeRequired) this.Invoke(clearAct);
+                            else clearAct();
+                        }
+                    }
+                    catch { }
+                    return $"✅ {mktTag} [가격 필터 해제 완료]\n• 이제 /전체추천 시 전체 가격대에서 매수추천 종목을 탐색합니다.";
+                }
+
+                string numericOnly = arg.Replace(",", "").Replace("$", "").Replace("만원", "").Replace("원", "").Replace("달러", "").Trim();
+                if (!decimal.TryParse(numericOnly, out decimal parsedVal) || parsedVal <= 0m)
+                {
+                    return $"❓ 올바른 금액을 입력해 주세요.\n• 예시: /금액설정 {(isUsMkt ? "200" : "30")} 또는 /금액설정 해제";
+                }
+
+                // KR에서 원 단위(예: 300000)로 입력한 경우 자동으로 만원 단위(30)로 보정
+                if (!isUsMkt && parsedVal >= 10000m)
+                {
+                    parsedVal = Math.Round(parsedVal / 10000m, 0);
+                }
+                string normalizedText = ((long)Math.Round(parsedVal, 0)).ToString();
+
+                Action setAct = () =>
+                {
+                    MarketLeaderRadarDialog.SavedUseMaxPrice = true;
+                    MarketLeaderRadarDialog.SavedMaxPriceManText = normalizedText;
+                    if (_portfolio != null)
+                    {
+                        _portfolio.RadarUseMaxPrice = true;
+                        _portfolio.RadarMaxPriceMan = normalizedText;
+                        SavePortfolio();
+                    }
+                };
+                try
+                {
+                    if (this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        if (this.InvokeRequired) this.Invoke(setAct);
+                        else setAct();
+                    }
+                }
+                catch { }
+
+                string appliedText = isUsMkt ? $"${normalizedText} 이하" : $"{normalizedText}만원 이하";
+                return $"✅ {mktTag} [가격 필터 설정 완료: {appliedText}]\n• 이제 /전체추천(또는 /주도주) 입력 시 {appliedText} 종목만 선별합니다.";
+            }
+
+            // 시장 전체 주도주 스캔 → 신규 매수추천 자동 관심등록 + 브리핑 (/전체추천, /주도주)
+            if (cmd == "/전체추천" || cmd == "전체추천" || cmd == "/주도주" || cmd == "주도주")
+            {
+                bool isUsMkt = activeMkt == MarketRegion.US;
+                bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
+                bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
+                decimal maxPriceVal = 0m;
+                if (useMaxPrice)
+                {
+                    decimal.TryParse((MarketLeaderRadarDialog.SavedMaxPriceManText ?? string.Empty).Trim(), out maxPriceVal);
+                }
+
+                string filterLabel = (useMaxPrice && maxPriceVal > 0m)
+                    ? (isUsMkt ? $"${maxPriceVal:N0} 이하" : $"{maxPriceVal:N0}만원 이하")
+                    : "전체 가격대";
+
+                List<MarketLeaderItem> leaders;
+                try
+                {
+                    leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    return $"❌ {mktTag} 시장 주도주 스캔 오류: {ex.Message}";
+                }
+
+                if (leaders == null || leaders.Count == 0)
+                {
+                    return $"⚠️ {mktTag} 시장 주도주 데이터를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.";
+                }
+
+                IEnumerable<MarketLeaderItem> q = leaders;
+                if (excludeEtf) q = q.Where(x => !x.IsEtf);
+                if (useMaxPrice && maxPriceVal > 0m)
+                {
+                    decimal maxLimit = isUsMkt ? maxPriceVal : (maxPriceVal * 10000m);
+                    q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
+                }
+
+                var candidates = q.Where(x =>
+                        x.IsScanned &&
+                        !string.IsNullOrWhiteSpace(x.StockCode) &&
+                        !x.HasCriticalLandmine &&
+                        x.CanBuy &&
+                        x.ChangeRate > StockVerdictHelper.PlungeThresholdPercent &&
+                        (x.Grade == PositionGrade.A || x.Grade == PositionGrade.B))
+                    .OrderByDescending(x => x.FinalScore)
+                    .ThenBy(x => x.Rsi)
+                    .ToList();
+
+                if (candidates.Count == 0)
+                {
+                    return $"🔍 {mktTag} [전체 매수추천 스캔 결과] (필터: {filterLabel})\n현재 조건을 통과한 시장 매수추천 주도주가 없습니다.";
+                }
+
+                var existingCodes = new HashSet<string>(
+                    itemsSnapshot.Select(x => (x.StockCode ?? string.Empty).Trim().TrimStart('0')),
+                    StringComparer.OrdinalIgnoreCase);
+
+                var newlyAddedCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                const int maxAutoRegister = 10; // 폭주 방지 안전 캡
+
+                var toRegister = candidates
+                    .Where(x => !existingCodes.Contains(x.StockCode.Trim().TrimStart('0')))
+                    .Take(maxAutoRegister)
+                    .ToList();
+
+                if (toRegister.Count > 0 && this.IsHandleCreated && !this.IsDisposed)
+                {
+                    try
+                    {
+                        Action registerAct = () =>
+                        {
+                            foreach (var cand in toRegister)
+                            {
+                                AddStockToWatchlist(cand.StockCode, cand.StockName, cand.CurrentPrice);
+                                newlyAddedCodes.Add(cand.StockCode.Trim().TrimStart('0'));
+                            }
+                        };
+                        if (this.InvokeRequired) this.Invoke(registerAct);
+                        else registerAct();
+                    }
+                    catch { }
+                }
+
+                var outLines = new List<string>
+                {
+                    $"🚀 {mktTag} [시장 전체 매수추천 ({candidates.Count}건)] (필터: {filterLabel})",
+                    newlyAddedCodes.Count > 0
+                        ? $"🆕 신규 {newlyAddedCodes.Count}종목 관심목록 자동 등록 완료!"
+                        : "ℹ️ 포착된 종목은 이미 내 목록에 등록되어 있습니다.",
+                    "────────────────────"
+                };
+
+                int rIdx = 1;
+                foreach (var c in candidates.Take(10))
+                {
+                    string normCode = c.StockCode.Trim().TrimStart('0');
+                    string statusTag = newlyAddedCodes.Contains(normCode) ? "🆕신규등록" : "기등록";
+                    decimal buyP = c.RecommendedBuyPrice > 0m ? c.RecommendedBuyPrice : c.SupportPrice;
+                    decimal tgtP = c.RecommendedTargetPrice;
+                    decimal stpP = c.TargetStopPrice > 0m
+                        ? c.TargetStopPrice
+                        : (c.SupportPrice > 0m ? Math.Round(c.SupportPrice * 0.97m, isUsMkt ? 2 : 0) : 0m);
+                    decimal baseP = buyP > 0m ? buyP : c.CurrentPrice;
+
+                    string chgS = c.ChangeRate >= 0m ? "+" : "";
+                    string buyS = buyP > 0m ? MarketFormatHelper.FormatPrice(buyP, activeMkt) : "미산출";
+                    string tgtS = tgtP > 0m
+                        ? (baseP > 0m ? $"{MarketFormatHelper.FormatPrice(tgtP, activeMkt)} ({(tgtP - baseP) / baseP * 100m:+0.0;-0.0}%)" : MarketFormatHelper.FormatPrice(tgtP, activeMkt))
+                        : "미산출";
+                    string stpS = stpP > 0m
+                        ? (baseP > 0m ? $"{MarketFormatHelper.FormatPrice(stpP, activeMkt)} ({(stpP - baseP) / baseP * 100m:+0.0;-0.0}%)" : MarketFormatHelper.FormatPrice(stpP, activeMkt))
+                        : "미산출";
+
+                    outLines.Add($"{rIdx}. {c.StockName} ({c.StockCode}) [{c.FinalScore}점/{statusTag}]");
+                    outLines.Add($"   • 현재가: {MarketFormatHelper.FormatPrice(c.CurrentPrice, activeMkt)} ({chgS}{c.ChangeRate:F2}%)");
+                    outLines.Add($"   • 매수추천가: {buyS}");
+                    outLines.Add($"   • 이익목표가: {tgtS}");
+                    outLines.Add($"   • 손절가: {stpS}");
+                    rIdx++;
+                }
+
+                if (candidates.Count > 10)
+                {
+                    outLines.Add($"... 외 {candidates.Count - 10}건 (가격 필터 축소: /금액설정)");
+                }
+                return string.Join("\n", outLines);
+            }
 
             if (cmd == "/잔고" || cmd == "잔고")
             {

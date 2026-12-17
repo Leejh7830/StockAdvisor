@@ -245,6 +245,8 @@ namespace GateHelper.StockAdvisor
         private bool TryAutoSwitchToOpenMarket()
         {
             if (_portfolio == null || !_portfolio.EnableAutoMarketSwitchForAlerts) return false;
+            if (_isAiDiagnosing || _isRefreshingPrice) return false;
+            if (DateTime.UtcNow < _telegramManualMarketOverrideUntilUtc) return false;
 
             MarketRegion? openMarket = null;
             if (StockVerdictHelper.IsKrxRegularMarketHours())

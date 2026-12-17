@@ -269,8 +269,8 @@ namespace GateHelper.StockAdvisor.Services
                 // 건강한 RSI (45~65)
                 if (result.Rsi >= 45m && result.Rsi <= 65m) cScore += 1.0;
 
-                // [중기 역배열 및 하락 추세 감점] 60일선(Ma60) 하회 시 하락 추세로 감점
-                bool isUnderMa60 = result.Ma60 > 0m && currentPrice < result.Ma60;
+                // [중기 역배열 및 하락 추세 감점] 60일선(Ma60) -0.5% 하회 시 하락 추세로 감점 (경계 1틱 핑퐁 노이즈 방지)
+                bool isUnderMa60 = result.Ma60 > 0m && currentPrice < result.Ma60 * 0.995m;
                 bool isDeadCross60 = result.Ma60 > 0m && result.Ma20 < result.Ma60; // 20일선이 60일선 아래 (역배열)
                 if (isDeadCross60)
                 {
@@ -281,8 +281,8 @@ namespace GateHelper.StockAdvisor.Services
                     cScore -= 1.0;
                 }
 
-                // 역배열 하락 추세 감점 (단, 20일 지지선 근접 과매도 반등 구간은 지지 테스트로 인정하여 과도한 감점 방지)
-                if (currentPrice < result.Ma5 && result.Ma5 < result.Ma20)
+                // 역배열 하락 추세 감점 (5일선 -0.5% 이탈 버퍼 적용으로 경계 1틱 급변 방지, 과매도 지지 구간은 예외 인정)
+                if (currentPrice < result.Ma5 * 0.995m && result.Ma5 < result.Ma20)
                 {
                     if (result.Rsi > 0m && result.Rsi <= 36.5m && result.DownsideRiskPercent <= 4.5m)
                         cScore = Math.Max(cScore, 5.5);

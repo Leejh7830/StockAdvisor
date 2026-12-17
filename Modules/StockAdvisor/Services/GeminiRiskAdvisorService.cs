@@ -838,5 +838,262 @@ namespace GateHelper.StockAdvisor.Services
 
             return res;
         }
+
+        /// <summary>
+        /// 수동 [AI 참모 진단] 클릭 시 내 계좌 전체를 4가지 시각(현금·공격성 / 리스크·우선정리 / 섹터·기회 / 시장심리·역발상)으로
+        /// 종합 코칭해 주는 단건 리포트 생성 (Gemini 2.5 Flash 우선, 실패 시 정량 룰 100% 폴백)
+        /// </summary>
+        public static async Task<PortfolioCoachingResult> GeneratePortfolioCoachingAsync(
+            PortfolioData portfolio,
+            MarketTemperatureResult thermo,
+            MarketSentimentSnapshot sentiment,
+            MarketRegion market)
+        {
+            var result = new PortfolioCoachingResult
+            {
+                GeneratedAt = DateTime.Now
+            };
+
+            if (portfolio == null) portfolio = new PortfolioData { Market = market };
+            var items = portfolio.Items ?? new List<StockHoldingItem>();
+            var holdings = items.Where(x => !x.IsWatchlist && x.Quantity > 0).ToList();
+            var watchlists = items.Where(x => x.IsWatchlist).ToList();
+
+            decimal stockEval = holdings.Sum(x => x.TotalEvalAmount);
+            decimal stockBuy = holdings.Sum(x => x.TotalBuyAmount);
+            decimal cash = Math.Max(0m, portfolio.DepositCash);
+            decimal totalAsset = stockEval + cash;
+            decimal cashPct = totalAsset > 0m ? Math.Round(cash / totalAsset * 100m, 1) : 100m;
+            decimal totalPnlPct = stockBuy > 0m ? Math.Round((stockEval - stockBuy) / stockBuy * 100m, 2) : 0m;
+
+            // 섹터별 보유 비중 계산
+            var sectorTotals = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+            foreach (var h in holdings)
+            {
+                string sec = ClassifySectorSimple(h.StockName, market);
+                if (!sectorTotals.ContainsKey(sec)) sectorTotals[sec] = 0m;
+                sectorTotals[sec] += h.TotalEvalAmount;
+            }
+            var topSectors = sectorTotals
+                .OrderByDescending(kv => kv.Value)
+                .Select(kv => $"{kv.Key}({(stockEval > 0 ? Math.Round(kv.Value / stockEval * 100m, 0) : 0)}%)")
+                .ToList();
+
+            // 위험·우선정리 후보 (장기/ETF 적립 모드 제외)
+            var trimCandidates = new List<string>();
+            foreach (var h in holdings)
+            {
+                if (h.IsLongTermEtf) continue;
+                var v = StockVerdictHelper.Evaluate(h);
+                bool isWeak = h.FinalScore <= 4 || h.HasCriticalLandmine || h.ProfitRate <= -8m ||
+                              v.BadgeText.Contains("비중축소") || v.BadgeText.Contains("급락") ||
+                              (!string.IsNullOrEmpty(h.MajorSupplyBadge) && h.MajorSupplyBadge.Contains("메이저 매도"));
+                if (isWeak)
+                {
+                    trimCandidates.Add($"{h.StockName}(점수:{h.FinalScore}, 수익:{h.ProfitRate:+0.0;-0.0}%, 액션:{v.BadgeText}, 수급:{h.MajorSupplyBadge})");
+                }
+            }
+
+            // 관심종목 중 즉시 매수추천 후보
+            var buyPicks = watchlists
+                .Where(x => !x.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(x.StockName))
+                .Select(x => new { Item = x, Verdict = StockVerdictHelper.Evaluate(x) })
+                .Where(x => x.Verdict.CanBuy)
+                .OrderByDescending(x => x.Item.FinalScore)
+                .Take(5)
+                .Select(x => $"{x.Item.StockName}({x.Item.FinalScore}점, RSI {x.Item.Rsi:F0}, 매수가 {MarketFormatHelper.FormatPrice(x.Item.RecommendedBuyPrice, market)})")
+                .ToList();
+
+            string thermoText = thermo != null && thermo.IsSuccess
+                ? $"{thermo.BadgeText} (20일선 이격 {thermo.DisparityPercent:+0.0;-0.0}%)"
+                : "체온 수집 대기";
+
+            int antScore = market == MarketRegion.US
+                ? (sentiment?.UsAntIndexScore ?? 50)
+                : (sentiment?.AntIndexScore ?? 50);
+            string antStatus = market == MarketRegion.US
+                ? (sentiment?.UsAntIndexStatusKo ?? "균형")
+                : (sentiment?.AntIndexStatusKo ?? "균형");
+            string fgText = sentiment != null && sentiment.HasFearGreed
+                ? $"CNN 공포탐욕 {sentiment.FearGreedScore:F0}({sentiment.FearGreedRatingKo})"
+                : "CNN 대기";
+            string vixText = sentiment != null && sentiment.HasVix
+                ? $"VIX {sentiment.VixValue:F1}({sentiment.VixStatusKo})"
+                : "VIX 대기";
+
+            result.MetricsSummaryText =
+                $"총 자산: {MarketFormatHelper.FormatPrice(totalAsset, market)} (주식 {MarketFormatHelper.FormatPrice(stockEval, market)} · 현금 {cashPct:F1}%)  |  " +
+                $"보유 {holdings.Count} · 관심 {watchlists.Count} (매수추천 {buyPicks.Count})  |  " +
+                $"개미지수 {antScore}({antStatus}) · {fgText}";
+
+            // Gemini API 호출 시도
+            string apiKey = GetApiKey();
+            if (!string.IsNullOrWhiteSpace(apiKey))
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"당신은 개인 투자자를 전담하는 냉철하고 직설적인 멀티-퍼스펙티브 수석 포트폴리오 매니저입니다. 대상 시장: {(market == MarketRegion.US ? "미국 주식(US)" : "한국 주식(KR)")}.");
+                sb.AppendLine("아래 실제 계좌 팩트를 보고, 뻔한 원론 대신 구체적인 종목명과 숫자를 인용해 4가지 서로 다른 시각에서 솔직하고 실전적인 조언을 한국어 JSON으로만 작성하세요.");
+                sb.AppendLine();
+                sb.AppendLine($"[계좌 요약] 총 자산 {MarketFormatHelper.FormatPrice(totalAsset, market)} | 주식 평가 {MarketFormatHelper.FormatPrice(stockEval, market)} (수익률 {totalPnlPct:+0.00;-0.00}%) | 예수금(현금) {MarketFormatHelper.FormatPrice(cash, market)} (현금 비중 {cashPct:F1}%)");
+                sb.AppendLine($"[시장 환경] 체온: {thermoText} | {fgText} | {vixText} | 개미심리지수: {antScore}/100 ({antStatus})");
+                sb.AppendLine($"[섹터 비중] {(topSectors.Count > 0 ? string.Join(", ", topSectors) : "보유 종목 없음")}");
+                sb.AppendLine($"[보유 종목 ({holdings.Count}개)]");
+                foreach (var h in holdings.OrderByDescending(x => x.TotalEvalAmount).Take(15))
+                {
+                    string etfTag = h.IsLongTermEtf ? "[장기/ETF보호]" : "";
+                    sb.AppendLine($"- {h.StockName} {etfTag}: 평가 {MarketFormatHelper.FormatPrice(h.TotalEvalAmount, market)}, 수익률 {h.ProfitRate:+0.0;-0.0}%, 종합 {h.FinalScore}점, RSI {h.Rsi:F0}, 수급 {h.MajorSupplyBadge}, 지뢰 {h.LandmineBadge}");
+                }
+                sb.AppendLine($"[리스크·정리 검토 대상] {(trimCandidates.Count > 0 ? string.Join(" / ", trimCandidates) : "특별한 위험 종목 없음")}");
+                sb.AppendLine($"[관심종목 중 현재 매수추천 ({buyPicks.Count}개)] {(buyPicks.Count > 0 ? string.Join(" / ", buyPicks) : "없음")}");
+                sb.AppendLine();
+                sb.AppendLine("반드시 아래 5개 키를 가진 순수 JSON 객체만 출력하세요 (각 항목은 2~4문장, 줄바꿈은 \\n 사용, 마크다운 기호 없이 깔끔한 문장):");
+                sb.AppendLine("{");
+                sb.AppendLine("  \"cash_stance\": \"예수금 비중과 현재 시장 체온·VIX 대비 너무 소극적인지/적정한지/과열인지 직설 평가 및 권장 현금·투입 비중\",");
+                sb.AppendLine("  \"urgent_trim\": \"보유 종목 중 우선 정리·비중축소해야 할 종목과 사유 (장기/ETF보호 종목은 칼손절 강요 금지, 위험 종목 없으면 잘 유지 중이라고 명시)\",");
+                sb.AppendLine("  \"sector_opportunity\": \"현재 섹터 쏠림/공백 지적 및 매수추천 뜬 관심종목 중 우선 공략해 볼 후보 제안\",");
+                sb.AppendLine("  \"sentiment_contrarian\": \"개미지수·CNN 공포탐욕·VIX 관점에서의 역발상 대응 시각 (개미 과열이면 경계, 공포·투매면 분할 기회 등)\",");
+                sb.AppendLine("  \"today_action\": \"지금 당장 실행할 오늘의 1순위 행동 지침 1~2문장\"");
+                sb.AppendLine("}");
+
+                string[] modelsToTry = new[] { "gemini-2.5-flash", "gemini-2.5-flash-lite" };
+                foreach (var modelName in modelsToTry)
+                {
+                    try
+                    {
+                        string requestBody = JsonConvert.SerializeObject(new
+                        {
+                            contents = new[] { new { parts = new[] { new { text = sb.ToString() } } } },
+                            generationConfig = new
+                            {
+                                temperature = 0.35,
+                                maxOutputTokens = 2048,
+                                responseMimeType = "application/json",
+                                thinkingConfig = new { thinkingBudget = 0 }
+                            }
+                        });
+
+                        string apiUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={apiKey}";
+                        using (var content = new StringContent(requestBody, Encoding.UTF8, "application/json"))
+                        using (var response = await _httpClient.PostAsync(apiUrl, content).ConfigureAwait(false))
+                        {
+                            if (!response.IsSuccessStatusCode) continue;
+                            string resJson = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            var resObj = JObject.Parse(resJson);
+                            string rawText = resObj["candidates"]?[0]?["content"]?["parts"]?[0]?["text"]?.ToString() ?? string.Empty;
+                            if (string.IsNullOrWhiteSpace(rawText)) continue;
+
+                            int sIdx = rawText.IndexOf('{');
+                            int eIdx = rawText.LastIndexOf('}');
+                            if (sIdx >= 0 && eIdx > sIdx)
+                            {
+                                var parsed = JObject.Parse(rawText.Substring(sIdx, eIdx - sIdx + 1));
+                                result.CashStanceAdvice = parsed["cash_stance"]?.ToString()?.Trim();
+                                result.UrgentTrimAdvice = parsed["urgent_trim"]?.ToString()?.Trim();
+                                result.SectorOpportunityAdvice = parsed["sector_opportunity"]?.ToString()?.Trim();
+                                result.SentimentContrarianAdvice = parsed["sentiment_contrarian"]?.ToString()?.Trim();
+                                result.TodayActionPlan = parsed["today_action"]?.ToString()?.Trim();
+
+                                if (!string.IsNullOrWhiteSpace(result.CashStanceAdvice) && !string.IsNullOrWhiteSpace(result.TodayActionPlan))
+                                {
+                                    result.IsGeminiUsed = true;
+                                    result.SourceEngine = $"Gemini AI ({modelName})";
+                                    return result;
+                                }
+                            }
+                        }
+                    }
+                    catch { continue; }
+                }
+            }
+
+            // Gemini 키 미설정/오류 시 100% 정량 룰 기반 다각도 코칭 폴백
+            result.IsGeminiUsed = false;
+            result.SourceEngine = "자체 정량 포트폴리오 코칭 엔진";
+
+            bool isFear = StockVerdictHelper.IsFearDefenseMode;
+            if (cashPct >= 60m && !isFear)
+            {
+                result.CashStanceAdvice = $"• 현재 예수금 비중이 {cashPct:F1}%로 방어력은 매우 높지만, 정상·조정장 기준으로는 다소 소극적인 운용입니다.\n• 매수추천 6점↑ 우량 눌림목이 확인되면 현금의 15~25% 범위에서 단계적 분할 투입을 검토해 볼 만합니다.";
+            }
+            else if (cashPct < 20m)
+            {
+                result.CashStanceAdvice = $"• 현재 예수금 비중이 {cashPct:F1}%로 공격적 풀매수에 가까운 상태입니다.\n• 급락장 방어 여력이 부족하므로 신규 추격 매수는 멈추고, 수익 종목 일부 분할 익절로 현금 25~30% 확보를 권고합니다.";
+            }
+            else
+            {
+                result.CashStanceAdvice = $"• 현재 예수금 비중 {cashPct:F1}% / 주식 {100m - cashPct:F1}%로 균형 잡힌 자금 배분 상태입니다.\n• 시장 체온({thermoText})에 맞춰 현금 30% 선을 유지하면서 손익비 좋은 타점에만 선별 대응하세요.";
+            }
+
+            result.UrgentTrimAdvice = trimCandidates.Count > 0
+                ? $"• 우선 점검·정리 검토 대상 ({trimCandidates.Count}종목):\n  - {string.Join("\n  - ", trimCandidates.Take(4))}\n• 점수 약화·손절 근접 종목은 본전 심리 대신 반등 구간 비중 축소 또는 원칙 손절로 자금을 회수하세요."
+                : "• 현재 보유 종목 중 즉각 정리해야 할 위험·지뢰 종목이 감지되지 않았습니다.\n• 각 종목의 손절 방어선과 목표가 설정만 유지하며 추세를 지켜보세요.";
+
+            string sectorLine = topSectors.Count > 0 ? string.Join(", ", topSectors.Take(4)) : "보유 섹터 없음";
+            string pickLine = buyPicks.Count > 0 ? string.Join("\n  - ", buyPicks.Take(3)) : "현재 즉시 매수추천 후보 없음";
+            result.SectorOpportunityAdvice =
+                $"• 현재 섹터 분포: {sectorLine}\n" +
+                $"• 단일 섹터 비중이 45%를 넘지 않도록 분산하고, 관심종목 매수추천 후보를 우선 검토하세요:\n  - {pickLine}";
+
+            string antAdvice = antScore >= 70
+                ? $"개미 심리지수가 {antScore}점({antStatus})으로 개인 과열 구간입니다. 역발상 관점에서 추격 매수를 자제하고 익절에 무게를 두세요."
+                : (antScore <= 35
+                    ? $"개미 심리지수가 {antScore}점({antStatus})으로 개인 투매·공포 구간입니다. 우량주 분할 매집 기회를 노려볼 시점입니다."
+                    : $"개미 심리지수 {antScore}점({antStatus}), {fgText}, {vixText}로 중립권입니다. 지수보다 개별 수급과 차트 타점에 집중하세요.");
+            result.SentimentContrarianAdvice = $"• {antAdvice}";
+
+            result.TodayActionPlan = trimCandidates.Count > 0
+                ? $"1순위: 위험·약세 보유 종목({trimCandidates.Count}건) 손절선·비중 축소 점검 후, 현금 여력({cashPct:F1}%) 범위에서 우량 매수추천 종목 분할 대응."
+                : (buyPicks.Count > 0
+                    ? $"1순위: 보유 종목 방어 상태 양호! 현금 비중({cashPct:F1}%)을 활용해 관심 매수추천 후보({buyPicks.Count}건) 중 최상위 1~2종목 분할 진입 검토."
+                    : $"1순위: 무리한 신규 진입 없이 현금({cashPct:F1}%)과 기존 보유 종목의 목표가·손절가 원칙을 유지하며 관망.");
+
+            return result;
+        }
+
+        private static string ClassifySectorSimple(string stockName, MarketRegion market)
+        {
+            string n = (stockName ?? string.Empty).ToUpperInvariant();
+            if (n.Contains("ETF") || n.Contains("KODEX") || n.Contains("TIGER") || n.Contains("ACE ") || n.Contains("SOL ") || n.Contains("QQQ") || n.Contains("SPY") || n.Contains("SCHD"))
+                return "ETF·지수";
+            if (n.Contains("삼성전자") || n.Contains("하이닉스") || n.Contains("반도체") || n.Contains("NVDA") || n.Contains("AMD") || n.Contains("AVGO") || n.Contains("TSM") || n.Contains("MU"))
+                return "반도체·AI";
+            if (n.Contains("현대차") || n.Contains("기아") || n.Contains("모비스") || n.Contains("TSLA"))
+                return "자동차·모빌리티";
+            if (n.Contains("바이오") || n.Contains("셀트리온") || n.Contains("제약") || n.Contains("휴젤") || n.Contains("LLY") || n.Contains("UNH"))
+                return "바이오·헬스";
+            if (n.Contains("중공업") || n.Contains("에어로") || n.Contains("항공") || n.Contains("로템") || n.Contains("LIG") || n.Contains("두산"))
+                return "방산·조선·인프라";
+            if (n.Contains("금융") || n.Contains("은행") || n.Contains("지주") || n.Contains("증권") || n.Contains("보험") || n.Contains("JPM"))
+                return "금융";
+            if (n.Contains("NAVER") || n.Contains("카카오") || n.Contains("크래프톤") || n.Contains("MSFT") || n.Contains("AAPL") || n.Contains("GOOG") || n.Contains("META") || n.Contains("AMZN"))
+                return "빅테크·플랫폼";
+            if (n.Contains("통신") || n.Contains("텔레콤") || n.Contains("유플러스") || n.Contains("KT") || n.Contains("오리온") || n.Contains("아모레"))
+                return "통신·소비재";
+            return market == MarketRegion.US ? "미국 일반" : "기타 업종";
+        }
+    }
+
+    public class PortfolioCoachingResult
+    {
+        public bool IsGeminiUsed { get; set; } = false;
+        public string SourceEngine { get; set; } = "자체 정량 코칭 엔진";
+        public DateTime GeneratedAt { get; set; } = DateTime.Now;
+        public string MetricsSummaryText { get; set; } = string.Empty;
+        public string CashStanceAdvice { get; set; } = string.Empty;
+        public string UrgentTrimAdvice { get; set; } = string.Empty;
+        public string SectorOpportunityAdvice { get; set; } = string.Empty;
+        public string SentimentContrarianAdvice { get; set; } = string.Empty;
+        public string TodayActionPlan { get; set; } = string.Empty;
+
+        public string ToPlainText()
+        {
+            return $"[AI 포트폴리오 다각도 종합 코칭] ({SourceEngine} / {GeneratedAt:yyyy-MM-dd HH:mm})\n" +
+                   $"{MetricsSummaryText}\n\n" +
+                   $"1. 현금 비중 & 투자 공격성 시각\n{CashStanceAdvice}\n\n" +
+                   $"2. 리스크 & 우선 정리·축소 시각\n{UrgentTrimAdvice}\n\n" +
+                   $"3. 섹터 균형 & 매수 기회 포착 시각\n{SectorOpportunityAdvice}\n\n" +
+                   $"4. 시장 심리 & 역발상 거시 시각\n{SentimentContrarianAdvice}\n\n" +
+                   $"⚡ 오늘의 1순위 행동 지침\n{TodayActionPlan}";
+        }
     }
 }
