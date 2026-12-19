@@ -810,7 +810,11 @@ namespace GateHelper.StockAdvisor
             // 1. 거시 지표 및 정보 신뢰도 (1~2줄 압축 요약)
             string stars = new string('★', diag.SourceReliability) + new string('☆', 5 - diag.SourceReliability);
             string impactDesc = diag.PolicyImpact > 0 ? "호재성 정책/실적 수혜" : (diag.PolicyImpact < 0 ? "악재성 규제/비용 충격" : "중립 영향");
-            AppendText($"• 정보 신뢰도 : {stars} ({diag.SourceReliability} / 5점)  |  정책 영향 : {(diag.PolicyImpact > 0 ? "+" : "")}{diag.PolicyImpact}점 ({impactDesc})\n\n", RtbHeaderBoldFont, Color.FromArgb(180, 215, 245));
+            string newsEvidenceText = (diag.HasNewsEvidence && diag.GroundedNewsScore.HasValue)
+                ? $"{diag.GroundedNewsScore.Value}/10점 (최근 공시 근거)"
+                : "근거 없음 (최근 공시·뉴스 미제공)";
+            AppendText($"• 정보 신뢰도 : {stars} ({diag.SourceReliability} / 5점)  |  정책 영향 : {(diag.PolicyImpact > 0 ? "+" : "")}{diag.PolicyImpact}점 ({impactDesc})\n", RtbHeaderBoldFont, Color.FromArgb(180, 215, 245));
+            AppendText($"• AI 뉴스 평가 : {newsEvidenceText}\n\n", RtbHeaderBoldFont, diag.HasNewsEvidence ? Color.FromArgb(165, 230, 195) : Color.FromArgb(175, 185, 205));
 
             // 2. 심층 대응 논리 및 판단 근거 (본문 중심)
             AppendText("【 AI 참모 심층 대응 논리 및 판단 근거 】\n", RtbSectionFont, Color.FromArgb(0, 230, 255));

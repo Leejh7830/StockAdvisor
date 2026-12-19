@@ -226,6 +226,7 @@ namespace GateHelper.StockAdvisor
                     IsSupplyDataValid = intel.IsSupplySuccess,
                     IsFinanceDataValid = intel.IsFinanceSuccess,
                     IsDisclosureDataValid = intel.IsDisclosureSuccess,
+                    RecentDisclosuresSummary = intel.RecentDisclosuresSummary,
                     DebtRatio = intel.DebtRatio,
                     ConsecutiveLossYears = intel.ConsecutiveLossYears,
                     QuantBadge = quant.QuantGradeBadge,

@@ -311,13 +311,14 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
-        private static async Task<(bool Ok, string ModelUsed, string Error, MarketBriefing Briefing, List<StockRiskDiagnosis> Diagnoses)>
-            DiagnoseBatchWithGeminiAsync(List<StockHoldingItem> batch, GlobalMarketSnapshot marketIntel, string apiKey, bool includeBriefing)
+        /// <summary>
+        /// Gemini 배치 진단 프롬프트 생성 (종목별 최근 90일 이내 실제 공시 제목·날짜·출처를 근거로 주입하며,
+        /// 제공 자료가 없을 때는 추측으로 newsScore를 생성하지 않도록 명시)
+        /// </summary>
+        public static string BuildBatchPrompt(List<StockHoldingItem> batch, GlobalMarketSnapshot marketIntel, MarketRegion batchMarket, bool includeBriefing)
         {
             var sbPrompt = new StringBuilder();
-            bool isUsBatch = (batch != null && batch.Count > 0 && MarketFormatHelper.IsUsTicker(batch[0].StockCode))
-                             || MarketFormatHelper.ActiveMarket == MarketRegion.US;
-            MarketRegion batchMarket = isUsBatch ? MarketRegion.US : MarketRegion.KR;
+            bool isUsBatch = batchMarket == MarketRegion.US;
 
             if (isUsBatch)
             {
@@ -354,7 +355,10 @@ namespace GateHelper.StockAdvisor.Services
                     : (item.LandmineBadge != null && item.LandmineBadge.Contains("주주환원")
                         ? "없음(호재:주주환원)"
                         : (item.LandmineBadge != null && item.LandmineBadge.Contains("클린") ? "없음(안전)" : item.LandmineBadge));
-                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{MarketFormatHelper.FormatPrice(item.CurrentPrice, batchMarket)}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 재무지뢰:{mine}, 지지선:{MarketFormatHelper.FormatPrice(item.SupportPrice, batchMarket)}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
+                string discEvidence = !string.IsNullOrWhiteSpace(item.RecentDisclosuresSummary)
+                    ? item.RecentDisclosuresSummary
+                    : "없음(근거자료 미제공)";
+                sbPrompt.AppendLine($"- {item.StockName}({item.StockCode}) [{role}], 현재가:{MarketFormatHelper.FormatPrice(item.CurrentPrice, batchMarket)}, 등락:{item.ChangeRate:+0.0;-0.0}%, RSI:{item.Rsi:F1}, 거래량:{item.VolumeRatio:F0}%, 차트:{item.ChartScore}/10, 수급:{item.MajorSupplyBadge}, 재무지뢰:{mine}, 최근공시(90일이내):{discEvidence}, 지지선:{MarketFormatHelper.FormatPrice(item.SupportPrice, batchMarket)}(위험:{item.DownsideRiskPercent:F1}%), 손익비:{item.RiskScore}/10");
             }
 
             sbPrompt.AppendLine();
@@ -363,6 +367,7 @@ namespace GateHelper.StockAdvisor.Services
             sbPrompt.AppendLine("※ 절대 원칙 2: 치명지뢰(3년적자·CB/BW·유상증자)가 있는 종목은 반드시 GroupA(매수금지/비중축소)로 분류하세요.");
             sbPrompt.AppendLine("※ 절대 원칙 3: 장기ETF는 단기 손절 대신 분할 적립·보유 관점으로 조언하세요.");
             sbPrompt.AppendLine($"※ 절대 원칙 4: 위 {batch.Count}개 종목을 단 하나도 누락하지 말고 모두 diagnoses 배열에 포함하세요. reason은 핵심 1문장으로 간결하게 작성하세요.");
+            sbPrompt.AppendLine("※ 절대 원칙 5(근거 엄수): '최근공시(90일이내)'에 실제 공시가 제공된 종목만 그 범위 안에서 newsScore(1~10)를 평가하세요. '없음(근거자료 미제공)'인 종목은 기억·추측으로 점수를 만들지 말고 newsScore를 반드시 null로 반환하세요.");
             sbPrompt.AppendLine("※ 서식 규칙: JSON 문자열 내부에 큰따옴표(\")와 줄바꿈을 넣지 말고 작은따옴표(')를 사용하세요.");
             sbPrompt.AppendLine("{");
             if (includeBriefing)
@@ -375,7 +380,7 @@ namespace GateHelper.StockAdvisor.Services
             sbPrompt.AppendLine("  \"diagnoses\": [");
             sbPrompt.AppendLine("    {");
             sbPrompt.AppendLine(isUsBatch ? "      \"stockCode\": \"NVDA\"," : "      \"stockCode\": \"005930\",");
-            sbPrompt.AppendLine("      \"newsScore\": 1~10 (1=치명악재, 5=중립, 10=초대형호재),");
+            sbPrompt.AppendLine("      \"newsScore\": 1~10 또는 null (최근공시 근거가 없을 때는 반드시 null),");
             sbPrompt.AppendLine("      \"reliability\": 1~5,");
             sbPrompt.AppendLine("      \"policyImpact\": -5~+5,");
             sbPrompt.AppendLine("      \"group\": \"GroupA\" | \"GroupB\" | \"GroupC\",");
@@ -386,7 +391,100 @@ namespace GateHelper.StockAdvisor.Services
             sbPrompt.AppendLine("  ]");
             sbPrompt.AppendLine("}");
 
-            string promptText = sbPrompt.ToString();
+            return sbPrompt.ToString();
+        }
+
+        /// <summary>
+        /// Gemini 응답 JSON 토큰을 StockRiskDiagnosis로 파싱합니다.
+        /// 실제 뉴스·공시 근거가 없는 종목은 모델이 임의로 숫자를 반환하더라도 강제로 '근거 없음(null)' 처리합니다.
+        /// </summary>
+        public static StockRiskDiagnosis ParseSingleDiagnosisToken(JToken token, StockHoldingItem matchedItem, string succeededModel)
+        {
+            if (token == null || matchedItem == null) return null;
+
+            bool hasRealEvidence = !string.IsNullOrWhiteSpace(matchedItem.RecentDisclosuresSummary);
+            int? groundedNewsScore = null;
+            if (hasRealEvidence)
+            {
+                var nsTok = token["newsScore"];
+                if (nsTok != null && nsTok.Type != JTokenType.Null)
+                {
+                    int parsedNs = SafeParseInt(nsTok, 0);
+                    if (parsedNs >= 1 && parsedNs <= 10)
+                    {
+                        groundedNewsScore = parsedNs;
+                    }
+                }
+            }
+
+            int rel = Math.Max(1, Math.Min(5, SafeParseInt(token["reliability"], 3)));
+            int pol = Math.Max(-5, Math.Min(5, SafeParseInt(token["policyImpact"], 0)));
+            string grpStr = token["group"]?.ToString() ?? "GroupB";
+            Enum.TryParse<PositionGroup>(grpStr, true, out var posGroup);
+
+            string act = token["action"]?.ToString() ?? "관망 유지";
+            decimal cut = matchedItem.TargetStopPrice > 0
+                ? matchedItem.TargetStopPrice
+                : SafeParseDecimal(token["targetCutPrice"], 0m);
+            string rsn = token["reason"]?.ToString() ?? string.Empty;
+
+            int cScore = matchedItem.ChartScore > 0 ? matchedItem.ChartScore : 5;
+            int sfScore = matchedItem.SupplyFinanceScore > 0 ? matchedItem.SupplyFinanceScore : 5;
+            int rScore = matchedItem.RiskScore > 0 ? matchedItem.RiskScore : 5;
+
+            // [매수추천·종합점수 100% 정량 팩트 독립 원칙]
+            // Gemini AI는 해설/브리핑 전용으로 동작하며, 기존 정량 종합점수(FinalScore) 및 매수추천 판정을 절대 변경하지 않음!
+            int fScore = matchedItem.FinalScore > 0
+                ? matchedItem.FinalScore
+                : ComputeUnifiedFinalScore(cScore, sfScore, 5, rScore, matchedItem.HasCriticalLandmine, hasAiNews: false);
+
+            // 치명적 지뢰 및 과열 안전벨트 강제 적용
+            if (matchedItem.HasCriticalLandmine)
+            {
+                posGroup = PositionGroup.GroupA;
+                if (!act.Contains("지뢰") && !act.Contains("금지"))
+                {
+                    act = "[지뢰경보] 매수 금지! " + act;
+                }
+            }
+            else if (matchedItem.Rsi >= 68.0m && !act.Contains("과열"))
+            {
+                act = "[과열주의] 추격매수 금지! " + act;
+                posGroup = PositionGroup.GroupB;
+            }
+
+            return new StockRiskDiagnosis
+            {
+                StockCode = matchedItem.StockCode,
+                StockName = matchedItem.StockName,
+                SourceReliability = rel,
+                PolicyImpact = pol,
+                HasNewsEvidence = hasRealEvidence && groundedNewsScore.HasValue,
+                GroundedNewsScore = groundedNewsScore,
+                NewsScore = groundedNewsScore ?? 0,
+                ChartScore = cScore,
+                SupplyFinanceScore = sfScore,
+                RiskScore = rScore,
+                FinalScore = fScore,
+                TimingWarning = matchedItem.TimingWarning,
+                Group = posGroup,
+                Grade = GradeHelper.CalculateGrade(fScore, matchedItem.Rsi, matchedItem.ChangeRate),
+                RecommendedAction = act,
+                TargetCutPrice = cut,
+                ReasonSummary = rsn,
+                DiagnosisSource = $"Gemini AI ({succeededModel})",
+                IsFallbackRule = false,
+                DiagnosedAt = DateTime.Now
+            };
+        }
+
+        private static async Task<(bool Ok, string ModelUsed, string Error, MarketBriefing Briefing, List<StockRiskDiagnosis> Diagnoses)>
+            DiagnoseBatchWithGeminiAsync(List<StockHoldingItem> batch, GlobalMarketSnapshot marketIntel, string apiKey, bool includeBriefing)
+        {
+            bool isUsBatch = (batch != null && batch.Count > 0 && MarketFormatHelper.IsUsTicker(batch[0].StockCode))
+                             || MarketFormatHelper.ActiveMarket == MarketRegion.US;
+            MarketRegion batchMarket = isUsBatch ? MarketRegion.US : MarketRegion.KR;
+            string promptText = BuildBatchPrompt(batch, marketIntel, batchMarket, includeBriefing);
 
             var preferred = UserPreferredModel;
             var modelsToTry = new List<string> { preferred };
@@ -521,64 +619,11 @@ namespace GateHelper.StockAdvisor.Services
                         var matchedItem = batch.Find(x => x.StockCode.TrimStart('0').Equals(code.TrimStart('0'), StringComparison.OrdinalIgnoreCase));
                         if (matchedItem == null) continue;
 
-                        int nScore = Math.Max(1, Math.Min(10, SafeParseInt(token["newsScore"], 5)));
-                        int rel = Math.Max(1, Math.Min(5, SafeParseInt(token["reliability"], 3)));
-                        int pol = Math.Max(-5, Math.Min(5, SafeParseInt(token["policyImpact"], 0)));
-                        string grpStr = token["group"]?.ToString() ?? "GroupB";
-                        Enum.TryParse<PositionGroup>(grpStr, true, out var posGroup);
-
-                        string act = token["action"]?.ToString() ?? "관망 유지";
-                        decimal cut = matchedItem.TargetStopPrice > 0
-                            ? matchedItem.TargetStopPrice
-                            : SafeParseDecimal(token["targetCutPrice"], 0m);
-                        string rsn = token["reason"]?.ToString() ?? string.Empty;
-
-                        int cScore = matchedItem.ChartScore > 0 ? matchedItem.ChartScore : 5;
-                        int sfScore = matchedItem.SupplyFinanceScore > 0 ? matchedItem.SupplyFinanceScore : 5;
-                        int rScore = matchedItem.RiskScore > 0 ? matchedItem.RiskScore : 5;
-
-                        // [매수추천·종합점수 100% 정량 팩트 독립 원칙]
-                        // Gemini AI는 해설/브리핑 전용으로 동작하며, 기존 정량 종합점수(FinalScore) 및 매수추천 판정을 절대 변경하지 않음!
-                        int fScore = matchedItem.FinalScore > 0
-                            ? matchedItem.FinalScore
-                            : ComputeUnifiedFinalScore(cScore, sfScore, 5, rScore, matchedItem.HasCriticalLandmine, hasAiNews: false);
-
-                        // 치명적 지뢰 및 과열 안전벨트 강제 적용
-                        if (matchedItem.HasCriticalLandmine)
+                        var parsedDiag = ParseSingleDiagnosisToken(token, matchedItem, succeededModel);
+                        if (parsedDiag != null)
                         {
-                            posGroup = PositionGroup.GroupA;
-                            if (!act.Contains("지뢰") && !act.Contains("금지"))
-                            {
-                                act = "[지뢰경보] 매수 금지! " + act;
-                            }
+                            diags.Add(parsedDiag);
                         }
-                        else if (matchedItem.Rsi >= 68.0m && !act.Contains("과열"))
-                        {
-                            act = "[과열주의] 추격매수 금지! " + act;
-                            posGroup = PositionGroup.GroupB;
-                        }
-
-                        diags.Add(new StockRiskDiagnosis
-                        {
-                            StockCode = matchedItem.StockCode,
-                            StockName = matchedItem.StockName,
-                            SourceReliability = rel,
-                            PolicyImpact = pol,
-                            NewsScore = nScore,
-                            ChartScore = cScore,
-                            SupplyFinanceScore = sfScore,
-                            RiskScore = rScore,
-                            FinalScore = fScore,
-                            TimingWarning = matchedItem.TimingWarning,
-                            Group = posGroup,
-                            Grade = GradeHelper.CalculateGrade(fScore, matchedItem.Rsi, matchedItem.ChangeRate),
-                            RecommendedAction = act,
-                            TargetCutPrice = cut,
-                            ReasonSummary = rsn,
-                            DiagnosisSource = $"Gemini AI ({succeededModel})",
-                            IsFallbackRule = false,
-                            DiagnosedAt = DateTime.Now
-                        });
                     }
                     catch { }
                 }

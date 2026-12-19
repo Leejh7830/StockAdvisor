@@ -542,6 +542,7 @@ namespace GateHelper.StockAdvisor.Models
         public bool IsSupplyDataValid { get; set; } = true;
         public bool IsFinanceDataValid { get; set; } = true;
         public bool IsDisclosureDataValid { get; set; } = true;
+        public string RecentDisclosuresSummary { get; set; } = string.Empty;
 
         // --- 실적 발표(어닝) D-Day 레이더 지표 ---
         public int? EarningsDaysRemaining { get; set; } = null;
@@ -728,6 +729,16 @@ namespace GateHelper.StockAdvisor.Models
         /// 진단 엔진 출처 (예: "Gemini AI (gemini-2.5-flash)" 또는 "자체 정량 룰 엔진")
         /// </summary>
         public string DiagnosisSource { get; set; } = string.Empty;
+
+        /// <summary>
+        /// 실제 뉴스·공시 근거 자료가 제공되어 Gemini 뉴스 점수가 산출되었는지 여부
+        /// </summary>
+        public bool HasNewsEvidence { get; set; } = false;
+
+        /// <summary>
+        /// 근거 자료 기반 Gemini 뉴스 점수 (자료 없음 시 null -> 화면에 '근거 없음' 표시)
+        /// </summary>
+        public int? GroundedNewsScore { get; set; } = null;
 
         public bool IsFallbackRule { get; set; } = false;
 

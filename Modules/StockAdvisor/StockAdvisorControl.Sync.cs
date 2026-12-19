@@ -62,6 +62,7 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 await RefreshMarketThermometerAsync();
                 RecordBuyRecommendationsSnapshot();
+                _ = OutcomeTrackingService.TryEvaluatePendingOutcomesThrottledAsync();
                 CheckAndDispatchPriceTouchAlerts();
                 _ = CheckAndDispatchLeaderRadarAlertsAsync();
 
@@ -284,6 +285,7 @@ namespace GateHelper.StockAdvisor
                             item.HasCriticalLandmine = intel.HasCriticalLandmine;
                             item.DebtRatio = intel.DebtRatio;
                             item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
+                            item.RecentDisclosuresSummary = intel.RecentDisclosuresSummary;
 
                             // 4대 정통 퀀트 팩터 단일 산출기 적용 (100% 실시간 정량 팩트 기준 — Gemini AI 토큰/응답과 완전 독립)
                             if (ind.IsSuccess || item.FinalScore <= 0)

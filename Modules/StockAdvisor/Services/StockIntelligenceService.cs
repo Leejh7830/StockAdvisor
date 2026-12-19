@@ -104,7 +104,9 @@ namespace GateHelper.StockAdvisor.Services
                 result.IsDisclosureSuccess = discData != null && discData.IsSuccess;
                 result.DebtRatio = finData != null ? finData.DebtRatio : 0m;
                 result.ConsecutiveLossYears = finData != null ? finData.ConsecutiveLossYears : 0;
-                result.RecentDisclosuresSummary = discData != null ? discData.RecentSummary : string.Empty;
+                result.RecentDisclosuresSummary = (discData != null && discData.RecentDatedEntries != null && discData.RecentDatedEntries.Count > 0)
+                    ? string.Join(" / ", discData.RecentDatedEntries)
+                    : (discData != null ? discData.RecentSummary : string.Empty);
 
                 ApplyLandmineClassification(
                     result,
@@ -555,7 +557,12 @@ namespace GateHelper.StockAdvisor.Services
             return res;
         }
 
-        private class DisclosureResult
+        public const int CriticalLandmineLookbackDays = 180;
+        public const int ShareholderFriendlyLookbackDays = 90;
+        public const int OverheatWarningLookbackDays = 30;
+        public const int RecentSummaryLookbackDays = 90;
+
+        public class DisclosureResult
         {
             public bool IsSuccess { get; set; } = false;
             public bool HasCriticalLandmine { get; set; } = false;
@@ -569,6 +576,133 @@ namespace GateHelper.StockAdvisor.Services
             public string ShareholderDetail { get; set; } = string.Empty;
 
             public string RecentSummary { get; set; } = string.Empty;
+            public List<string> RecentDatedEntries { get; set; } = new List<string>();
+        }
+
+        private static bool TryParseDisclosureDate(JToken item, out DateTime parsedDate)
+        {
+            parsedDate = DateTime.MinValue;
+            if (item == null) return false;
+            string raw = item["datetime"]?.ToString()
+                ?? item["date"]?.ToString()
+                ?? item["rceptDt"]?.ToString();
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+
+            if (DateTime.TryParse(raw.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out parsedDate))
+            {
+                return true;
+            }
+            string digits = raw.Replace("-", "").Replace(".", "").Replace("/", "").Trim();
+            if (digits.Length >= 8 &&
+                DateTime.TryParseExact(digits.Substring(0, 8), "yyyyMMdd", CultureInfo.InvariantCulture, DateTimeStyles.None, out parsedDate))
+            {
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// 공시 JSON 배열에 날짜 유효 기간(지뢰 180일, 주주환원·요약 90일, 단기과열 30일)을 적용해 정량 분석합니다.
+        /// (단위 테스트 및 실전 수집 공용 단일 판정기)
+        /// </summary>
+        public static DisclosureResult ParseDisclosures(JArray arr, DateTime referenceNow)
+        {
+            var res = new DisclosureResult();
+            if (arr == null) return res;
+
+            int checkCount = Math.Min(20, arr.Count);
+            for (int i = 0; i < checkCount; i++)
+            {
+                var entry = arr[i];
+                string title = entry?["title"]?.ToString() ?? string.Empty;
+                if (string.IsNullOrWhiteSpace(title)) continue;
+
+                // 날짜 파싱: 날짜가 확인되지 않거나 기준 기간을 초과한 오래된 공시는 자동 제외
+                if (!TryParseDisclosureDate(entry, out DateTime discDate)) continue;
+                double ageDays = (referenceNow.Date - discDate.Date).TotalDays;
+                if (ageDays < -1.0) ageDays = 0.0; // 시간대 차이로 인한 미래 1일 보정
+
+                string source = entry["author"]?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(source)) source = "DART";
+
+                // 최근 90일 이내 공시만 요약 및 Gemini 근거 목록에 포함
+                if (ageDays <= RecentSummaryLookbackDays)
+                {
+                    if (string.IsNullOrEmpty(res.RecentSummary))
+                    {
+                        res.RecentSummary = $"[{discDate:yyyy-MM-dd}|{source}] {title}";
+                    }
+                    if (res.RecentDatedEntries.Count < 3)
+                    {
+                        res.RecentDatedEntries.Add($"[{discDate:yyyy-MM-dd}|{source}] {title}");
+                    }
+                }
+
+                bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") || title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
+
+                // 1. 단기 과열/투자경고 (최근 30일 이내만 반영)
+                if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열"))
+                {
+                    if (ageDays <= OverheatWarningLookbackDays && !res.HasOverheatWarning && !isResolvedOrCancelled)
+                    {
+                        res.HasOverheatWarning = true;
+                        res.OverheatDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                    continue;
+                }
+
+                // 2. 치명적 지뢰 공시 (최근 180일 이내만 반영 — 오래전 CB/유상증자 영구 지뢰 오판 방지)
+                if (!res.HasCriticalLandmine && ageDays <= CriticalLandmineLookbackDays && !isResolvedOrCancelled)
+                {
+                    bool isCbBwKeyword = title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행");
+                    if (isCbBwKeyword && !title.Contains("취득") && !title.Contains("소각") && !title.Contains("상환"))
+                    {
+                        if (title.Contains("발행") || title.Contains("결정"))
+                        {
+                            res.HasCriticalLandmine = true;
+                            res.CriticalBadge = "CB/BW발행";
+                            res.CriticalDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                        }
+                    }
+                    else if (title.Contains("유상증자 결정") || title.Contains("유상증자결정"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "유상증자";
+                        res.CriticalDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                    else if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정")))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "감사의견거절";
+                        res.CriticalDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                    else if ((title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지")) && !title.Contains("예고"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "관리종목위기";
+                        res.CriticalDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                    else if (title.Contains("횡령") || title.Contains("배임"))
+                    {
+                        res.HasCriticalLandmine = true;
+                        res.CriticalBadge = "횡령배임발생";
+                        res.CriticalDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                }
+
+                // 3. 주주 친화 호재 공시 (최근 90일 이내만 반영)
+                if (!res.HasShareholderFriendly && ageDays <= ShareholderFriendlyLookbackDays)
+                {
+                    if (title.Contains("자기주식 취득") || title.Contains("주식 소각") || title.Contains("배당 결정"))
+                    {
+                        res.HasShareholderFriendly = true;
+                        res.ShareholderDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                    }
+                }
+            }
+
+            res.IsSuccess = true;
+            return res;
         }
 
         private static async Task<DisclosureResult> FetchDisclosureAsync(string stockCode)
@@ -579,80 +713,7 @@ namespace GateHelper.StockAdvisor.Services
                 string url = $"https://m.stock.naver.com/api/stock/{stockCode}/disclosure";
                 string json = await _httpClient.GetStringAsync(url);
                 var arr = JArray.Parse(json);
-                if (arr == null || arr.Count == 0) return res;
-
-                int checkCount = Math.Min(20, arr.Count);
-                for (int i = 0; i < checkCount; i++)
-                {
-                    string title = arr[i]["title"]?.ToString() ?? string.Empty;
-                    bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") || title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
-
-                    // 1. 치명적 지뢰 공시 키워드 필터 (상환·소각·해제·단기과열 예고 오탐 방지)
-                    bool isCbBwKeyword = title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행");
-                    if (isCbBwKeyword && !title.Contains("취득") && !title.Contains("소각") && !title.Contains("상환") && !isResolvedOrCancelled)
-                    {
-                        if (title.Contains("발행") || title.Contains("결정"))
-                        {
-                            res.HasCriticalLandmine = true;
-                            res.CriticalBadge = "CB/BW발행";
-                            res.CriticalDetail = title;
-                            break;
-                        }
-                    }
-                    if (title.Contains("유상증자 결정") && !isResolvedOrCancelled)
-                    {
-                        res.HasCriticalLandmine = true;
-                        res.CriticalBadge = "유상증자";
-                        res.CriticalDetail = title;
-                        break;
-                    }
-                    if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정")) && !isResolvedOrCancelled)
-                    {
-                        res.HasCriticalLandmine = true;
-                        res.CriticalBadge = "감사의견거절";
-                        res.CriticalDetail = title;
-                        break;
-                    }
-                    if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열"))
-                    {
-                        if (!res.HasOverheatWarning && !isResolvedOrCancelled)
-                        {
-                            res.HasOverheatWarning = true;
-                            res.OverheatDetail = title;
-                        }
-                        continue;
-                    }
-                    if ((title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지")) && !isResolvedOrCancelled && !title.Contains("예고"))
-                    {
-                        res.HasCriticalLandmine = true;
-                        res.CriticalBadge = "관리종목위기";
-                        res.CriticalDetail = title;
-                        break;
-                    }
-                    if ((title.Contains("횡령") || title.Contains("배임")) && !isResolvedOrCancelled)
-                    {
-                        res.HasCriticalLandmine = true;
-                        res.CriticalBadge = "횡령배임발생";
-                        res.CriticalDetail = title;
-                        break;
-                    }
-
-                    // 2. 주주 친화 호재 공시
-                    if (!res.HasShareholderFriendly)
-                    {
-                        if (title.Contains("자기주식 취득") || title.Contains("주식 소각") || title.Contains("배당 결정"))
-                        {
-                            res.HasShareholderFriendly = true;
-                            res.ShareholderDetail = title;
-                        }
-                    }
-                }
-
-                if (arr.Count > 0)
-                {
-                    res.RecentSummary = arr[0]["title"]?.ToString() ?? string.Empty;
-                }
-                res.IsSuccess = true;
+                return ParseDisclosures(arr, StockVerdictHelper.KstNow);
             }
             catch { }
             return res;
