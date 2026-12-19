@@ -32,10 +32,48 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static decimal CurrentMarketTemperature { get; set; } = 36.5m;
 
+        private static bool _hasValidMarketTemperature = false;
+
         /// <summary>
-        /// 시장 체온 데이터가 실제 정상 조회되었는지 여부 (조회 실패/미수신 시 이전·초기값 36.5℃를 정상 시장으로 간주하지 않음)
+        /// 시장 체온 데이터 최대 유효 기간 (기본 30분 — 갱신이 멈추면 오래된 값으로 정상 시장을 가정하지 않고 자동 보수 모드 전환)
         /// </summary>
-        public static bool IsMarketTemperatureValid { get; set; } = false;
+        public static TimeSpan MarketTemperatureMaxAge { get; set; } = TimeSpan.FromMinutes(30);
+
+        /// <summary>
+        /// 마지막 시장 체온 정상 수신 시각 (UTC)
+        /// </summary>
+        public static DateTime LastMarketTemperatureUpdatedUtc { get; private set; } = DateTime.MinValue;
+
+        /// <summary>
+        /// 단위 테스트용 UTC 시각 공급자 (운영 기본값: DateTime.UtcNow)
+        /// </summary>
+        public static Func<DateTime> UtcNowProvider { get; set; } = () => DateTime.UtcNow;
+
+        /// <summary>
+        /// 시장 체온 데이터가 실제 정상 조회되었고 유효 기간(30분) 이내인지 여부
+        /// (조회 실패·미수신·만료 시 이전·초기값 36.5℃를 정상 시장으로 간주하지 않음)
+        /// </summary>
+        public static bool IsMarketTemperatureValid
+        {
+            get
+            {
+                if (!_hasValidMarketTemperature || LastMarketTemperatureUpdatedUtc == DateTime.MinValue) return false;
+                DateTime nowUtc = UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow;
+                return (nowUtc - LastMarketTemperatureUpdatedUtc) <= MarketTemperatureMaxAge;
+            }
+            set
+            {
+                _hasValidMarketTemperature = value;
+                if (value)
+                {
+                    LastMarketTemperatureUpdatedUtc = UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow;
+                }
+                else
+                {
+                    LastMarketTemperatureUpdatedUtc = DateTime.MinValue;
+                }
+            }
+        }
 
         /// <summary>
         /// 시장 체온 조회 결과를 반영합니다. 실패 시 이전 정상값을 유지하지 않고 보수(매수 보류) 상태로 전환합니다.
@@ -45,11 +83,13 @@ namespace GateHelper.StockAdvisor.Models
             if (isSuccess && temperature > 0m)
             {
                 CurrentMarketTemperature = temperature;
-                IsMarketTemperatureValid = true;
+                _hasValidMarketTemperature = true;
+                LastMarketTemperatureUpdatedUtc = UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow;
             }
             else
             {
-                IsMarketTemperatureValid = false;
+                _hasValidMarketTemperature = false;
+                LastMarketTemperatureUpdatedUtc = DateTime.MinValue;
             }
         }
 
@@ -485,16 +525,16 @@ namespace GateHelper.StockAdvisor.Models
                     return info;
                 }
 
-                // [데이터 무결성 방어 2] 재무·공시 조회 실패("데이터없음") 시 안전으로 간주하지 않고 신규 매수 보류
-                bool isIntelMissing = !item.IsFinanceDataValid || !item.IsDisclosureDataValid ||
+                // [데이터 무결성 방어 2] 수급·재무·공시 조회 실패("데이터없음") 시 안전/중립으로 간주하지 않고 신규 매수 보류
+                bool isIntelMissing = !item.IsSupplyDataValid || !item.IsFinanceDataValid || !item.IsDisclosureDataValid ||
                                       (!string.IsNullOrEmpty(item.LandmineBadge) && item.LandmineBadge.Contains("데이터없음"));
                 if (isIntelMissing)
                 {
                     info.Type = ActionVerdictType.HoldOrWatch;
                     info.BadgeText = "관망";
-                    info.TitleText = "[ 재무·공시 데이터 미수신 : 안전 미확인 매수 보류 ]";
-                    info.GuideText = $"차트·점수({item.FinalScore}점)는 양호하나 재무 또는 공시 조회에 실패했습니다. 데이터 없음은 안전이 아니므로 정상 조회 후 진입을 검토하세요.";
-                    info.BuyPriceText = $"• 매수가: [재무·공시 미확인 보류] (재조회 후 기준선: {buy1Str})";
+                    info.TitleText = "[ 수급·재무·공시 데이터 미수신 : 안전 미확인 매수 보류 ]";
+                    info.GuideText = $"차트·점수({item.FinalScore}점)는 양호하나 수급·재무·공시 중 일부 데이터 조회에 실패했습니다. 데이터 없음은 안전이 아니므로 정상 조회 후 진입을 검토하세요.";
+                    info.BuyPriceText = $"• 매수가: [핵심 데이터 미확인 보류] (재조회 후 기준선: {buy1Str})";
                     info.BackColor = Color.FromArgb(36, 32, 24);
                     info.ForeColor = Color.FromArgb(255, 205, 110);
                     info.BorderColor = Color.FromArgb(165, 125, 50);

@@ -611,14 +611,18 @@ namespace GateHelper.StockAdvisor.Services
             if (arr == null) return res;
 
             int checkCount = Math.Min(20, arr.Count);
+            int nonEmptyTitleCount = 0;
+            int parsedDateCount = 0;
             for (int i = 0; i < checkCount; i++)
             {
                 var entry = arr[i];
                 string title = entry?["title"]?.ToString() ?? string.Empty;
                 if (string.IsNullOrWhiteSpace(title)) continue;
+                nonEmptyTitleCount++;
 
                 // 날짜 파싱: 날짜가 확인되지 않거나 기준 기간을 초과한 오래된 공시는 자동 제외
                 if (!TryParseDisclosureDate(entry, out DateTime discDate)) continue;
+                parsedDateCount++;
                 double ageDays = (referenceNow.Date - discDate.Date).TotalDays;
                 if (ageDays < -1.0) ageDays = 0.0; // 시간대 차이로 인한 미래 1일 보정
 
@@ -701,7 +705,10 @@ namespace GateHelper.StockAdvisor.Services
                 }
             }
 
-            res.IsSuccess = true;
+            // 공시 항목이 존재하는데 단 1건도 날짜를 파싱하지 못한 경우(API 스키마 변경/오류)에는
+            // "안전"으로 오판하지 않도록 조회 실패(IsSuccess = false)로 보수 처리.
+            // 반대로 빈 배열(arr.Count == 0, 공시 자체가 없는 신규/소형주)은 정상 조회("공시 없음", IsSuccess = true)로 구분.
+            res.IsSuccess = (nonEmptyTitleCount == 0 || parsedDateCount > 0);
             return res;
         }
 
