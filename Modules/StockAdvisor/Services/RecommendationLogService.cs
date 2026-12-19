@@ -82,28 +82,18 @@ namespace GateHelper.StockAdvisor.Services
             if (item.FinalScore < 5) return false; // 4점 이하 명백한 비매수/회피 종목은 노이즈 방지를 위해 기록 제외
 
             var appliedGuards = BuildAppliedGuards(item);
-            bool passedBaseScore = item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
-                                   (item.FinalScore >= 6 && item.ChartScore >= 6 && item.SupplyFinanceScore >= 5);
 
-            // 보유 중(Quantity > 0)이라 추매 제한(RSI 58+ / 평단 보호)으로 관망인 경우는 신규 진입 가드 차단과 분리
-            string decision;
-            if (item.Quantity > 0 && appliedGuards.Count == 0)
-            {
-                decision = "held_skip";
-            }
-            else if (passedBaseScore && appliedGuards.Count > 0)
-            {
-                decision = "guard_blocked";
-            }
-            else
-            {
-                decision = "near_miss";
-            }
+            // [Muse J] 판정기(StockVerdictHelper.Evaluate)가 직접 부여한 RejectionCategory를 단일 진실 원천(SSOT)으로 사용
+            string decision = !string.IsNullOrWhiteSpace(verdict.RejectionCategory)
+                ? verdict.RejectionCategory
+                : "near_miss";
 
             string marketCode = market == MarketRegion.US ? "US" : "KR";
             string normTicker = item.StockCode.Trim().TrimStart('0');
             if (string.IsNullOrEmpty(normTicker)) normTicker = item.StockCode.Trim();
-            string todayKey = DateTimeOffset.Now.ToString("yyyy-MM-dd");
+            // [Muse L] 중복 억제 날짜를 PC 로컬이 아닌 시장별 거래일(KR: KST, US: ET) 기준으로 통일
+            DateTime marketDate = market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
+            string todayKey = marketDate.ToString("yyyy-MM-dd");
             string primaryReason = (verdict.BadgeText ?? "관망").Trim();
             string dedupKey = $"{marketCode}:{normTicker}:{todayKey}:{decision}:{primaryReason}";
 
@@ -213,7 +203,7 @@ namespace GateHelper.StockAdvisor.Services
             if (!item.IsDisclosureDataValid) appliedGuards.Add("disclosure_data_missing");
             if (item.HasCriticalLandmine) appliedGuards.Add("critical_landmine");
             if (item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) appliedGuards.Add("sharp_drop_guard");
-            if (item.Rsi >= 68.0m) appliedGuards.Add("rsi_overheat_guard");
+            if (item.Rsi >= 68.0m || (item.TimingBadge != null && item.TimingBadge.Contains("과열"))) appliedGuards.Add("rsi_overheat_guard");
             else if (item.Rsi >= 65.0m && item.Quantity == 0) appliedGuards.Add("rsi_pre_overheat_guard");
             if (item.Rsi > 0m && item.Rsi <= 36.5m) appliedGuards.Add("oversold_zone_guard");
             if (!string.IsNullOrEmpty(item.MajorSupplyBadge) &&

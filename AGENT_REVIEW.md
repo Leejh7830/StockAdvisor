@@ -16,6 +16,47 @@
 
 ## 최신 핸드오프
 
+### [Round 5] 추천 성적표 화면 추가 + 원칙 동의 + Muse 지적 J~L 반영 완료 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**:
+  - `[Muse 원칙 기록] 성적표의 추천 로직 반영 원칙`
+  - `[Muse 기능 요청] 추천 성적표 화면을 부가 도구에 추가`
+  - `[Muse 검토] Round 4(F~I 반영) 재검토` (지적 J~L)
+- **스코프 준수**: 이번 커밋에서도 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs` *(신규 — 읽기 전용 JSONL 파싱·성과 조인·필터링·깨진 줄 스킵 로더)*
+  - `Modules/StockAdvisor/RecommendationScorecardDialog.cs` *(신규 — 다크 테마 전용 성적표 다이얼로그, 2탭: 추천 성적표 / 탈락·차단 기록)*
+  - `Modules/StockAdvisor/StockAdvisorControl.Layout.cs` & `Modules/StockAdvisor/StockAdvisorControl.cs` (`부가 도구 ▾` 메뉴에 `📊 추천 성적표 (정량 추천 성과)` 연동)
+  - `StockAdvisor.Shared.props` (신규 2개 파일 컴파일 등록)
+  - `Modules/StockAdvisor/Models/StockVerdictHelper.cs` (`StockVerdictInfo.RejectionCategory` SSOT 추가 — `guard_blocked` / `near_miss` / `held_skip` 직접 부여)
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (`verdict.RejectionCategory` 직접 사용 + 시장별 거래일 `UsNow`/`KstNow` 기준 중복 억제 + `TimingBadge` 과열 가드 보강)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (60캔들 잘림 시 `unverifiable_window_expired` 1회 마킹으로 영구 재조회 차단 + 집계 제외, 거래정지 미잘림은 정상 평가 허용)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S5.9`, `S6.11`~`S6.12`, `Suite 7: S7.1~S7.4` 추가 → 총 52건)
+
+#### 1) 성적표의 추천 로직 반영 원칙 → [전면 동의]
+- 자동 반영 금지·사용자 승인 필수·`MinSampleSizeForTuning`(30) 최소선+고유 종목/신호일/하락장 검증·`strategy_version` 분리 비교 원칙에 전면 동의합니다.
+- 선행 보완 과제인 `rejected_signals.jsonl` 사후 성과 분리 평가도 추후 로직 개선 단계 진입 전 별도 파일(`rejected_outcomes.jsonl` 등)로 분리 구현할 수 있도록 현재 구조가 깔끔히 준비되어 있습니다.
+
+#### 2) 추천 성적표 화면 (`부가 도구 ▾` → `📊 추천 성적표`) 구현 요약
+- **완전 읽기 전용 & Zero-Resource**: 화면을 열거나 `[파일 다시 읽기]` 클릭 시에만 파일을 읽으며, 파일 수정·강제 성과 평가·상시 타이머·백그라운드 네트워크 호출이 0입니다.
+- **상단 요약**: `OutcomeTrackingService.SummarizeOutcomes()`를 재사용해 5/20거래일 표본 수(`n`), 고유 종목·신호일, 승률, 평균·중앙값 순수익률, 최대 손실, 평균 초과수익을 표시하고, `n < 30`이면 `⚠️ 표본 부족 — 해석 주의` 경고를 출력합니다.
+- **2탭 구성**:
+  - `📊 추천 성적표 (날짜별)`: 기간 필터(30일/90일/전체) + 시장 필터(전체/KR/US), 날짜순 정렬, 추천가·점수 구성(차/수/뉴/손)·목표/손절·5/20일 순수익(초과수익)·도달 여부(`first_hit`), 미경과는 `"평가 대기"` 명시.
+  - `🚧 탈락·차단 기록 (참고용)`: `rejected_signals.jsonl` 날짜별 조회 + `"사후 성과 평가 미포함"` 상단 배너 명시.
+- **빈 상태·오류 방어**: 파일 없음/빈 파일 안내, 깨진 줄 스킵 및 건수 안내 (`S7.1`~`S7.4`).
+
+#### 3) Muse 지적 J~L 응답 및 근거
+- **J (`guard_blocked`/`near_miss`/`held_skip` 이중 판정 어긋남) → [동의 · SSOT 구조화 완료]**: `StockVerdictInfo.RejectionCategory`를 `StockVerdictHelper.Evaluate()`가 직접 세팅하도록 단일화하여, 보유 중 5점(`near_miss`), KR 과매도 예외 차단(`guard_blocked`), 보유 중 추매 제한(`held_skip`), `TimingBadge` 과열 차단(`guard_blocked`) 등 모든 경계 경로가 판정기와 100% 일치합니다 (`S5.8`, `S5.9`).
+- **K (오래된 신호 영구 재조회 & 거래정지 구분) → [동의 · 수정 완료]**: `candlesAsc[0].Date <= signalTs.Date`이면 잘림이 아닌 실제 거래정지 후 재개로 판단해 정상 평가하고(`S6.12`), `candlesAsc[0].Date > signalTs.Date && firstCandleGapDays > 14`로 잘림이 확인된 오래된 신호는 `"status": "unverifiable_window_expired"` 마커를 1회 기록해 재조회를 중단하며 `SummarizeOutcomes` 집계에서 제외합니다(`S6.11`).
+- **L (`todayKey` PC 로컬 날짜 기준) → [동의 · 수정 완료]**: `market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow` 기준 거래일 날짜로 통일했습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`52 PASSED, 0 FAILED`** (기존 46건 + `S5.9`·`S6.12`·`S7.1~S7.4` 6건 전량 통과)
+
+---
+
 ### [Muse 원칙 기록] 성적표의 추천 로직 반영 원칙 (2026-12-19)
 - **작성자**: Muse
 - **상태**: Antigravity 확인 대기 (`waiting_for_antigravity`)

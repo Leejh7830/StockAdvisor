@@ -332,6 +332,23 @@ class StockAdvisorVerificationTests
                            rejLinesAfterF[3]["decision"]?.ToString() == "held_skip",
                     "S5.8 Muse F: Score 6 sub-condition miss -> near_miss; held RSI 60 skip -> held_skip (not guard_blocked)");
 
+                // [Muse J] 1) 보유 중 5점(단순 점수 미달)은 held_skip이 아니라 near_miss,
+                //          2) KR 과매도 예외(6점, 차트5, Risk>=7, RSI 30)로 KR 과매도 가드에 막힌 종목은 guard_blocked
+                var heldScore5 = CreateHealthyBuyCandidate();
+                heldScore5.StockCode = "015760";
+                heldScore5.Quantity = 5;
+                heldScore5.FinalScore = 5;
+                var vHeld5 = StockVerdictHelper.Evaluate(heldScore5);
+                var krOversoldBlocked = CreateHealthyBuyCandidate();
+                krOversoldBlocked.StockCode = "035720";
+                krOversoldBlocked.FinalScore = 6;
+                krOversoldBlocked.ChartScore = 5;
+                krOversoldBlocked.RiskScore = 8;
+                krOversoldBlocked.Rsi = 30.0m;
+                var vKrOs = StockVerdictHelper.Evaluate(krOversoldBlocked);
+                AssertTrue(vHeld5.RejectionCategory == "near_miss" && vKrOs.RejectionCategory == "guard_blocked",
+                    "S5.9 Muse J: Held score 5 -> near_miss; KR oversold exception blocked -> guard_blocked (SSOT RejectionCategory)");
+
                 healthyItem.Rsi = 45.0m;
                 AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
                            File.ReadAllLines(tempRec).Length == 2,
@@ -480,7 +497,8 @@ class StockAdvisorVerificationTests
                                sum5 != null && sum5.SampleCount == 2 && !sum5.MeetsMinSampleThreshold,
                         "S6.10 Next-open return, benchmark excess return (+2.69%), window_definition, and min-sample guard verified");
 
-                    // [Muse H] 오래된 신호(신호일 2026-08-01)에 최근 11월 캔들만 조회된 경우(>14일 갭) 평가 창 밀림 방지 -> 0건 보류
+                    // [Muse H·K] 오래된 신호(신호일 2026-08-01)에 최근 11월 캔들만 조회된 경우(>14일 갭 & 신호일 이전 캔들 없음)
+                    // -> unverifiable_window_expired 마커 기록(재조회 차단) + SummarizeOutcomes 집계 제외
                     string tempRecStale = Path.Combine(Path.GetTempPath(), "stockadvisor_test_recstale_" + Guid.NewGuid().ToString("N") + ".jsonl");
                     string tempOutStale = Path.Combine(Path.GetTempPath(), "stockadvisor_test_outstale_" + Guid.NewGuid().ToString("N") + ".jsonl");
                     try
@@ -488,15 +506,81 @@ class StockAdvisorVerificationTests
                         File.WriteAllText(tempRecStale, @"{""ts"":""2026-08-01T10:00:00+09:00"",""ticker"":""005930"",""name"":""삼성전자"",""market"":""KR"",""action"":""매수추천(눌림목)"",""price_at_signal"":100000,""stop_loss"":95000,""target"":110000,""strategy_version"":""v2test""}" + Environment.NewLine);
                         OutcomeTrackingService.RecommendationsPathOverride = tempRecStale;
                         OutcomeTrackingService.OutcomesPathOverride = tempOutStale;
-                        int staleCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                        int staleCount1 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
                             new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
-                        AssertTrue(staleCount == 0 && !File.Exists(tempOutStale),
-                            "S6.11 Muse H: Old signal outside 60-candle window (>14d gap) held safely (0 shifted rows)");
+                        int staleCount2 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        var staleRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
+                        var staleSummaries = OutcomeTrackingService.SummarizeOutcomes(tempOutStale);
+                        AssertTrue(staleCount1 == 2 && staleCount2 == 0 &&
+                                   staleRows.All(r => r["status"]?.ToString() == "unverifiable_window_expired") &&
+                                   staleSummaries.Count == 0,
+                            "S6.11 Muse H/K: Truncated old signal marked unverifiable_window_expired once, stops refetch, excluded from summary");
+
+                        // [Muse K] 거래정지 등으로 14일 넘게 갭이 있지만 신호일 당일 캔들이 존재하는(잘림 아님) 경우 정상 평가 허용
+                        var haltCandles = new List<DailyCandle> { new DailyCandle { Date = new DateTime(2026, 8, 1), Open = 100000m, High = 100000m, Low = 100000m, Close = 100000m } };
+                        haltCandles.AddRange(c5930);
+                        File.Delete(tempOutStale);
+                        int haltEvalCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), tk => Task.FromResult(haltCandles), mockBench).GetAwaiter().GetResult();
+                        var haltRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
+                        AssertTrue(haltEvalCount == 2 && haltRows.All(r => r["status"] == null && r["net_return_pct"] != null),
+                            "S6.12 Muse K: Trading halt with signal-date candle intact (not truncated) evaluated normally");
                     }
                     finally
                     {
                         if (File.Exists(tempRecStale)) File.Delete(tempRecStale);
                         if (File.Exists(tempOutStale)) File.Delete(tempOutStale);
+                    }
+
+                    // ============================================================
+                    // [Suite 7] 추천 성적표 로더 (빈 파일·깨진 줄·평가 대기·기간/시장 필터·읽기 전용)
+                    // ============================================================
+                    string tempScRec = Path.Combine(Path.GetTempPath(), "stockadvisor_test_sc_rec_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    string tempScOut = Path.Combine(Path.GetTempPath(), "stockadvisor_test_sc_out_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    string tempScRej = Path.Combine(Path.GetTempPath(), "stockadvisor_test_sc_rej_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    try
+                    {
+                        var emptyRes = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej);
+                        AssertTrue(!emptyRes.HasAnyRecommendations && !emptyRes.HasAnyRejected && emptyRes.Summaries.Count == 0 && !File.Exists(tempScRec),
+                            "S7.1 Missing/empty files -> empty scorecard safely without creating/modifying files (read-only)");
+
+                        File.WriteAllLines(tempScRec, new[]
+                        {
+                            @"{""ts"":""2026-12-10T10:00:00+09:00"",""ticker"":""005930"",""name"":""삼성전자"",""market"":""KR"",""action"":""매수추천(눌림목)"",""price_at_signal"":70000,""scores"":{""total"":8,""chart"":8,""supply_finance"":8,""news_disclosure"":7,""risk_reward"":8},""target"":77000,""stop_loss"":67000}",
+                            "THIS IS CORRUPTED JSON LINE",
+                            @"{""ts"":""2026-10-01T10:00:00-04:00"",""ticker"":""NVDA"",""name"":""NVIDIA"",""market"":""US"",""action"":""매수추천(과매도)"",""price_at_signal"":120.0,""scores"":{""total"":7,""chart"":6,""supply_finance"":7,""news_disclosure"":6,""risk_reward"":8},""target"":135.0,""stop_loss"":112.0}"
+                        });
+                        File.WriteAllLines(tempScOut, new[]
+                        {
+                            @"{""ts"":""2026-12-10T10:00:00+09:00"",""ticker"":""005930"",""horizon_days"":5,""horizon_unit"":""trading_days"",""net_return_pct"":4.50,""excess_return_pct"":2.10,""hit_target"":true,""hit_stop"":false,""first_hit"":""target"",""strategy_version"":""v2""}",
+                            "BROKEN OUTCOME LINE"
+                        });
+                        File.WriteAllLines(tempScRej, new[]
+                        {
+                            @"{""ts"":""2026-12-12T10:00:00+09:00"",""ticker"":""000660"",""name"":""SK하이닉스"",""market"":""KR"",""decision"":""guard_blocked"",""action"":""관망"",""price_at_signal"":180000,""scores"":{""total"":7,""chart"":7,""supply_finance"":7,""news_disclosure"":6,""risk_reward"":7},""guards"":[""rsi_overheat_guard""]}"
+                        });
+
+                        var fullRes = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej, recentDays: null, marketFilter: "ALL", asOfDate: new DateTime(2026, 12, 19));
+                        AssertTrue(fullRes.Recommendations.Count == 2 && fullRes.SkippedMalformedLines == 2 &&
+                                   fullRes.Recommendations[0].Ticker == "005930" && fullRes.Recommendations[1].Ticker == "NVDA",
+                            "S7.2 Malformed lines skipped gracefully; recommendations sorted newest-date first");
+
+                        var rec5930 = fullRes.Recommendations[0];
+                        AssertTrue(rec5930.Horizon5.IsEvaluated && rec5930.Horizon5.NetReturnPct == 4.50m && rec5930.Horizon5.HitDisplayText == "목표 도달" &&
+                                   !rec5930.Horizon20.IsEvaluated && rec5930.Horizon20.ReturnDisplayText == "평가 대기",
+                            "S7.3 Evaluated 5d cell joined with hit_target/first_hit; unready 20d cell explicitly shows '평가 대기'");
+
+                        var recent30Kr = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej, recentDays: 30, marketFilter: "KR", asOfDate: new DateTime(2026, 12, 19));
+                        AssertTrue(recent30Kr.Recommendations.Count == 1 && recent30Kr.Recommendations[0].Ticker == "005930" &&
+                                   recent30Kr.RejectedSignals.Count == 1 && recent30Kr.Summaries.Count == 1 && !recent30Kr.Summaries[0].MeetsMinSampleThreshold,
+                            "S7.4 Period (30d) & market (KR) filter + rejected tab load + SummarizeOutcomes min-sample flag verified");
+                    }
+                    finally
+                    {
+                        if (File.Exists(tempScRec)) File.Delete(tempScRec);
+                        if (File.Exists(tempScOut)) File.Delete(tempScOut);
+                        if (File.Exists(tempScRej)) File.Delete(tempScRej);
                     }
                 }
                 finally

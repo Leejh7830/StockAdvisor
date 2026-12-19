@@ -20,6 +20,10 @@ namespace GateHelper.StockAdvisor.Models
         public bool CanBuy { get; set; } = false;
         public bool IsEmergency { get; set; } = false;
         public string EmergencyReason { get; set; } = string.Empty;
+        /// <summary>
+        /// 비매수(CanBuy=false) 시 구조화된 탈락·차단 분류 ("guard_blocked" / "near_miss" / "held_skip" / "")
+        /// </summary>
+        public string RejectionCategory { get; set; } = string.Empty;
     }
 
     /// <summary>
@@ -409,6 +413,12 @@ namespace GateHelper.StockAdvisor.Models
 
             if (isSharpDrop && !isHardAvoid)
             {
+                bool wouldPassBaseScore = (item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
+                                           (item.FinalScore >= 6 && ((item.ChartScore >= 6 && item.SupplyFinanceScore >= 5) ||
+                                            (item.Rsi <= 36.5m && item.Rsi > 0m && item.RiskScore >= 7))))
+                                          && item.Grade != PositionGrade.C && item.Grade != PositionGrade.F
+                                          && !item.HasCriticalLandmine;
+                info.RejectionCategory = wouldPassBaseScore ? "guard_blocked" : "near_miss";
                 info.Type = ActionVerdictType.SharpDropAlert;
                 if (isHeld)
                 {
@@ -489,6 +499,7 @@ namespace GateHelper.StockAdvisor.Models
             }
             else if (isOverheat || isTargetReached)
             {
+                info.RejectionCategory = isBuy ? "guard_blocked" : "near_miss";
                 if (isHeld)
                 {
                     info.Type = ActionVerdictType.TakeProfit;
@@ -544,6 +555,7 @@ namespace GateHelper.StockAdvisor.Models
             }
             else if (isBuy)
             {
+                info.RejectionCategory = "guard_blocked"; // 아래 가드 통과 후 CanBuy=true가 되면 ""로 클리어
                 // [데이터 무결성 방어 1] 시장 체온 조회 실패/미수신 시 이전·초기값(36.5℃)으로 정상 시장을 가정하지 않고 보수 모드(매수 보류) 전환
                 if (!IsMarketTemperatureValid)
                 {
@@ -677,6 +689,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(40, 170, 90);
                             info.ListBadgeColor = Color.FromArgb(0, 230, 118);
                             info.CanBuy = true;
+                            info.RejectionCategory = string.Empty;
                         }
                     }
                 }
@@ -704,6 +717,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(170, 140, 40);
                             info.ListBadgeColor = Color.FromArgb(240, 200, 80);
                             info.CanBuy = false;
+                            info.RejectionCategory = "held_skip";
                         }
                         else if (isHeldWaitingPullback)
                         {
@@ -717,6 +731,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(170, 140, 40);
                             info.ListBadgeColor = Color.FromArgb(240, 200, 80);
                             info.CanBuy = false;
+                            info.RejectionCategory = "held_skip";
                         }
                         else
                         {
@@ -729,6 +744,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(40, 170, 90);
                             info.ListBadgeColor = Color.FromArgb(0, 230, 118);
                             info.CanBuy = true;
+                            info.RejectionCategory = string.Empty;
                         }
                     }
                     else
@@ -752,6 +768,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(170, 140, 40);
                             info.ListBadgeColor = Color.FromArgb(240, 200, 80);
                             info.CanBuy = false;
+                            info.RejectionCategory = "guard_blocked";
                         }
                         else
                         {
@@ -764,6 +781,7 @@ namespace GateHelper.StockAdvisor.Models
                             info.BorderColor = Color.FromArgb(40, 170, 90);
                             info.ListBadgeColor = Color.FromArgb(0, 230, 118);
                             info.CanBuy = true;
+                            info.RejectionCategory = string.Empty;
                         }
                     }
                 }
@@ -780,6 +798,7 @@ namespace GateHelper.StockAdvisor.Models
                 info.BorderColor = Color.FromArgb(170, 140, 40);
                 info.ListBadgeColor = Color.FromArgb(240, 200, 80);
                 info.CanBuy = false;
+                info.RejectionCategory = "near_miss";
             }
 
             return info;

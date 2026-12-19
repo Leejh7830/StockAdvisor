@@ -304,11 +304,37 @@ namespace GateHelper.StockAdvisor.Services
 
                 if (postCandles.Count == 0) continue;
 
-                // [Muse H: 오래된 신호의 평가 창 밀림 방지 가드]
-                // 60일 캔들 조회 범위를 넘어 신호 직후(T+1) 캔들이 잘려나간 상태에서 Take(horizon)를 수행하면
-                // 전혀 다른 뒤쪽 기간이 5/20거래일 성과로 오기록되므로, 첫 평가 캔들이 신호일로부터 14달력일 초과 이격되면 평가를 보류함.
+                // [Muse H·K: 오래된 신호의 평가 창 밀림 방지 + 영구 재조회 차단]
+                // 1) candlesAsc[0].Date <= signalTs.Date 이면 신호일 이전 캔들까지 확보된 것이므로, 14일 초과 갭이 있더라도 실제 거래정지 후 재개(잘림 아님)로 보고 정상 평가 허용.
+                // 2) 반대로 candlesAsc[0].Date > signalTs.Date 이고 14달력일 초과 이격이면 60일 캔들 상한으로 신호 직후 캔들이 잘려나간 상태이므로,
+                //    "unverifiable_window_expired" 마커를 1회 기록해 이후 매번 API를 재조회하지 않도록 차단(통계 집계에서는 자동 제외).
                 double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
-                if (firstCandleGapDays > 14.0) continue;
+                bool isHistoryTruncated = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
+                if (isHistoryTruncated && firstCandleGapDays > 14.0)
+                {
+                    foreach (int h in DefaultHorizons)
+                    {
+                        string expKey = BuildOutcomeKey(ticker, ts, h);
+                        if (existingKeys.Contains(expKey)) continue;
+                        var expiredObj = new
+                        {
+                            schema_version = 2,
+                            signal_id = signalId,
+                            ts = ts,
+                            evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                            ticker = ticker,
+                            name = name,
+                            market = market,
+                            strategy_version = strategyVersion,
+                            horizon_days = h,
+                            horizon_unit = "trading_days",
+                            status = "unverifiable_window_expired"
+                        };
+                        newLines.Add(JsonConvert.SerializeObject(expiredObj, Formatting.None));
+                        existingKeys.Add(expKey);
+                    }
+                    continue;
+                }
 
                 // 벤치마크 지수 일봉 캐시 조회 (초과수익 계산용)
                 if (!benchCache.TryGetValue(benchSymbol, out var benchAsc))
@@ -460,7 +486,10 @@ namespace GateHelper.StockAdvisor.Services
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 var obj = ParseJsonRawDates(line);
-                if (obj != null) rows.Add(obj);
+                if (obj == null) continue;
+                string status = obj["status"]?.ToString();
+                if (string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase)) continue;
+                rows.Add(obj);
             }
 
             var groups = rows.GroupBy(r => new

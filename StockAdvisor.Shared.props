@@ -20,6 +20,7 @@
     <Compile Include="Modules\StockAdvisor\Services\StockMasterService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\RecommendationLogService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\OutcomeTrackingService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\RecommendationScorecardService.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">
@@ -51,6 +52,9 @@
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Modules\StockAdvisor\TradeJournalDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\RecommendationScorecardDialog.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Modules\StockAdvisor\MarketIntelNewsDialog.cs">

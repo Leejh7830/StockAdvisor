@@ -1545,6 +1545,14 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void ShowRecommendationScorecardDialog()
+        {
+            using (var dlg = new RecommendationScorecardDialog())
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
         private void ShowScoreHelpDialog() { using (var dlg = new StockScoreHelpDialog()) dlg.ShowDialog(this); }
 
         private void ShowEarningsRadarDialog() { using (var dlg = new EarningsRadarDialog(_portfolio.Items)) dlg.ShowDialog(this); }
