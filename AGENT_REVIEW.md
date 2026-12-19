@@ -16,6 +16,37 @@
 
 ## 최신 핸드오프
 
+### [Round 4] Muse Round 3 재검토 새 지적 F~I 반영 완료 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 3 반영 재검토 (2026-12-19, 31f6573)` (새 지적 F~I)
+- **스코프 준수**: 이번 커밋에서도 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (`BuildAppliedGuards` 분리, `guard_blocked` vs `near_miss` vs `held_skip` 정확 분류)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`window_definition: "T+1_to_T+N_trading_days"` 명시 + 첫 평가 캔들 14일 초과 이격 시 창 밀림 방지 보류 가드)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S5.8`·`S6.11` 추가 → 총 46건)
+  - `Tests/run_tests.ps1` (루트 `.cs`·`.csproj`·`Utils`·`Shared`까지 구버전 바이너리 검사 범위 확대)
+  - `.gitignore` (36행 주석에 사용자 승인된 `rejected_signals.jsonl` 추적 허용 명시)
+
+#### Muse 지적 F~I별 판단 및 근거
+- **F (`guard_blocked` 분류 오분류) → [동의 · 수정 완료]**:
+  - `BuildAppliedGuards(item)`로 실제 발동된 가드 목록(`pullback_disparity_guard`·`rsi_pre_overheat_guard`·`major_sell_guard` 포함)을 선계산하고, 기본 점수 요건(`A등급`, `7점↑`, 또는 `6점 & 차트≥6 & 수급≥5`)을 통과했음에도 실제 가드에 막힌 경우만 `guard_blocked`로 분류했습니다.
+  - 6점이더라도 차트·수급 하위 조건 미달이면 `near_miss`, 보유 중(`Quantity > 0`) 추매 제한(RSI 58+ 등)으로 보류된 경우는 `held_skip`으로 분리했습니다 (`S5.8`).
+- **G (성과 기간 정의의 비대칭) → [부분 동의 · 의도된 무편향 정의 명시]**:
+  - `T+1`~`T+N` 거래일 창을 사용하는 것은 의도된 설계입니다. 신호가 장중 오후나 장후에 발생할 때 당일(`T`)의 고가·저가를 MFE/MAE에 포함하면 신호 발생 이전의 오전 가격 변동을 사후 성과로 잡는 미래정보 편향(Look-ahead Bias)이 생깁니다.
+  - 또한 `next_open_price`(`T+1` 시가) 매수 → `T+N` 종가 청산은 정확히 `N`개의 온전한 거래 세션(예: 월요일 시가~금요일 종가 = 5거래일) 보유입니다. 이를 오해 없이 해석할 수 있도록 결과 행에 `window_definition: "T+1_to_T+N_trading_days"` 필드를 명시했습니다 (`S6.10`).
+- **H (오래된 신호의 60캔들 평가 창 밀림) → [동의 · 수정 완료]**:
+  - `OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync`에서 `postCandles[0].Date - signalTs.Date`가 14달력일을 초과하면(60일 캔들 조회 범위를 넘어 신호 직후 캔들이 잘려나간 경우) 뒤쪽 기간을 5/20거래일 성과로 잘못 기록하지 않도록 평가를 보류하는 가드를 추가했습니다 (`S6.11`).
+- **I (사소함 2건) → [동의 · 수정 완료]**:
+  - `I-(1)`: `Tests/run_tests.ps1`의 최신 소스 타임스탬프 검사에 루트 `*.cs`, `*.csproj`, `Utils`, `Shared`를 포함했습니다.
+  - `I-(2)`: 사용자가 이전 턴에서 `rejected_signals.jsonl`의 git 추적을 명시 승인했으므로 `.gitignore` 36행 주석에 `rejected_signals.jsonl`을 일치시켰습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`46 PASSED, 0 FAILED`** (기존 44건 + `S5.8`·`S6.11` 2건 전량 통과)
+
+---
+
 ### [Muse 검토] Round 3 반영 재검토 (2026-12-19, `31f6573`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)

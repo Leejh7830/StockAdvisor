@@ -312,6 +312,26 @@ class StockAdvisorVerificationTests
                            rejLines[1]["decision"]?.ToString() == "near_miss",
                     "S5.7 Rejected signals separated (guard_blocked & near_miss), 1/day deduped, score<=4 ignored");
 
+                // [Muse F] 6점이지만 차트<6 조건 미달(가드 없음)은 near_miss, 보유 중(RSI 60) 추매 보류는 held_skip으로 정확 분류
+                var score6SubMiss = CreateHealthyBuyCandidate();
+                score6SubMiss.StockCode = "005380";
+                score6SubMiss.FinalScore = 6;
+                score6SubMiss.ChartScore = 5;
+                score6SubMiss.SupplyFinanceScore = 6;
+                bool rejSubMiss = RecommendationLogService.RecordRejectedIfEligible(score6SubMiss, StockVerdictHelper.Evaluate(score6SubMiss), MarketRegion.KR);
+
+                var heldSkipItem = CreateHealthyBuyCandidate();
+                heldSkipItem.StockCode = "105560";
+                heldSkipItem.Quantity = 10;
+                heldSkipItem.Rsi = 60.0m; // 보유중 RSI 58+ 불타기 금지 (신규 진입 가드 아님)
+                bool rejHeldSkip = RecommendationLogService.RecordRejectedIfEligible(heldSkipItem, StockVerdictHelper.Evaluate(heldSkipItem), MarketRegion.KR);
+
+                var rejLinesAfterF = File.ReadAllLines(tempRej).Select(ParseJsonRawDates).ToList();
+                AssertTrue(rejSubMiss && rejHeldSkip && rejLinesAfterF.Count == 4 &&
+                           rejLinesAfterF[2]["decision"]?.ToString() == "near_miss" &&
+                           rejLinesAfterF[3]["decision"]?.ToString() == "held_skip",
+                    "S5.8 Muse F: Score 6 sub-condition miss -> near_miss; held RSI 60 skip -> held_skip (not guard_blocked)");
+
                 healthyItem.Rsi = 45.0m;
                 AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
                            File.ReadAllLines(tempRec).Length == 2,
@@ -456,8 +476,28 @@ class StockAdvisorVerificationTests
                                r5930_5["next_open_net_return_pct"]?.Value<decimal>() == 2.63m &&
                                r5930_5["benchmark_return_pct"]?.Value<decimal>() == 2.00m &&
                                r5930_5["excess_return_pct"]?.Value<decimal>() == 2.69m &&
+                               r5930_5["window_definition"]?.ToString() == "T+1_to_T+N_trading_days" &&
                                sum5 != null && sum5.SampleCount == 2 && !sum5.MeetsMinSampleThreshold,
-                        "S6.10 Next-open return, benchmark excess return (+2.69%), and SummarizeOutcomes min-sample guard verified");
+                        "S6.10 Next-open return, benchmark excess return (+2.69%), window_definition, and min-sample guard verified");
+
+                    // [Muse H] 오래된 신호(신호일 2026-08-01)에 최근 11월 캔들만 조회된 경우(>14일 갭) 평가 창 밀림 방지 -> 0건 보류
+                    string tempRecStale = Path.Combine(Path.GetTempPath(), "stockadvisor_test_recstale_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    string tempOutStale = Path.Combine(Path.GetTempPath(), "stockadvisor_test_outstale_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    try
+                    {
+                        File.WriteAllText(tempRecStale, @"{""ts"":""2026-08-01T10:00:00+09:00"",""ticker"":""005930"",""name"":""삼성전자"",""market"":""KR"",""action"":""매수추천(눌림목)"",""price_at_signal"":100000,""stop_loss"":95000,""target"":110000,""strategy_version"":""v2test""}" + Environment.NewLine);
+                        OutcomeTrackingService.RecommendationsPathOverride = tempRecStale;
+                        OutcomeTrackingService.OutcomesPathOverride = tempOutStale;
+                        int staleCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        AssertTrue(staleCount == 0 && !File.Exists(tempOutStale),
+                            "S6.11 Muse H: Old signal outside 60-candle window (>14d gap) held safely (0 shifted rows)");
+                    }
+                    finally
+                    {
+                        if (File.Exists(tempRecStale)) File.Delete(tempRecStale);
+                        if (File.Exists(tempOutStale)) File.Delete(tempOutStale);
+                    }
                 }
                 finally
                 {

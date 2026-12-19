@@ -33,7 +33,7 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
-# StockAdvisor 민감 설정·계좌·개인 투자 데이터 보호 (recommendations.jsonl / outcomes.jsonl 은 검증용으로 추적 허용)
+# StockAdvisor 민감 설정·계좌·개인 투자 데이터 보호 (recommendations.jsonl / outcomes.jsonl / rejected_signals.jsonl 은 검증용으로 추적 허용)
 _meta/
 **/_meta/
 user_options.json

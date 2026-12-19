@@ -32,9 +32,17 @@ function Resolve-VsTool {
 $msbuild = Resolve-VsTool "MSBuild\Current\Bin\MSBuild.exe"
 $csc = Resolve-VsTool "MSBuild\Current\Bin\Roslyn\csc.exe"
 
-# [Muse D] 실행 파일이 없거나 .cs 소스보다 오래됐으면 자동 빌드(또는 -NoBuild 시 즉시 실패)하여 구버전 바이너리 검증 차단
-$latestSrc = Get-ChildItem -Path (Join-Path $repoRoot "Modules"), (Join-Path $repoRoot "StockAdvisor") -Recurse -Filter "*.cs" -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+# [Muse D·I] 실행 파일이 없거나 프로젝트 소스(.cs / .csproj — 루트·Modules·StockAdvisor·Utils·Shared 포함)보다 오래됐으면 자동 빌드(또는 -NoBuild 시 즉시 실패)
+$srcCandidates = @()
+$srcCandidates += Get-ChildItem -Path $repoRoot -Filter "*.cs" -ErrorAction SilentlyContinue
+$srcCandidates += Get-ChildItem -Path $repoRoot -Filter "*.csproj" -ErrorAction SilentlyContinue
+foreach ($sub in @("Modules", "StockAdvisor", "Utils", "Shared")) {
+    $subPath = Join-Path $repoRoot $sub
+    if (Test-Path $subPath) {
+        $srcCandidates += Get-ChildItem -Path $subPath -Recurse -Filter "*.cs" -ErrorAction SilentlyContinue
+    }
+}
+$latestSrc = $srcCandidates | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 
 $needsBuild = -not (Test-Path $exePath)
 if (-not $needsBuild -and $latestSrc) {

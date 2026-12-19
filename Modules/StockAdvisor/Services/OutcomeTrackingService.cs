@@ -304,6 +304,12 @@ namespace GateHelper.StockAdvisor.Services
 
                 if (postCandles.Count == 0) continue;
 
+                // [Muse H: 오래된 신호의 평가 창 밀림 방지 가드]
+                // 60일 캔들 조회 범위를 넘어 신호 직후(T+1) 캔들이 잘려나간 상태에서 Take(horizon)를 수행하면
+                // 전혀 다른 뒤쪽 기간이 5/20거래일 성과로 오기록되므로, 첫 평가 캔들이 신호일로부터 14달력일 초과 이격되면 평가를 보류함.
+                double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
+                if (firstCandleGapDays > 14.0) continue;
+
                 // 벤치마크 지수 일봉 캐시 조회 (초과수익 계산용)
                 if (!benchCache.TryGetValue(benchSymbol, out var benchAsc))
                 {
@@ -402,6 +408,7 @@ namespace GateHelper.StockAdvisor.Services
                         strategy_version = strategyVersion,
                         horizon_days = horizon,
                         horizon_unit = "trading_days",
+                        window_definition = "T+1_to_T+N_trading_days",
                         price_at_signal = entryPrice,
                         next_open_price = nextOpenPrice,
                         price_at_horizon = exitCandle.Close,

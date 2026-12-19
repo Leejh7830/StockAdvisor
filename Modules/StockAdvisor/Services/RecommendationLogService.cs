@@ -72,15 +72,34 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// 기준 근접 탈락(near_miss: 5점) 및 가드 차단(guard_blocked: 6점↑인데 안전벨트/데이터미수신으로 차단) 종목을
+        /// 기준 근접 탈락(near_miss) 및 실제 가드 차단(guard_blocked) 종목을
         /// recommendations.jsonl과 분리된 rejected_signals.jsonl에 1일·1사유당 1회만 기록합니다.
+        /// (6점이더라도 차트·수급 기본 조건 미달이거나 보유 중 추매 제한만 걸린 경우는 guard_blocked로 오분류하지 않음)
         /// </summary>
         public static bool RecordRejectedIfEligible(StockHoldingItem item, StockVerdictInfo verdict, MarketRegion market)
         {
             if (item == null || verdict == null || verdict.CanBuy || string.IsNullOrWhiteSpace(item.StockCode)) return false;
             if (item.FinalScore < 5) return false; // 4점 이하 명백한 비매수/회피 종목은 노이즈 방지를 위해 기록 제외
 
-            string decision = item.FinalScore >= 6 ? "guard_blocked" : "near_miss";
+            var appliedGuards = BuildAppliedGuards(item);
+            bool passedBaseScore = item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
+                                   (item.FinalScore >= 6 && item.ChartScore >= 6 && item.SupplyFinanceScore >= 5);
+
+            // 보유 중(Quantity > 0)이라 추매 제한(RSI 58+ / 평단 보호)으로 관망인 경우는 신규 진입 가드 차단과 분리
+            string decision;
+            if (item.Quantity > 0 && appliedGuards.Count == 0)
+            {
+                decision = "held_skip";
+            }
+            else if (passedBaseScore && appliedGuards.Count > 0)
+            {
+                decision = "guard_blocked";
+            }
+            else
+            {
+                decision = "near_miss";
+            }
+
             string marketCode = market == MarketRegion.US ? "US" : "KR";
             string normTicker = item.StockCode.Trim().TrimStart('0');
             if (string.IsNullOrEmpty(normTicker)) normTicker = item.StockCode.Trim();
@@ -94,7 +113,7 @@ namespace GateHelper.StockAdvisor.Services
                 EnsureRejectedSeededFromFileNoLock(path);
                 if (_rejectedDedupKeys.Contains(dedupKey)) return false;
 
-                var record = BuildRecordObject(item, verdict, marketCode, primaryReason, source: "portfolio", decision: decision);
+                var record = BuildRecordObject(item, verdict, marketCode, primaryReason, source: "portfolio", decision: decision, precomputedGuards: appliedGuards);
                 string line = JsonConvert.SerializeObject(record, Formatting.None);
 
                 try
@@ -184,13 +203,41 @@ namespace GateHelper.StockAdvisor.Services
             return actionDisplay;
         }
 
+        private static List<string> BuildAppliedGuards(StockHoldingItem item)
+        {
+            var appliedGuards = new List<string>();
+            if (StockVerdictHelper.IsFearDefenseMode) appliedGuards.Add("fear_defense_mode");
+            if (!StockVerdictHelper.IsMarketTemperatureValid) appliedGuards.Add("market_temp_unavailable");
+            if (!item.IsSupplyDataValid) appliedGuards.Add("supply_data_missing");
+            if (!item.IsFinanceDataValid) appliedGuards.Add("finance_data_missing");
+            if (!item.IsDisclosureDataValid) appliedGuards.Add("disclosure_data_missing");
+            if (item.HasCriticalLandmine) appliedGuards.Add("critical_landmine");
+            if (item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) appliedGuards.Add("sharp_drop_guard");
+            if (item.Rsi >= 68.0m) appliedGuards.Add("rsi_overheat_guard");
+            else if (item.Rsi >= 65.0m && item.Quantity == 0) appliedGuards.Add("rsi_pre_overheat_guard");
+            if (item.Rsi > 0m && item.Rsi <= 36.5m) appliedGuards.Add("oversold_zone_guard");
+            if (!string.IsNullOrEmpty(item.MajorSupplyBadge) &&
+                (item.MajorSupplyBadge.Contains("쌍끌이매도") ||
+                 (item.MajorSupplyBadge.Contains("메이저") && item.MajorSupplyBadge.Contains("매도"))))
+            {
+                appliedGuards.Add("major_sell_guard");
+            }
+            if ((item.RecommendedBuyPrice > 0m && item.CurrentPrice > item.RecommendedBuyPrice * 1.035m) ||
+                (item.TimingBadge != null && item.TimingBadge.Contains("눌림목 대기")))
+            {
+                appliedGuards.Add("pullback_disparity_guard");
+            }
+            return appliedGuards;
+        }
+
         private static object BuildRecordObject(
             StockHoldingItem item,
             StockVerdictInfo verdict,
             string marketCode,
             string actionText,
             string source = "portfolio",
-            string decision = "buy")
+            string decision = "buy",
+            List<string> precomputedGuards = null)
         {
             decimal targetPrice = item.RecommendedTargetPrice > 0m ? item.RecommendedTargetPrice : item.ResistancePrice;
             decimal stopPrice = item.TargetStopPrice > 0m
@@ -207,16 +254,7 @@ namespace GateHelper.StockAdvisor.Services
             if (!string.IsNullOrWhiteSpace(item.MajorSupplyBadge)) reasons.Add($"수급:{item.MajorSupplyBadge.Trim()}");
             if (!string.IsNullOrWhiteSpace(item.LandmineBadge)) reasons.Add($"지뢰검증:{item.LandmineBadge.Trim()}");
 
-            var appliedGuards = new List<string>();
-            if (StockVerdictHelper.IsFearDefenseMode) appliedGuards.Add("fear_defense_mode");
-            if (!StockVerdictHelper.IsMarketTemperatureValid) appliedGuards.Add("market_temp_unavailable");
-            if (!item.IsSupplyDataValid) appliedGuards.Add("supply_data_missing");
-            if (!item.IsFinanceDataValid) appliedGuards.Add("finance_data_missing");
-            if (!item.IsDisclosureDataValid) appliedGuards.Add("disclosure_data_missing");
-            if (item.HasCriticalLandmine) appliedGuards.Add("critical_landmine");
-            if (item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) appliedGuards.Add("sharp_drop_guard");
-            if (item.Rsi >= 68.0m) appliedGuards.Add("rsi_overheat_guard");
-            if (item.Rsi > 0m && item.Rsi <= 36.5m) appliedGuards.Add("oversold_zone_guard");
+            var appliedGuards = precomputedGuards ?? BuildAppliedGuards(item);
 
             string tsNow = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
             string normTicker = (item.StockCode ?? string.Empty).Trim().TrimStart('0');
