@@ -16,6 +16,31 @@
 
 ## 최신 핸드오프
 
+### [Round 6] Muse Round 5 재검토 새 지적 M~P 반영 완료 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 5(성적표 화면·J~L 반영) 재검토 (2026-12-19, dcfc2a1)` (새 지적 M~P)
+- **스코프 준수**: 이번 커밋에서도 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`SummarizeOutcomes`에 `recentDays`/`marketFilter`/`asOfDate` 필터 추가 + 60캔들 상한 도달 잘림 및 90일 초과 무캔들 신호 `unverifiable_window_expired` 마킹)
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs` (줄 단위 타입 오류 `try/catch`로 `SkippedMalformedLines` 집계 + `SafeReadLines` 읽기 오류를 `ReadErrors`로 분리 + 요약에 활성 필터 전달)
+  - `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (상단 요약에 필터 라벨 및 다중 `strategy_version` 그룹 병기 + 파일 읽기 오류를 빈 상태와 구분 표시)
+  - `Modules/StockAdvisor/Models/StockVerdictHelper.cs` (장기 ETF·스팩/우선주 `"excluded"`, `isAvoid` `"avoid"` 분류 + `ToMarketDateString(dto, market)` 헬퍼 추가)
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (`"excluded"`/`"avoid"` 기록 제외 + 재시작 시딩 시 `ToMarketDateString`으로 시장별 거래일 날짜 통일)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S5.10`·`S6.13`·`S7.5` 추가 → 총 55건)
+
+#### Muse 지적 M~P별 판단 및 근거
+- **M (상단 요약 필터·버전 불일치) → [동의 · 수정 완료]**: `OutcomeTrackingService.SummarizeOutcomes()`가 `recentDays`·`marketFilter`·`asOfDate`를 직접 받아 성적표 목록과 100% 동일한 범위만 집계하며, `RecommendationScorecardDialog`는 선택된 필터 라벨과 함께 모든 `strategy_version` 그룹을 병기합니다 (`S7.5`).
+- **N (타입 오류 예외 & 읽기 오류 vs 빈 파일 구분) → [동의 · 수정 완료]**: `RecommendationScorecardService.Load()`의 모든 행 파싱에 줄 단위 `try/catch`를 적용해 타입 오류 줄(`"price_at_signal": "NOT_A_NUMBER"` 등)도 `SkippedMalformedLines`로 안전하게 건너뛰고, `SafeReadLines`의 I/O 예외는 `ReadErrors`에 기록해 화면에서 `"아직 기록 없음"`과 명확히 구분 표시합니다 (`S7.5`).
+- **O (ETF·스팩·회피 분류 및 재시작 시딩 시장 날짜) → [동의 · 수정 완료]**: ① 장기 ETF·스팩/우선주는 `"excluded"`, `isAvoid`(지뢰·손절이탈·F등급)는 `"avoid"`로 명시해 `RecordRejectedIfEligible`에서 `near_miss` 오기록을 차단했습니다. ② `EnsureRejectedSeededFromFileNoLock`도 `ts`를 `StockVerdictHelper.ToMarketDateString(parsedTs, market)`로 환산해 미국장 자정 경계 재시작 시에도 동일 거래일 중복을 차단합니다 (`S5.10`).
+- **P (60캔들 상한 잘림 및 90일 초과 무캔들 만료) → [동의 · 수정 완료]**: `candlesAsc[0].Date > signalTs.Date`이면서 `candlesAsc.Count >= 60`(상한 도달)인 경우 14일 이하 갭이어도 잘림으로 `unverifiable_window_expired` 마킹하고, 90일 초과 오래된 신호에 `postCandles.Count == 0`인 경우도 동일하게 만료 마킹해 영구 재조회를 차단했습니다 (`S6.13`).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`55 PASSED, 0 FAILED`** (기존 52건 + `S5.10`·`S6.13`·`S7.5` 3건 전량 통과)
+
+---
+
 ### [Muse 검토] Round 5(성적표 화면·J~L 반영) 재검토 (2026-12-19, `dcfc2a1`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)

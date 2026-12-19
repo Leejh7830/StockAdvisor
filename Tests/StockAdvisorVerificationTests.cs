@@ -349,6 +349,24 @@ class StockAdvisorVerificationTests
                 AssertTrue(vHeld5.RejectionCategory == "near_miss" && vKrOs.RejectionCategory == "guard_blocked",
                     "S5.9 Muse J: Held score 5 -> near_miss; KR oversold exception blocked -> guard_blocked (SSOT RejectionCategory)");
 
+                // [Muse O] 1) 장기 ETF·스팩·지뢰 회피 종목은 excluded/avoid로 분류되어 rejected_signals.jsonl에 기록되지 않음
+                //          2) 미국장 재시작 시딩 시 KST 자정 이후 타임스탬프도 US ET 거래일 날짜로 환산되어 중복 차단
+                var etfItem = CreateHealthyBuyCandidate();
+                etfItem.StockCode = "069500";
+                etfItem.IsLongTermEtf = true;
+                var vEtf = StockVerdictHelper.Evaluate(etfItem);
+                var landmineItem = CreateHealthyBuyCandidate();
+                landmineItem.StockCode = "000999";
+                landmineItem.HasCriticalLandmine = true;
+                var vLand = StockVerdictHelper.Evaluate(landmineItem);
+                bool recEtf = RecommendationLogService.RecordRejectedIfEligible(etfItem, vEtf, MarketRegion.KR);
+                bool recLand = RecommendationLogService.RecordRejectedIfEligible(landmineItem, vLand, MarketRegion.KR);
+                string usDateFromKstMidnight = StockVerdictHelper.ToMarketDateString(
+                    new DateTimeOffset(2026, 12, 19, 1, 30, 0, TimeSpan.FromHours(9)), MarketRegion.US); // KST 12/19 01:30 == ET 12/18 11:30
+                AssertTrue(vEtf.RejectionCategory == "excluded" && vLand.RejectionCategory == "avoid" &&
+                           !recEtf && !recLand && usDateFromKstMidnight == "2026-12-18",
+                    "S5.10 Muse O: ETF/landmine excluded from rejected_signals; US market-date seed conversion (KST 12/19 -> ET 12/18)");
+
                 healthyItem.Rsi = 45.0m;
                 AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
                            File.ReadAllLines(tempRec).Length == 2,
@@ -526,6 +544,26 @@ class StockAdvisorVerificationTests
                         var haltRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
                         AssertTrue(haltEvalCount == 2 && haltRows.All(r => r["status"] == null && r["net_return_pct"] != null),
                             "S6.12 Muse K: Trading halt with signal-date candle intact (not truncated) evaluated normally");
+
+                        // [Muse P] 1) 조회 상한(60건)에 닿았는데 첫 캔들이 신호일보다 5일 뒤(<=14일)여도 잘림으로 만료 마킹
+                        //          2) 90일 초과 오래된 신호에 postCandles가 0건(상폐 등)이어도 만료 마킹으로 영구 재조회 차단
+                        var cap60Candles = new List<DailyCandle>();
+                        for (int k = 0; k < 60; k++)
+                        {
+                            cap60Candles.Add(new DailyCandle { Date = new DateTime(2026, 8, 6).AddDays(k), Open = 100000m, High = 105000m, Low = 98000m, Close = 102000m });
+                        }
+                        File.Delete(tempOutStale);
+                        int capCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.FromHours(9)), tk => Task.FromResult(cap60Candles), mockBench).GetAwaiter().GetResult();
+                        var capRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
+
+                        File.Delete(tempOutStale);
+                        int zeroCandleOldCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.FromHours(9)), tk => Task.FromResult(new List<DailyCandle>()), mockBench).GetAwaiter().GetResult();
+                        var zeroRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
+                        AssertTrue(capCount == 2 && capRows.All(r => r["status"]?.ToString() == "unverifiable_window_expired") &&
+                                   zeroCandleOldCount == 2 && zeroRows.All(r => r["status"]?.ToString() == "unverifiable_window_expired"),
+                            "S6.13 Muse P: 60-candle fetch-cap truncation (<=14d gap) & >90d zero-candle signals both marked unverifiable_window_expired");
                     }
                     finally
                     {
@@ -575,6 +613,22 @@ class StockAdvisorVerificationTests
                         AssertTrue(recent30Kr.Recommendations.Count == 1 && recent30Kr.Recommendations[0].Ticker == "005930" &&
                                    recent30Kr.RejectedSignals.Count == 1 && recent30Kr.Summaries.Count == 1 && !recent30Kr.Summaries[0].MeetsMinSampleThreshold,
                             "S7.4 Period (30d) & market (KR) filter + rejected tab load + SummarizeOutcomes min-sample flag verified");
+
+                        // [Muse M·N] 1) 문법은 유효하지만 숫자 타입이 깨진 줄(price_at_signal="BAD")이 Load를 크래시시키지 않고 SkippedMalformedLines로 건너뜀
+                        //            2) 요약(Summaries)이 시장/기간 필터(US)와 일치하여 KR 전용 성과가 US 필터 요약에 섞이지 않음
+                        File.AppendAllLines(tempScRec, new[]
+                        {
+                            @"{""ts"":""2026-12-11T10:00:00+09:00"",""ticker"":""035420"",""name"":""NAVER"",""market"":""KR"",""price_at_signal"":""NOT_A_NUMBER""}"
+                        });
+                        File.AppendAllLines(tempScOut, new[]
+                        {
+                            @"{""ts"":""2026-12-10T10:00:00+09:00"",""ticker"":""005930"",""market"":""KR"",""horizon_days"":5,""horizon_unit"":""trading_days"",""net_return_pct"":""BROKEN_NUM"",""strategy_version"":""v2""}"
+                        });
+                        var typeSafeUsRes = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej, recentDays: 30, marketFilter: "US", asOfDate: new DateTime(2026, 12, 19));
+                        var typeSafeAllRes = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej, recentDays: null, marketFilter: "ALL", asOfDate: new DateTime(2026, 12, 19));
+                        AssertTrue(typeSafeAllRes.Recommendations.Count == 2 && typeSafeAllRes.SkippedMalformedLines >= 4 &&
+                                   typeSafeUsRes.Recommendations.Count == 0 && typeSafeUsRes.Summaries.Count == 0,
+                            "S7.5 Muse M/N: Type-mismatch JSON rows skipped without crash; Summaries strictly match active market/period filter");
                     }
                     finally
                     {

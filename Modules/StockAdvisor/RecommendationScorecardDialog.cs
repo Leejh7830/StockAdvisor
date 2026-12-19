@@ -289,41 +289,49 @@ namespace GateHelper.StockAdvisor
 
         private void BindSummary(ScorecardLoadResult data)
         {
-            // 거래일 기준 우선, 없으면 달력일 포함 집계 표시
-            var s5 = data.Summaries.Where(x => x.HorizonDays == 5).OrderByDescending(x => x.HorizonUnit == "trading_days").ThenByDescending(x => x.SampleCount).FirstOrDefault();
-            var s20 = data.Summaries.Where(x => x.HorizonDays == 20).OrderByDescending(x => x.HorizonUnit == "trading_days").ThenByDescending(x => x.SampleCount).FirstOrDefault();
+            string filterTag = $"{_cboPeriod.SelectedItem}·{_cboMarket.SelectedItem}";
+            var list5 = data.Summaries.Where(x => x.HorizonDays == 5).OrderByDescending(x => x.HorizonUnit == "trading_days").ThenByDescending(x => x.SampleCount).ToList();
+            var list20 = data.Summaries.Where(x => x.HorizonDays == 20).OrderByDescending(x => x.HorizonUnit == "trading_days").ThenByDescending(x => x.SampleCount).ToList();
 
-            _lblSummary5d.Text = FormatSummaryLine("5거래일 성적", s5);
-            _lblSummary20d.Text = FormatSummaryLine("20거래일 성적", s20);
+            _lblSummary5d.Text = FormatSummaryGroups($"5거래일({filterTag})", list5);
+            _lblSummary20d.Text = FormatSummaryGroups($"20거래일({filterTag})", list20);
 
-            int maxSamples = Math.Max(s5?.SampleCount ?? 0, s20?.SampleCount ?? 0);
-            string malformedNote = data.SkippedMalformedLines > 0 ? $" | 깨진 줄 {data.SkippedMalformedLines}건 자동 건너뜀" : string.Empty;
+            int maxSamples = data.Summaries.Count > 0 ? data.Summaries.Max(x => x.SampleCount) : 0;
+            string malformedNote = data.SkippedMalformedLines > 0 ? $" | 깨진 줄 {data.SkippedMalformedLines}건 건너뜀" : string.Empty;
 
-            if (maxSamples == 0)
+            if (data.HasReadError)
             {
-                _lblSampleWarning.Text = $"ℹ️ 평가 완료 표본 없음 (추천 후 5·20거래일 경과 시 자동 누적){malformedNote}";
+                _lblSampleWarning.Text = $"❌ 파일 읽기 오류: {string.Join(" / ", data.ReadErrors)}";
+                _lblSampleWarning.ForeColor = Color.FromArgb(255, 110, 120);
+            }
+            else if (maxSamples == 0)
+            {
+                _lblSampleWarning.Text = $"ℹ️ [{filterTag}] 평가 완료 표본 없음 (추천 후 5·20거래일 경과 시 자동 누적){malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(170, 195, 220);
             }
             else if (maxSamples < OutcomeTrackingService.MinSampleSizeForTuning)
             {
-                _lblSampleWarning.Text = $"⚠️ 표본 부족 (현재 최대 n={maxSamples} < 기준 {OutcomeTrackingService.MinSampleSizeForTuning}) — 해석 주의 · 기준/가중치 조정 보류 권장{malformedNote}";
+                _lblSampleWarning.Text = $"⚠️ 표본 부족 (현재 최대 그룹 n={maxSamples} < 기준 {OutcomeTrackingService.MinSampleSizeForTuning}) — 해석 주의 · 기준/가중치 조정 보류 권장{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(255, 200, 85);
             }
             else
             {
-                _lblSampleWarning.Text = $"✅ 최소 표본 기준 충족 (n={maxSamples} ≥ {OutcomeTrackingService.MinSampleSizeForTuning}) — 고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
+                _lblSampleWarning.Text = $"✅ 최소 표본 기준 충족 (최대 그룹 n={maxSamples} ≥ {OutcomeTrackingService.MinSampleSizeForTuning}) — 버전별·고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(95, 235, 155);
             }
         }
 
-        private static string FormatSummaryLine(string label, OutcomeGroupSummary s)
+        private static string FormatSummaryGroups(string label, System.Collections.Generic.List<OutcomeGroupSummary> groups)
         {
-            if (s == null || s.SampleCount == 0)
+            if (groups == null || groups.Count == 0)
                 return $"• {label}: 평가 완료 기록 없음 (대기 중)";
 
-            string excess = s.AvgExcessReturnPct.HasValue ? $" | 평균 초과 {s.AvgExcessReturnPct.Value:+0.00;-0.00;0.00}%" : string.Empty;
-            string unitTag = s.HorizonUnit == "trading_days" ? "거래일" : "달력일";
-            return $"• {label} [{s.StrategyVersion}·{unitTag}]: n={s.SampleCount} (종목 {s.UniqueTickers}·신호일 {s.UniqueSignalDays}) | 승률 {s.WinRatePct:F1}% | 평균 {s.AvgNetReturnPct:+0.00;-0.00;0.00}% | 중앙값 {s.MedianNetReturnPct:+0.00;-0.00;0.00}% | 최대손실 {s.MaxLossPct:+0.00;-0.00;0.00}%{excess}";
+            return $"• {label}: " + string.Join("  ||  ", groups.Select(s =>
+            {
+                string excess = s.AvgExcessReturnPct.HasValue ? $" 초과{s.AvgExcessReturnPct.Value:+0.0;-0.0;0.0}%" : string.Empty;
+                string unitTag = s.HorizonUnit == "trading_days" ? "거래일" : "달력일";
+                return $"[{s.StrategyVersion}·{unitTag}] n={s.SampleCount}(종목{s.UniqueTickers}/일{s.UniqueSignalDays}) 승률{s.WinRatePct:F1}% 평균{s.AvgNetReturnPct:+0.00;-0.00;0.00}% 중앙{s.MedianNetReturnPct:+0.00;-0.00;0.00}% 최대손실{s.MaxLossPct:+0.0;-0.0;0.0}%{excess}";
+            }));
         }
 
         private void BindRecommendations(ScorecardLoadResult data)
@@ -332,6 +340,9 @@ namespace GateHelper.StockAdvisor
             _lvRec.Items.Clear();
 
             bool empty = !data.HasAnyRecommendations;
+            _lblEmptyRec.Text = data.HasReadError
+                ? $"❌ 성적표 파일을 읽는 중 오류가 발생했습니다.\n{string.Join("\n", data.ReadErrors)}"
+                : "아직 기록된 매수추천 성적표가 없습니다.\n정규장 시세 갱신 중 신규 [매수추천]이 발생하면 자동으로 누적됩니다.";
             _lblEmptyRec.Visible = empty;
             _lvRec.Visible = !empty;
 

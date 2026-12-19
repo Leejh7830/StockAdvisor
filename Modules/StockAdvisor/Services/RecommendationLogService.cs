@@ -83,10 +83,16 @@ namespace GateHelper.StockAdvisor.Services
 
             var appliedGuards = BuildAppliedGuards(item);
 
-            // [Muse J] 판정기(StockVerdictHelper.Evaluate)가 직접 부여한 RejectionCategory를 단일 진실 원천(SSOT)으로 사용
+            // [Muse J·O] 판정기(StockVerdictHelper.Evaluate)가 직접 부여한 RejectionCategory를 단일 진실 원천(SSOT)으로 사용
+            // 장기 ETF·스팩·우선주("excluded") 및 지뢰·손절이탈·F등급("avoid")은 탈락/근접 분석 대상이 아니므로 기록 제외
             string decision = !string.IsNullOrWhiteSpace(verdict.RejectionCategory)
                 ? verdict.RejectionCategory
                 : "near_miss";
+            if (string.Equals(decision, "excluded", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(decision, "avoid", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
 
             string marketCode = market == MarketRegion.US ? "US" : "KR";
             string normTicker = item.StockCode.Trim().TrimStart('0');
@@ -331,7 +337,16 @@ namespace GateHelper.StockAdvisor.Services
                         string mkt = obj["market"]?.ToString() ?? "KR";
                         string ticker = (obj["ticker"]?.ToString() ?? string.Empty).Trim().TrimStart('0');
                         string ts = obj["ts"]?.ToString() ?? string.Empty;
-                        string day = ts.Length >= 10 ? ts.Substring(0, 10) : string.Empty;
+                        MarketRegion mktRegion = string.Equals(mkt, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+                        string day = string.Empty;
+                        if (DateTimeOffset.TryParse(ts, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset parsedTs))
+                        {
+                            day = StockVerdictHelper.ToMarketDateString(parsedTs, mktRegion);
+                        }
+                        else if (ts.Length >= 10)
+                        {
+                            day = ts.Substring(0, 10);
+                        }
                         string dec = obj["decision"]?.ToString() ?? "guard_blocked";
                         string act = (obj["action"]?.ToString() ?? "관망").Trim();
                         if (!string.IsNullOrEmpty(ticker) && !string.IsNullOrEmpty(day))

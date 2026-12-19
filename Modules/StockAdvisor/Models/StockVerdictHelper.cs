@@ -159,6 +159,15 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static DateTime UsNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, UsEasternTimeZone);
 
+        /// <summary>
+        /// 임의의 DateTimeOffset을 시장별 거래일 날짜 문자열(yyyy-MM-dd)로 변환합니다. (KR: KST, US: ET)
+        /// </summary>
+        public static string ToMarketDateString(DateTimeOffset dto, MarketRegion market)
+        {
+            var tz = market == MarketRegion.US ? UsEasternTimeZone : KstTimeZone;
+            return TimeZoneInfo.ConvertTime(dto, tz).ToString("yyyy-MM-dd");
+        }
+
         // KRX 음력·대체공휴일 목록 (2025~2028) — 고정 공휴일(1/1, 3/1, 5/1, 5/5, 6/6, 8/15, 10/3, 10/9, 12/25, 12/31)은 자동 판별
         private static readonly System.Collections.Generic.HashSet<string> KrxVariableHolidays = new System.Collections.Generic.HashSet<string>
         {
@@ -301,6 +310,7 @@ namespace GateHelper.StockAdvisor.Models
             // [장기 지수/배당 ETF 전용 적립 모드] 단기 20일선 칼손절 대신 하락 구간 분할 적립 전략 안내
             if (item.IsLongTermEtf)
             {
+                info.RejectionCategory = "excluded";
                 bool isEtfPlunge = item.ChangeRate <= PlungeThresholdPercent;
                 bool isEtfOversold = (item.Rsi > 0m && item.Rsi <= 40.0m) || (stopPrice > 0 && item.CurrentPrice > 0 && item.CurrentPrice <= stopPrice);
                 if (isEtfPlunge)
@@ -372,6 +382,7 @@ namespace GateHelper.StockAdvisor.Models
             // [스팩(SPAC) · 우선주 자동 매수 제외 인터락] 미보유 스팩·우선주는 정량 착시 매수추천 원천 차단
             if (!isHeld && IsExcludedSpecialStock(item.StockCode, item.StockName))
             {
+                info.RejectionCategory = "excluded";
                 bool isSpac = IsSpacStock(item.StockName);
                 string kindName = isSpac ? "스팩(SPAC)" : "우선주";
                 info.Type = ActionVerdictType.AvoidOrReduce;
@@ -442,6 +453,7 @@ namespace GateHelper.StockAdvisor.Models
             }
             else if (isAvoid)
             {
+                info.RejectionCategory = "avoid";
                 info.Type = ActionVerdictType.AvoidOrReduce;
                 if (isHeld)
                 {

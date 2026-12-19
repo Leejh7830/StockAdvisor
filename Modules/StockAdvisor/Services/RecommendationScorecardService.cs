@@ -96,7 +96,9 @@ namespace GateHelper.StockAdvisor.Services
         public List<ScorecardRow> Recommendations { get; set; } = new List<ScorecardRow>();
         public List<RejectedSignalRow> RejectedSignals { get; set; } = new List<RejectedSignalRow>();
         public List<OutcomeGroupSummary> Summaries { get; set; } = new List<OutcomeGroupSummary>();
+        public List<string> ReadErrors { get; set; } = new List<string>();
         public int SkippedMalformedLines { get; set; }
+        public bool HasReadError => ReadErrors.Count > 0;
         public bool HasAnyRecommendations => Recommendations.Count > 0;
         public bool HasAnyRejected => RejectedSignals.Count > 0;
     }
@@ -130,17 +132,36 @@ namespace GateHelper.StockAdvisor.Services
             var outcomeMap = new Dictionary<string, JObject>(StringComparer.OrdinalIgnoreCase);
             if (File.Exists(outPath))
             {
-                foreach (string line in SafeReadLines(outPath))
+                var outLines = SafeReadLines(outPath, out string outErr);
+                if (!string.IsNullOrEmpty(outErr)) result.ReadErrors.Add($"outcomes.jsonl: {outErr}");
+                foreach (string line in outLines)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     var obj = ParseRaw(line);
                     if (obj == null) { malformed++; continue; }
-                    string ticker = obj["ticker"]?.ToString();
-                    string ts = obj["ts"]?.ToString();
-                    int horizon = obj["horizon_days"]?.Value<int>() ?? 0;
-                    if (!string.IsNullOrWhiteSpace(ticker) && !string.IsNullOrWhiteSpace(ts) && horizon > 0)
+                    try
                     {
-                        outcomeMap[OutcomeTrackingService.BuildOutcomeKey(ticker, ts, horizon)] = obj;
+                        string ticker = obj["ticker"]?.ToString();
+                        string ts = obj["ts"]?.ToString();
+                        int horizon = obj["horizon_days"]?.Value<int>() ?? 0;
+                        // 타입 검증: 평가 완료 행이면 net_return_pct가 숫자여야 함
+                        string status = obj["status"]?.ToString();
+                        if (!string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var _ = obj["net_return_pct"]?.Value<decimal>() ?? 0m;
+                        }
+                        if (!string.IsNullOrWhiteSpace(ticker) && !string.IsNullOrWhiteSpace(ts) && horizon > 0)
+                        {
+                            outcomeMap[OutcomeTrackingService.BuildOutcomeKey(ticker, ts, horizon)] = obj;
+                        }
+                        else
+                        {
+                            malformed++;
+                        }
+                    }
+                    catch
+                    {
+                        malformed++;
                     }
                 }
             }
@@ -148,46 +169,55 @@ namespace GateHelper.StockAdvisor.Services
             // 2. recommendations.jsonl 파싱 + 성과 조인
             if (File.Exists(recPath))
             {
-                foreach (string line in SafeReadLines(recPath))
+                var recLines = SafeReadLines(recPath, out string recErr);
+                if (!string.IsNullOrEmpty(recErr)) result.ReadErrors.Add($"recommendations.jsonl: {recErr}");
+                foreach (string line in recLines)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     var obj = ParseRaw(line);
                     if (obj == null) { malformed++; continue; }
 
-                    string ts = obj["ts"]?.ToString()?.Trim();
-                    string ticker = obj["ticker"]?.ToString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) { malformed++; continue; }
-
-                    DateTime sigDate = ParseSignalDate(ts);
-                    string market = (obj["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
-
-                    if (cutoffDate != DateTime.MinValue && sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
-                    if (!string.IsNullOrWhiteSpace(marketFilter) &&
-                        !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(market, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    var row = new ScorecardRow
+                    try
                     {
-                        SignalId = obj["signal_id"]?.ToString() ?? string.Empty,
-                        RawTs = ts,
-                        SignalDate = sigDate,
-                        Market = market,
-                        Ticker = ticker,
-                        Name = obj["name"]?.ToString() ?? ticker,
-                        Action = obj["action"]?.ToString() ?? "매수추천",
-                        PriceAtSignal = obj["price_at_signal"]?.Value<decimal>() ?? 0m,
-                        TotalScore = obj["scores"]?["total"]?.Value<int>() ?? 0,
-                        ChartScore = obj["scores"]?["chart"]?.Value<int>() ?? 0,
-                        SupplyFinanceScore = obj["scores"]?["supply_finance"]?.Value<int>() ?? 0,
-                        NewsScore = obj["scores"]?["news_disclosure"]?.Value<int>() ?? 0,
-                        RiskScore = obj["scores"]?["risk_reward"]?.Value<int>() ?? 0,
-                        TargetPrice = obj["target"]?.Value<decimal>() ?? 0m,
-                        StopLossPrice = obj["stop_loss"]?.Value<decimal>() ?? 0m,
-                        StrategyVersion = obj["strategy_version"]?.ToString() ?? "unknown",
-                        Horizon5 = BuildOutcomeCell(outcomeMap, ticker, ts, 5),
-                        Horizon20 = BuildOutcomeCell(outcomeMap, ticker, ts, 20)
-                    };
-                    result.Recommendations.Add(row);
+                        string ts = obj["ts"]?.ToString()?.Trim();
+                        string ticker = obj["ticker"]?.ToString()?.Trim();
+                        if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) { malformed++; continue; }
+
+                        DateTime sigDate = ParseSignalDate(ts);
+                        string market = (obj["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
+
+                        if (cutoffDate != DateTime.MinValue && sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
+                        if (!string.IsNullOrWhiteSpace(marketFilter) &&
+                            !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(market, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
+
+                        var row = new ScorecardRow
+                        {
+                            SignalId = obj["signal_id"]?.ToString() ?? string.Empty,
+                            RawTs = ts,
+                            SignalDate = sigDate,
+                            Market = market,
+                            Ticker = ticker,
+                            Name = obj["name"]?.ToString() ?? ticker,
+                            Action = obj["action"]?.ToString() ?? "매수추천",
+                            PriceAtSignal = obj["price_at_signal"]?.Value<decimal>() ?? 0m,
+                            TotalScore = obj["scores"]?["total"]?.Value<int>() ?? 0,
+                            ChartScore = obj["scores"]?["chart"]?.Value<int>() ?? 0,
+                            SupplyFinanceScore = obj["scores"]?["supply_finance"]?.Value<int>() ?? 0,
+                            NewsScore = obj["scores"]?["news_disclosure"]?.Value<int>() ?? 0,
+                            RiskScore = obj["scores"]?["risk_reward"]?.Value<int>() ?? 0,
+                            TargetPrice = obj["target"]?.Value<decimal>() ?? 0m,
+                            StopLossPrice = obj["stop_loss"]?.Value<decimal>() ?? 0m,
+                            StrategyVersion = obj["strategy_version"]?.ToString() ?? "unknown",
+                            Horizon5 = BuildOutcomeCell(outcomeMap, ticker, ts, 5),
+                            Horizon20 = BuildOutcomeCell(outcomeMap, ticker, ts, 20)
+                        };
+                        result.Recommendations.Add(row);
+                    }
+                    catch
+                    {
+                        malformed++;
+                    }
                 }
             }
 
@@ -200,45 +230,54 @@ namespace GateHelper.StockAdvisor.Services
             // 3. rejected_signals.jsonl 파싱
             if (File.Exists(rejPath))
             {
-                foreach (string line in SafeReadLines(rejPath))
+                var rejLines = SafeReadLines(rejPath, out string rejErr);
+                if (!string.IsNullOrEmpty(rejErr)) result.ReadErrors.Add($"rejected_signals.jsonl: {rejErr}");
+                foreach (string line in rejLines)
                 {
                     if (string.IsNullOrWhiteSpace(line)) continue;
                     var obj = ParseRaw(line);
                     if (obj == null) { malformed++; continue; }
 
-                    string ts = obj["ts"]?.ToString()?.Trim();
-                    string ticker = obj["ticker"]?.ToString()?.Trim();
-                    if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) { malformed++; continue; }
-
-                    DateTime sigDate = ParseSignalDate(ts);
-                    string market = (obj["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
-
-                    if (cutoffDate != DateTime.MinValue && sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
-                    if (!string.IsNullOrWhiteSpace(marketFilter) &&
-                        !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(market, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
-
-                    var guardsArr = obj["guards"] as JArray;
-                    string guardsText = guardsArr != null && guardsArr.Count > 0
-                        ? string.Join(", ", guardsArr.Select(g => g.ToString()))
-                        : "-";
-
-                    result.RejectedSignals.Add(new RejectedSignalRow
+                    try
                     {
-                        SignalDate = sigDate,
-                        Market = market,
-                        Ticker = ticker,
-                        Name = obj["name"]?.ToString() ?? ticker,
-                        Decision = obj["decision"]?.ToString() ?? "near_miss",
-                        Action = obj["action"]?.ToString() ?? "관망",
-                        PriceAtSignal = obj["price_at_signal"]?.Value<decimal>() ?? 0m,
-                        TotalScore = obj["scores"]?["total"]?.Value<int>() ?? 0,
-                        ChartScore = obj["scores"]?["chart"]?.Value<int>() ?? 0,
-                        SupplyFinanceScore = obj["scores"]?["supply_finance"]?.Value<int>() ?? 0,
-                        NewsScore = obj["scores"]?["news_disclosure"]?.Value<int>() ?? 0,
-                        RiskScore = obj["scores"]?["risk_reward"]?.Value<int>() ?? 0,
-                        GuardsText = guardsText
-                    });
+                        string ts = obj["ts"]?.ToString()?.Trim();
+                        string ticker = obj["ticker"]?.ToString()?.Trim();
+                        if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) { malformed++; continue; }
+
+                        DateTime sigDate = ParseSignalDate(ts);
+                        string market = (obj["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
+
+                        if (cutoffDate != DateTime.MinValue && sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
+                        if (!string.IsNullOrWhiteSpace(marketFilter) &&
+                            !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(market, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
+
+                        var guardsArr = obj["guards"] as JArray;
+                        string guardsText = guardsArr != null && guardsArr.Count > 0
+                            ? string.Join(", ", guardsArr.Select(g => g.ToString()))
+                            : "-";
+
+                        result.RejectedSignals.Add(new RejectedSignalRow
+                        {
+                            SignalDate = sigDate,
+                            Market = market,
+                            Ticker = ticker,
+                            Name = obj["name"]?.ToString() ?? ticker,
+                            Decision = obj["decision"]?.ToString() ?? "near_miss",
+                            Action = obj["action"]?.ToString() ?? "관망",
+                            PriceAtSignal = obj["price_at_signal"]?.Value<decimal>() ?? 0m,
+                            TotalScore = obj["scores"]?["total"]?.Value<int>() ?? 0,
+                            ChartScore = obj["scores"]?["chart"]?.Value<int>() ?? 0,
+                            SupplyFinanceScore = obj["scores"]?["supply_finance"]?.Value<int>() ?? 0,
+                            NewsScore = obj["scores"]?["news_disclosure"]?.Value<int>() ?? 0,
+                            RiskScore = obj["scores"]?["risk_reward"]?.Value<int>() ?? 0,
+                            GuardsText = guardsText
+                        });
+                    }
+                    catch
+                    {
+                        malformed++;
+                    }
                 }
             }
 
@@ -246,8 +285,8 @@ namespace GateHelper.StockAdvisor.Services
                 .OrderByDescending(r => r.SignalDate)
                 .ToList();
 
-            // 4. 상단 요약은 OutcomeTrackingService.SummarizeOutcomes() 재사용
-            result.Summaries = OutcomeTrackingService.SummarizeOutcomes(outPath);
+            // 4. 상단 요약은 현재 기간·시장 필터와 동일한 조건으로 OutcomeTrackingService.SummarizeOutcomes() 재사용
+            result.Summaries = OutcomeTrackingService.SummarizeOutcomes(outPath, recentDays, marketFilter, asOfDate);
             result.SkippedMalformedLines = malformed;
             return result;
         }
@@ -277,14 +316,16 @@ namespace GateHelper.StockAdvisor.Services
             return cell;
         }
 
-        private static IEnumerable<string> SafeReadLines(string path)
+        private static IEnumerable<string> SafeReadLines(string path, out string readError)
         {
+            readError = null;
             try
             {
                 return File.ReadAllLines(path, Encoding.UTF8);
             }
-            catch
+            catch (Exception ex)
             {
+                readError = ex.Message;
                 return Array.Empty<string>();
             }
         }

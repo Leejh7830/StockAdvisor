@@ -302,15 +302,34 @@ namespace GateHelper.StockAdvisor.Services
                     .Where(c => c.Date.Date > signalTs.Date && c.Date.Date <= now.Date)
                     .ToList();
 
-                if (postCandles.Count == 0) continue;
+                // [Muse H·K·P: 평가 창 밀림 방지 + 영구 재조회 차단]
+                // 1) 90달력일 초과 오래된 신호인데 신호 이후 캔들이 아예 없는 경우(상폐/티커변경 등) -> unverifiable_window_expired 마킹
+                // 2) candlesAsc[0].Date > signalTs.Date 이면서 조회 상한(60건)에 도달했거나 14일 초과 이격 -> 창 잘림으로 unverifiable_window_expired 마킹
+                // 3) candlesAsc[0].Date <= signalTs.Date 이면 신호일 이전 캔들까지 온전히 확보된 것이므로(거래정지 등) 정상 평가 허용
+                bool markExpired = false;
+                if (postCandles.Count == 0)
+                {
+                    if ((now.Date - signalTs.Date).TotalDays > 90.0)
+                    {
+                        markExpired = true;
+                    }
+                    else
+                    {
+                        continue;
+                    }
+                }
+                else
+                {
+                    double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
+                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
+                    bool hitFetchCap = candlesAsc.Count >= 60;
+                    if (isMissingSignalDateHistory && (hitFetchCap || firstCandleGapDays > 14.0))
+                    {
+                        markExpired = true;
+                    }
+                }
 
-                // [Muse H·K: 오래된 신호의 평가 창 밀림 방지 + 영구 재조회 차단]
-                // 1) candlesAsc[0].Date <= signalTs.Date 이면 신호일 이전 캔들까지 확보된 것이므로, 14일 초과 갭이 있더라도 실제 거래정지 후 재개(잘림 아님)로 보고 정상 평가 허용.
-                // 2) 반대로 candlesAsc[0].Date > signalTs.Date 이고 14달력일 초과 이격이면 60일 캔들 상한으로 신호 직후 캔들이 잘려나간 상태이므로,
-                //    "unverifiable_window_expired" 마커를 1회 기록해 이후 매번 API를 재조회하지 않도록 차단(통계 집계에서는 자동 제외).
-                double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
-                bool isHistoryTruncated = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
-                if (isHistoryTruncated && firstCandleGapDays > 14.0)
+                if (markExpired)
                 {
                     foreach (int h in DefaultHorizons)
                     {
@@ -474,22 +493,62 @@ namespace GateHelper.StockAdvisor.Services
 
         /// <summary>
         /// outcomes.jsonl을 전략 버전·기간 단위·기간별로 집계하여 승률, 평균·중앙값 순수익률, 최대 손실, 초과수익, 표본 수(n)를 산출합니다.
+        /// (recentDays / marketFilter 지정 시 해당 기간·시장으로 필터링된 요약을 반환하여 성적표 목록과 100% 일치시킵니다.)
         /// </summary>
-        public static List<OutcomeGroupSummary> SummarizeOutcomes(string outcomesPath = null)
+        public static List<OutcomeGroupSummary> SummarizeOutcomes(
+            string outcomesPath = null,
+            int? recentDays = null,
+            string marketFilter = null,
+            DateTime? asOfDate = null)
         {
             string path = string.IsNullOrWhiteSpace(outcomesPath) ? ResolveOutcomesPath() : outcomesPath;
             var results = new List<OutcomeGroupSummary>();
             if (!File.Exists(path)) return results;
 
+            DateTime cutoffDate = (recentDays.HasValue && recentDays.Value > 0)
+                ? (asOfDate ?? DateTime.Today).Date.AddDays(-recentDays.Value)
+                : DateTime.MinValue;
+
             var rows = new List<JObject>();
-            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            string[] lines;
+            try { lines = File.ReadAllLines(path, Encoding.UTF8); }
+            catch { return results; }
+
+            foreach (string line in lines)
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
                 var obj = ParseJsonRawDates(line);
                 if (obj == null) continue;
-                string status = obj["status"]?.ToString();
-                if (string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase)) continue;
-                rows.Add(obj);
+                try
+                {
+                    string status = obj["status"]?.ToString();
+                    if (string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    if (!string.IsNullOrWhiteSpace(marketFilter) &&
+                        !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string mkt = obj["market"]?.ToString() ?? "KR";
+                        if (!string.Equals(mkt, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
+                    }
+
+                    if (cutoffDate != DateTime.MinValue)
+                    {
+                        string tsStr = obj["ts"]?.ToString();
+                        DateTime sigDate = DateTime.MinValue;
+                        if (DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset dto))
+                            sigDate = dto.Date;
+                        else if (!string.IsNullOrEmpty(tsStr) && tsStr.Length >= 10)
+                            DateTime.TryParseExact(tsStr.Substring(0, 10), "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out sigDate);
+                        if (sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
+                    }
+
+                    // 숫자 타입 검증(깨진 줄 방어)
+                    var netTok = obj["net_return_pct"];
+                    if (netTok == null || (netTok.Type != JTokenType.Float && netTok.Type != JTokenType.Integer)) continue;
+
+                    rows.Add(obj);
+                }
+                catch { }
             }
 
             var groups = rows.GroupBy(r => new
