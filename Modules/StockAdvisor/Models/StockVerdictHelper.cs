@@ -399,15 +399,31 @@ namespace GateHelper.StockAdvisor.Models
                     if (isTargetReached && !isOverheat)
                     {
                         info.BadgeText = "목표도달";
-                        info.TitleText = "[ AI 참모 최종 결론 : 목표가 도달! 분할 익절 및 수익 확정 권고 ]";
-                        info.GuideText = $"현재가가 1차 목표가({MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)})에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 보유 물량의 30~50% 분할 익절로 수익을 확정하세요.";
+                        if (market == MarketRegion.US)
+                        {
+                            info.TitleText = "[ AI 참모 최종 결론 : 1차 목표가 도달! 보수적 수익 확정 권고 (US) ]";
+                            info.GuideText = $"현재가가 1차 목표가({MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)})에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 미국 대형주 특성상 70~100% 보수적 수익 확정을 권고합니다.";
+                        }
+                        else
+                        {
+                            info.TitleText = "[ AI 참모 최종 결론 : 1차 목표가 도달! 50% 분할익절 + 본절 스탑 권고 (KR) ]";
+                            info.GuideText = $"현재가가 1차 목표가({MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)})에 도달했습니다! (수익률 +{item.ProfitRate:F1}%) 50% 분할 익절 후 손절선을 본절(매수가)로 상향하고 잔여 물량은 2차 목표가까지 추세 홀딩하세요.";
+                        }
                         info.BuyPriceText = $"• 매수가: [익절 구간] (1차 목표가 {MarketFormatHelper.FormatPrice(targetPriceForVerdict, market)} 도달 — 추가 매수 금지)";
                     }
                     else
                     {
                         info.BadgeText = "과열주의";
-                        info.TitleText = "[ AI 참모 최종 결론 : 단기 과열 구간 / 분할 익절 및 수익 확정 권고 ]";
-                        info.GuideText = "단기 과열 슈팅 구간! 욕심을 줄이고 보유 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
+                        if (market == MarketRegion.US)
+                        {
+                            info.TitleText = "[ AI 참모 최종 결론 : 단기 과열 구간 / 수익 확정 권고 (US) ]";
+                            info.GuideText = "단기 과열 슈팅 구간! 미국장 특성상 보유 물량의 70~100%를 수익 확정하고 눌림목 재진입을 노리세요.";
+                        }
+                        else
+                        {
+                            info.TitleText = "[ AI 참모 최종 결론 : 단기 과열 구간 / 50% 분할익절 + 본절 스탑 권고 (KR) ]";
+                            info.GuideText = "단기 과열 슈팅 구간! 보유 물량의 50%를 분할 익절하여 수익을 확정하고 잔여 물량은 본절 스탑으로 추세를 이어가세요.";
+                        }
                         info.BuyPriceText = $"• 매수가: [추격 금지] (20일 눌림목 대기선: {buy1Str} 도달 시에만 검토)";
                     }
                     info.BackColor = Color.FromArgb(16, 32, 54);
@@ -468,54 +484,49 @@ namespace GateHelper.StockAdvisor.Models
                     return info;
                 }
 
-                if (isOversold)
+                if (isOversold || (item.Rsi > 0m && item.Rsi <= 36.5m))
                 {
-                    info.Type = ActionVerdictType.OversoldBounce;
-                    if (isHeld)
+                    // [KR/US 시장별 과매도 반등 진입 규칙 차별화 — 18개월 465건 백테스트 기반]
+                    // 1) KR(국내장): 과매도 역발상 진입은 승률이 낮아 전면 [관망] 처리 (순수 골든 눌림목 중심 매수추천)
+                    // 2) US(미국장): 정배열 고점 이탈 초기(MA20>=MA60 & 현재가<MA20) 차단 + 확실한 양봉 반등(+0.5%↑ & 양봉) 확인 시에만 [매수추천]
+                    if (market == MarketRegion.KR)
                     {
-                        // [보유 종목 과매도 추매 인터락]
-                        // RSI 과매도 구간이라도 당일 주가가 음봉 하락 중(ChangeRate < -0.5%)이면 바닥 확인 전이므로
-                        // 떨어지는 칼날 물타기를 방지하고 [관망]으로 유지
-                        bool isHoldingSupportConfirmed = item.ChangeRate >= -0.5m && item.CurrentPrice > stopPrice;
-
-                        if (!isHoldingSupportConfirmed)
-                        {
-                            info.Type = ActionVerdictType.HoldOrWatch;
-                            info.BadgeText = "관망";
-                            info.TitleText = "[ AI 참모 최종 결론 : 과매도 구간이나 당일 하락 중 / 지지선 안착 대기 ]";
-                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) 및 RSI({item.Rsi:F1}) 과매도이나 당일 {item.ChangeRate:+0.00;-0.00}% 약세 지속 중. 성급한 물타기를 자제하고 하락 멈춤(양봉/보합 지지) 확인 후 추매 권고";
-                            info.BuyPriceText = $"• 매수가: [지지 확인 대기] (1차 지지선: {buy1Str})";
-                            info.BackColor = Color.FromArgb(36, 32, 20);
-                            info.ForeColor = Color.FromArgb(255, 220, 90);
-                            info.BorderColor = Color.FromArgb(170, 140, 40);
-                            info.ListBadgeColor = Color.FromArgb(240, 200, 80);
-                            info.CanBuy = false;
-                        }
-                        else
-                        {
-                            info.BadgeText = "매수추천";
-                            info.TitleText = "[ AI 참모 최종 결론 : RSI 과매도 구간 지지 & 추매 추천 ]";
-                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) 및 RSI({item.Rsi:F1}) 과매도 침체권. 20일 지지선 안착 확인 후 역발상 추매 가능";
-                            info.BuyPriceText = $"• 매수가: {buy1Str}{secBuyAppend}";
-                            info.BackColor = Color.FromArgb(16, 44, 28);
-                            info.ForeColor = Color.FromArgb(90, 255, 170);
-                            info.BorderColor = Color.FromArgb(40, 170, 90);
-                            info.ListBadgeColor = Color.FromArgb(0, 230, 118);
-                            info.CanBuy = true;
-                        }
+                        info.Type = ActionVerdictType.HoldOrWatch;
+                        info.BadgeText = "관망";
+                        info.TitleText = "[ AI 참모 최종 결론 : 과매도 침체권 / 골든 눌림목 전환 대기 (관망) ]";
+                        info.GuideText = $"종합 {item.FinalScore}점 · RSI({item.Rsi:F1}) 과매도 구간이나, 국내장 특성상 과매도 역발상 진입은 승률이 낮아 관망 처리됩니다. 20일선 지지 안착 및 정배열 골든 눌림목 전환 시 진입을 권고합니다.";
+                        info.BuyPriceText = $"• 매수가: [관망 대기] (지지 안착 확인선: {buy1Str})";
+                        info.BackColor = Color.FromArgb(36, 32, 20);
+                        info.ForeColor = Color.FromArgb(255, 220, 90);
+                        info.BorderColor = Color.FromArgb(170, 140, 40);
+                        info.ListBadgeColor = Color.FromArgb(240, 200, 80);
+                        info.CanBuy = false;
                     }
                     else
                     {
-                        // 미보유 관심 종목의 과매도 진입
-                        // 당일 급락 중이거나 지지선 안착 전이면 관망 유도
-                        bool isEntrySupportConfirmed = item.ChangeRate >= -1.0m;
-                        if (!isEntrySupportConfirmed)
+                        EvaluateRecentCandleContext(item, out bool isHighAltitudeDrop, out bool isBullishCandle);
+                        bool isUsGreenBounce = item.ChangeRate >= 0.5m && isBullishCandle;
+
+                        if (isHighAltitudeDrop)
                         {
                             info.Type = ActionVerdictType.HoldOrWatch;
                             info.BadgeText = "관망";
-                            info.TitleText = "[ AI 참모 최종 결론 : 과매도 침체권이나 추가 하락 대기 / 지지선 관망 ]";
-                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) 및 RSI({item.Rsi:F1}) 침체권이나 당일 하락세 지속 중. 하방 지지선 안착 확인 전까지 신규 진입 보류";
-                            info.BuyPriceText = $"• 매수가: [바닥 확인 대기] (희망 진입가: {buy1Str})";
+                            info.TitleText = "[ AI 참모 최종 결론 : 고점 이탈 초기 과매도 / 바닥 안착 대기 (관망) ]";
+                            info.GuideText = $"중기 정배열 고점에서 20일선을 이탈하며 RSI({item.Rsi:F1}) 과매도로 급락한 초기 구간입니다. 추가 하락 위험이 커 바닥 안착 확인 전까지 관망을 권고합니다.";
+                            info.BuyPriceText = $"• 매수가: [바닥 확인 대기] (희망 지지선: {buy1Str})";
+                            info.BackColor = Color.FromArgb(36, 32, 20);
+                            info.ForeColor = Color.FromArgb(255, 220, 90);
+                            info.BorderColor = Color.FromArgb(170, 140, 40);
+                            info.ListBadgeColor = Color.FromArgb(240, 200, 80);
+                            info.CanBuy = false;
+                        }
+                        else if (!isUsGreenBounce || (isHeld && item.CurrentPrice <= stopPrice))
+                        {
+                            info.Type = ActionVerdictType.HoldOrWatch;
+                            info.BadgeText = "관망";
+                            info.TitleText = "[ AI 참모 최종 결론 : 과매도 침체권 / 양봉 반등 확인 대기 (관망) ]";
+                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) 및 RSI({item.Rsi:F1}) 침체권이나 당일 확실한 양봉 반등(+0.5% 이상 양봉)이 미확인 상태입니다. 반등 확인 전까지 관망을 권고합니다.";
+                            info.BuyPriceText = $"• 매수가: [양봉 반등 대기] (희망 진입가: {buy1Str})";
                             info.BackColor = Color.FromArgb(36, 32, 20);
                             info.ForeColor = Color.FromArgb(255, 220, 90);
                             info.BorderColor = Color.FromArgb(170, 140, 40);
@@ -524,10 +535,13 @@ namespace GateHelper.StockAdvisor.Models
                         }
                         else
                         {
+                            info.Type = ActionVerdictType.OversoldBounce;
                             info.BadgeText = "매수추천";
-                            info.TitleText = "[ AI 참모 최종 결론 : RSI 과매도 바닥 구간 분할 매수 추천 ]";
-                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) 및 RSI({item.Rsi:F1}) 과매도 침체권. 20일 지지선 안착 확인 후 역발상 진입 권장";
-                            info.BuyPriceText = $"• 매수가: {buy1Str}";
+                            info.TitleText = isHeld
+                                ? "[ AI 참모 최종 결론 : RSI 과매도 양봉 반등 확인 & 추매 추천 (US) ]"
+                                : "[ AI 참모 최종 결론 : RSI 과매도 양봉 반등 확인 & 분할 매수 추천 (US) ]";
+                            info.GuideText = $"종합 우량(점수 {item.FinalScore}점) · RSI({item.Rsi:F1}) 침체권에서 양봉 반등({item.ChangeRate:+0.00;-0.00}%)이 확인되었습니다. 지지선 방어 조건으로 분할 진입 유효합니다.";
+                            info.BuyPriceText = isHeld ? $"• 매수가: {buy1Str}{secBuyAppend}" : $"• 매수가: {buy1Str}";
                             info.BackColor = Color.FromArgb(16, 44, 28);
                             info.ForeColor = Color.FromArgb(90, 255, 170);
                             info.BorderColor = Color.FromArgb(40, 170, 90);
@@ -639,6 +653,41 @@ namespace GateHelper.StockAdvisor.Models
             }
 
             return info;
+        }
+
+        /// <summary>
+        /// 최근 일봉(RecentCandles) 기반 정배열 고점 이탈 초기 여부 및 당일 양봉 반등 여부를 0-GC로 판별합니다.
+        /// </summary>
+        private static void EvaluateRecentCandleContext(StockHoldingItem item, out bool isHighAltitudeDrop, out bool isBullishCandle)
+        {
+            isHighAltitudeDrop = false;
+            isBullishCandle = item != null && item.ChangeRate > 0m;
+
+            var candles = item?.RecentCandles;
+            if (candles == null || candles.Count == 0) return;
+
+            decimal todayClose = item.CurrentPrice > 0m ? item.CurrentPrice : candles[0].Close;
+            decimal todayOpen = candles[0].Open;
+            if (todayOpen > 0m)
+            {
+                isBullishCandle = todayClose > todayOpen;
+            }
+
+            int count20 = Math.Min(20, candles.Count);
+            decimal sum20 = 0m;
+            for (int i = 0; i < count20; i++) sum20 += candles[i].Close;
+            decimal ma20 = count20 > 0 ? sum20 / count20 : 0m;
+
+            int count60 = Math.Min(60, candles.Count);
+            decimal sum60 = 0m;
+            for (int i = 0; i < count60; i++) sum60 += candles[i].Close;
+            decimal ma60 = count60 > 0 ? sum60 / count60 : 0m;
+
+            // 중기 정배열(MA20 >= MA60) 고점 구간에서 20일선을 하향 이탈한 급락 초기 판별
+            if (count60 >= 25 && ma60 > 0m && ma20 >= ma60 && todayClose > 0m && todayClose < ma20)
+            {
+                isHighAltitudeDrop = true;
+            }
         }
 
         /// <summary>

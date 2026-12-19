@@ -12,7 +12,8 @@ namespace GateHelper.StockAdvisor
     /// </summary>
     public class StockToastNotification : Form
     {
-        private const int AutoCloseDurationMs = 10 * 60 * 1000; // 10분 후 자동 닫힘
+        private const int HitAutoCloseDurationMs = 30 * 1000;   // 실제 도달(목표/손절/매수) 알림: 30초
+        private const int InfoAutoCloseDurationMs = 15 * 1000;  // 임박·익절/손절가 변동 알림: 15초
         private static readonly List<StockToastNotification> _openToasts = new List<StockToastNotification>();
         public static event Action<StockAlertLogItem> AlertLogged;
 
@@ -38,6 +39,7 @@ namespace GateHelper.StockAdvisor
         private readonly ToastAlertType _alertType;
         private readonly Timer _autoCloseTimer;
         private readonly DateTime _createdUtc;
+        private readonly int _autoCloseDurationMs;
         private double _remainingRatio = 1.0;
 
         public StockToastNotification(
@@ -198,14 +200,18 @@ namespace GateHelper.StockAdvisor
                 }
             };
 
-            // 10분 후 자동 닫힘 타이머 + 하단 잔여 시간 게이지 갱신 (Zero-Resource: 1초 주기, 하단 4px 영역만 부분 무효화)
+            // 실제 도달(TargetHit/BuyHit/StopHit) 30초, 임박·단순 변경 알림 15초 자동 닫힘 + 하단 4px 게이지 갱신
+            bool isDirectHit = alertType == ToastAlertType.TargetHit ||
+                               alertType == ToastAlertType.BuyHit ||
+                               alertType == ToastAlertType.StopHit;
+            _autoCloseDurationMs = isDirectHit ? HitAutoCloseDurationMs : InfoAutoCloseDurationMs;
             _createdUtc = DateTime.UtcNow;
-            _autoCloseTimer = new Timer { Interval = 1000 };
+            _autoCloseTimer = new Timer { Interval = 100 };
             _autoCloseTimer.Tick += (s, e) =>
             {
                 double elapsedMs = (DateTime.UtcNow - _createdUtc).TotalMilliseconds;
-                _remainingRatio = Math.Max(0.0, Math.Min(1.0, 1.0 - (elapsedMs / AutoCloseDurationMs)));
-                if (elapsedMs >= AutoCloseDurationMs)
+                _remainingRatio = Math.Max(0.0, Math.Min(1.0, 1.0 - (elapsedMs / _autoCloseDurationMs)));
+                if (elapsedMs >= _autoCloseDurationMs)
                 {
                     _autoCloseTimer.Stop();
                     if (!this.IsDisposed)

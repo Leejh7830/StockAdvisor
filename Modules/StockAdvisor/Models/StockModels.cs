@@ -400,6 +400,7 @@ namespace GateHelper.StockAdvisor.Models
         HoldingOnly,        // 보유 종목 (수량 > 0)
         WatchlistOnly,      // 🎯 관심 종목 (수량 == 0, 매수 타점 대기)
         BuyRecommendedOnly, // 🟢 지금 매수추천 종목만 (CanBuy == true)
+        ReservedBuyOnly,    // 📌 HTS 예약매수 걸림 관심종목만 (IsWatchlist && IsBrokerOrderSet)
         BrokerUnsetOnly,    // ⚠ 보유 중 증권앱 주문 미설정 종목만
         PlungeOnly          // 🔻 당일 급락 종목만 (등락률 -4.0% 이하)
     }
@@ -448,9 +449,14 @@ namespace GateHelper.StockAdvisor.Models
         }
 
         /// <summary>
-        /// 실제 증권사 앱(MTS/HTS)에 자동청산(보유종목) 또는 신규예약매수(관심종목) 주문이 설정되었는지 체크 여부
+        /// 실제 증권사 앱(MTS/HTS)에 보유종목 자동청산(손절/익절) 주문이 설정되었는지 여부 (종목명 앞 체크박스)
         /// </summary>
         public bool IsBrokerOrderSet { get; set; } = false;
+
+        /// <summary>
+        /// 실제 증권사 앱(MTS/HTS)에 예약매수(신규/추가매수) 주문을 걸어뒀는지 여부 (최종 액션 앞 체크박스)
+        /// </summary>
+        public bool IsReservedBuyOrderSet { get; set; } = false;
 
         // --- 객관적 정량 지표 & 4대 점수 체계 ---
         /// <summary>
@@ -558,6 +564,12 @@ namespace GateHelper.StockAdvisor.Models
 
         [JsonIgnore]
         public bool WasSecondaryBuyAlerted { get; set; } = false;
+
+        [JsonIgnore]
+        public bool WasReservedBuyCancelAlerted { get; set; } = false;
+
+        [JsonIgnore]
+        public DateTime LastStopChangeAlertUtc { get; set; } = DateTime.MinValue;
 
         // [신규] 근처(도달 임박 1.5%) 사전 알림 상태 추적 (중복 방지)
         [JsonIgnore]

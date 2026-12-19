@@ -53,6 +53,7 @@ namespace GateHelper.StockAdvisor
         private Button _btnFilterHolding;
         private Button _btnFilterWatchlist;
         private Button _btnFilterBuyOnly;
+        private Button _btnFilterReservedBuy;
         private Button _btnFilterUnsetOnly;
         private Button _btnFilterPlungeOnly;
         private Button _btnBulkManage;
@@ -118,8 +119,6 @@ namespace GateHelper.StockAdvisor
         private bool _isAiDiagnosing = false;
         private bool _isRefreshingPrice = false;
         private bool _hasInitialDiagnosed = false; // 최초 메인 화면 진입 시 1회 자동 진단 실행 가드
-        private bool _isUpdatingUi = false;        // 대량 리스트 갱신 중 ItemChecked 이벤트 중복 방지
-        private bool _isDoubleClick = false;       // 더블클릭 시 체크박스 오동작 방지
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
         // 리스트뷰 컬럼 정렬 상태 (12: 최종 액션 우선)
@@ -127,7 +126,7 @@ namespace GateHelper.StockAdvisor
         private SortOrder _sortOrder = SortOrder.Descending;
         private static readonly string[] OriginalColumnNames = new[]
         {
-            "종목명 (앱주문체크)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "종합점수",
+            "종목명 (자동청산)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "종합점수",
             "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
         };
         private static readonly string[] OriginalColumnNamesUs = new[]
@@ -327,6 +326,12 @@ namespace GateHelper.StockAdvisor
                         itm.EntryTimingBadge = TextCleanHelper.StripEmoji(itm.EntryTimingBadge);
                         itm.ExitTimingBadge = TextCleanHelper.StripEmoji(itm.ExitTimingBadge);
                         itm.QuantBadge = TextCleanHelper.StripEmoji(itm.QuantBadge);
+                        // 구버전 호환: 관심종목에 IsBrokerOrderSet으로 저장됐던 예약매수 체크를 IsReservedBuyOrderSet으로 자동 이관
+                        if (itm.IsWatchlist && itm.IsBrokerOrderSet)
+                        {
+                            itm.IsReservedBuyOrderSet = true;
+                            itm.IsBrokerOrderSet = false;
+                        }
                     }
                 }
                 else
@@ -1007,6 +1012,8 @@ namespace GateHelper.StockAdvisor
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK && item.Quantity > 0)
                 {
+                    item.IsReservedBuyOrderSet = false; // 보유 전환(체결 완료) 시 기존 예약매수 체크만 해제 (자동청산 체크는 폼 입력값 그대로 반영)
+                    item.WasReservedBuyCancelAlerted = false;
                     if (string.IsNullOrWhiteSpace(item.EntryStrategy))
                     {
                         item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
@@ -1014,11 +1021,14 @@ namespace GateHelper.StockAdvisor
                     SavePortfolio();
                     UpdateUi();
                     _ = RefreshPricesAsync();
+                    string exitNote = item.IsBrokerOrderSet
+                        ? " · [✓ 자동청산 설정됨]"
+                        : "\n※ HTS에서 손절/익절 자동청산을 설정한 뒤 종목명 앞 체크박스를 켜주세요.";
                     ToastNotification.Show(
-                        $"[{item.StockName}] 보유 전환 완료 ({item.Quantity:N0}주 · 평단 {MarketFormatHelper.FormatPrice(item.BuyPrice, _activeMarket)})",
+                        $"[{item.StockName}] 보유 전환 완료 ({item.Quantity:N0}주 · 평단 {MarketFormatHelper.FormatPrice(item.BuyPrice, _activeMarket)}){exitNote}",
                         "🛒 매수 완료",
                         ToastIcon.Success,
-                        autoCloseMs: 3000);
+                        autoCloseMs: 3500);
                 }
             }
         }

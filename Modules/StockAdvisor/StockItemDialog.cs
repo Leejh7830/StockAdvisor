@@ -71,6 +71,7 @@ namespace GateHelper.StockAdvisor
                 if (forceConvertToHolding)
                 {
                     rdoHolding.Checked = true;
+                    chkBrokerOrder.Checked = false; // 보유 전환 시 기존 예약매수 체크 해제 (자동청산 미설정 상태)
                     numQuantity.Value = Math.Max(1, existingItem.Quantity);
                     decimal defaultBuy = existingItem.CurrentPrice > 0m
                         ? (_dialogMarket == MarketRegion.US ? Math.Round(existingItem.CurrentPrice, 2) : Math.Round(existingItem.CurrentPrice, 0))

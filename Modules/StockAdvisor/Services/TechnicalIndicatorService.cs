@@ -141,23 +141,25 @@ namespace GateHelper.StockAdvisor.Services
                 for (int i = 0; i < count60; i++) sum60 += candles[i].Close;
                 result.Ma60 = count60 > 0 ? Math.Round(sum60 / count60, 2) : 0m;
 
-                // [우상향 정배열 동적 지지선 보정]
-                // 현재가 > 20일선 > 60일선(및 5일선 > 20일선)의 건강한 정배열 상승 추세 주도주는
-                // 이미 멀어진 20일 최저가 대신 20일 이동평균선(MA20)을 동적 지지선으로 인정하여
-                // 손익비(RiskScore) 왜곡 감점을 방지하고 수익 보호형 트레일링 손절선(MA20 -3%)을 제공합니다.
-                bool isHealthyUptrend = currentPrice > 0m &&
+                // [우상향 정배열 동적 지지선 보정 — 직전 확정 종가 기준 닻 고정]
+                // 장중 현재가 1틱 등락으로 MA20 ↔ 20일 최저가가 수시 전환되거나(currentPrice*0.99m 추적 포함)
+                // 손절가가 분 단위로 흔들리는 현상을 차단하고, 확정 일봉 정배열 기준의 안정적 MA20 동적 지지선을 산출합니다.
+                decimal settledClose = candles.Count >= 2 ? candles[1].Close : candles[0].Close;
+                bool isHealthyUptrend = settledClose > 0m &&
                                         result.Ma20 > 0m &&
-                                        currentPrice > result.Ma20 &&
+                                        settledClose > result.Ma20 &&
                                         result.Ma5 > result.Ma20 &&
                                         (result.Ma60 <= 0m || result.Ma20 >= result.Ma60);
                 if (isHealthyUptrend && result.Ma20 > result.SupportPrice)
                 {
                     int roundDigits = isUs ? 2 : 0;
-                    decimal dynamicSupport = Math.Min(Math.Round(result.Ma20, roundDigits), Math.Round(currentPrice * 0.99m, roundDigits));
+                    decimal dynamicSupport = Math.Round(result.Ma20, roundDigits);
                     if (dynamicSupport > result.SupportPrice)
                     {
                         result.SupportPrice = dynamicSupport;
-                        result.DownsideRiskPercent = Math.Round((currentPrice - result.SupportPrice) / currentPrice * 100m, 1);
+                        result.DownsideRiskPercent = currentPrice > 0m
+                            ? Math.Max(0m, Math.Round((currentPrice - result.SupportPrice) / currentPrice * 100m, 1))
+                            : 0m;
                     }
                 }
 
@@ -269,8 +271,8 @@ namespace GateHelper.StockAdvisor.Services
                 // 건강한 RSI (45~65)
                 if (result.Rsi >= 45m && result.Rsi <= 65m) cScore += 1.0;
 
-                // [중기 역배열 및 하락 추세 감점] 60일선(Ma60) -0.5% 하회 시 하락 추세로 감점 (경계 1틱 핑퐁 노이즈 방지)
-                bool isUnderMa60 = result.Ma60 > 0m && currentPrice < result.Ma60 * 0.995m;
+                // [중기 역배열 및 하락 추세 감점] 60일선(Ma60) 하회 시 하락 추세로 감점
+                bool isUnderMa60 = result.Ma60 > 0m && currentPrice < result.Ma60;
                 bool isDeadCross60 = result.Ma60 > 0m && result.Ma20 < result.Ma60; // 20일선이 60일선 아래 (역배열)
                 if (isDeadCross60)
                 {
@@ -281,8 +283,8 @@ namespace GateHelper.StockAdvisor.Services
                     cScore -= 1.0;
                 }
 
-                // 역배열 하락 추세 감점 (5일선 -0.5% 이탈 버퍼 적용으로 경계 1틱 급변 방지, 과매도 지지 구간은 예외 인정)
-                if (currentPrice < result.Ma5 * 0.995m && result.Ma5 < result.Ma20)
+                // 역배열 하락 추세 감점 (단, 20일 지지선 근접 과매도 반등 구간은 지지 테스트로 인정하여 과도한 감점 방지)
+                if (currentPrice < result.Ma5 && result.Ma5 < result.Ma20)
                 {
                     if (result.Rsi > 0m && result.Rsi <= 36.5m && result.DownsideRiskPercent <= 4.5m)
                         cScore = Math.Max(cScore, 5.5);
@@ -378,7 +380,11 @@ namespace GateHelper.StockAdvisor.Services
                 }
 
                 result.RecommendedTargetPrice = RoundToMarketTick(baseTarget, market, roundDown: true);
-                result.SecondaryTargetPrice = RoundToMarketTick(result.RecommendedTargetPrice * 1.09m, market, roundDown: true);
+                // [KR/US 시장별 2차 목표가 차별화 — 18개월 백테스트 기반]
+                // KR(변동성·슈팅 강함): 1차 목표가 +9% (50% 분할익절 후 추세연장)
+                // US(대형주 완만 우상향): 1차 목표가 +5% (1차 확정익절 중심, 현실적 상단 목표)
+                decimal secondaryMultiplier = isUs ? 1.05m : 1.09m;
+                result.SecondaryTargetPrice = RoundToMarketTick(result.RecommendedTargetPrice * secondaryMultiplier, market, roundDown: true);
 
                 decimal upside1 = currentPrice > 0 ? ((result.RecommendedTargetPrice - currentPrice) / currentPrice * 100m) : 0m;
 
@@ -455,13 +461,17 @@ namespace GateHelper.StockAdvisor.Services
 
                 if (result.Rsi >= 68.0m)
                 {
-                    result.ExitTimingBadge = "RSI 과열 분할익절 (30~50%)";
-                    result.ExitTimingGuide = $"14일 RSI({result.Rsi:F1}) 과열 슈팅 구간! 1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 시 물량의 30~50%를 분할 매도하여 수익을 확정하세요.";
+                    result.ExitTimingBadge = isUs ? "RSI 과열 수익확정 (70~100%)" : "RSI 과열 분할익절 (50% + 본절)";
+                    result.ExitTimingGuide = isUs
+                        ? $"14일 RSI({result.Rsi:F1}) 과열 슈팅 구간! 1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 부근에서 70~100% 보수적 수익 확정을 권고합니다."
+                        : $"14일 RSI({result.Rsi:F1}) 과열 슈팅 구간! 1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 시 50% 분할 익절 후 본절 스탑으로 잔여 물량(2차: {MarketFormatHelper.FormatPrice(result.SecondaryTargetPrice, market)})을 운용하세요.";
                 }
                 else if (currentPrice >= result.RecommendedTargetPrice * 0.98m)
                 {
-                    result.ExitTimingBadge = "1차 목표가 근접 (익절 대기)";
-                    result.ExitTimingGuide = $"1차 저항 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 직전! 분할 매도를 준비하세요. (돌파 시 2차: {MarketFormatHelper.FormatPrice(result.SecondaryTargetPrice, market)})";
+                    result.ExitTimingBadge = isUs ? "1차 목표가 근접 (수익확정 대기)" : "1차 목표가 근접 (50% 분할익절 대기)";
+                    result.ExitTimingGuide = isUs
+                        ? $"1차 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 직전! 미국장 특성상 70~100% 보수적 수익 확정을 준비하세요. (2차 참고: {MarketFormatHelper.FormatPrice(result.SecondaryTargetPrice, market)})"
+                        : $"1차 저항 목표가({MarketFormatHelper.FormatPrice(result.RecommendedTargetPrice, market)}) 도달 직전! 50% 분할 익절 후 본절 스탑 상향으로 2차 목표가({MarketFormatHelper.FormatPrice(result.SecondaryTargetPrice, market)}) 돌파를 노리세요.";
                 }
                 else if (result.ChartScore <= 3)
                 {

@@ -193,7 +193,11 @@ namespace GateHelper.StockAdvisor
                                         item.LastDiagnosedTargetPrice = newTarget;
                                     }
 
-                                    if (!item.IsLongTermEtf && item.LastDiagnosedStopPrice > 0 && newStop > 0 && Math.Abs(newStop - item.LastDiagnosedStopPrice) / item.LastDiagnosedStopPrice >= 0.015m)
+                                    // 의미 있는 손절가 변동(±3.0% 이상) 시에만 정정 권고 알림 (종목당 30분 쿨다운으로 단기 반복 도배 방지)
+                                    bool stopCooldownPassed = (DateTime.UtcNow - item.LastStopChangeAlertUtc).TotalMinutes >= 30.0;
+                                    if (!item.IsLongTermEtf && item.LastDiagnosedStopPrice > 0 && newStop > 0 &&
+                                        Math.Abs(newStop - item.LastDiagnosedStopPrice) / item.LastDiagnosedStopPrice >= 0.03m &&
+                                        stopCooldownPassed)
                                     {
                                         decimal chgStop = newStop;
                                         decimal prevS = item.LastDiagnosedStopPrice;
@@ -211,10 +215,11 @@ namespace GateHelper.StockAdvisor
                                                     alertItm.ChangeRate,
                                                     ToastAlertType.StopChanged,
                                                     onClickAction: () => SelectAndFocusStock(alertItm.StockCode),
-                                                    message: $"[{alertItm.StockName}] AI 손절가 변경: {MarketFormatHelper.Fmt(prevS)} ➔ {MarketFormatHelper.Fmt(chgStop)} (MTS 정정 권고)"
+                                                    message: $"[{alertItm.StockName}] AI 손절가 유의미 변경: {MarketFormatHelper.Fmt(prevS)} ➔ {MarketFormatHelper.Fmt(chgStop)} (MTS 정정 권고)"
                                                 );
                                             }));
                                             item.LastDiagnosedStopPrice = newStop;
+                                            item.LastStopChangeAlertUtc = DateTime.UtcNow;
                                         }
                                     }
                                     else if (item.LastDiagnosedStopPrice <= 0)
@@ -813,6 +818,40 @@ namespace GateHelper.StockAdvisor
                 var verdict = StockVerdictHelper.Evaluate(item);
 
                 // ==========================================
+                // 0. [공통] HTS 예약매수(신규/추가매수) 걸어둔 종목의 매수추천 탈락 즉시 경보
+                // ==========================================
+                if (item.IsReservedBuyOrderSet)
+                {
+                    if (verdict.CanBuy)
+                    {
+                        item.WasReservedBuyCancelAlerted = false;
+                    }
+                    else if (!item.WasReservedBuyCancelAlerted)
+                    {
+                        item.WasReservedBuyCancelAlerted = true;
+                        StockHoldingItem cancelItem = item;
+                        string reasonBadge = verdict.BadgeText;
+                        decimal refBuy = cancelItem.RecommendedBuyPrice > 0m ? cancelItem.RecommendedBuyPrice : cancelItem.CurrentPrice;
+                        if (this.IsHandleCreated && !this.IsDisposed)
+                        {
+                            this.BeginInvoke(new Action(() =>
+                            {
+                                StockToastNotification.ShowAlert(
+                                    cancelItem.StockName,
+                                    cancelItem.StockCode,
+                                    cancelItem.CurrentPrice,
+                                    refBuy,
+                                    cancelItem.ChangeRate,
+                                    ToastAlertType.StopNear,
+                                    onClickAction: () => SelectAndFocusStock(cancelItem.StockCode),
+                                    message: $"⚠️ [{cancelItem.StockName}] 매수추천 탈락({reasonBadge})! HTS 미체결 예약매수 취소 검토"
+                                );
+                            }));
+                        }
+                    }
+                }
+
+                // ==========================================
                 // 1. 보유 종목 (Quantity > 0): 목표가/손절가/도달임박 감지
                 // ==========================================
                 if (!item.IsWatchlist)
@@ -955,6 +994,7 @@ namespace GateHelper.StockAdvisor
                     // AI 인터락: C/F 등급이나 지뢰 종목은 가격이 떨어져도 매수 알림 원천 차단
                     if (verdict.CanBuy)
                     {
+                        item.WasReservedBuyCancelAlerted = false; // 매수추천 유지·복귀 시 취소 경보 상태 리셋
                         decimal buyTarget = item.RecommendedBuyPrice > 0 ? item.RecommendedBuyPrice : item.SupportPrice;
                         if (buyTarget > 0)
                         {

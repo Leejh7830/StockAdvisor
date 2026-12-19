@@ -305,37 +305,41 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(30, 34, 46)
             };
 
-            // 좌측: 종목 리스트뷰 (15대 컬럼 구성: 텍스트 잘림 0% 최적 폭 다이어트)
+            // 좌측: 종목 리스트뷰 (OwnerDraw 분리 체크박스: 보유=종목명 앞 자동청산, 관심=최종액션 앞 예약매수)
             _lvStocks = new ListView
             {
                 Dock = DockStyle.Fill,
                 View = View.Details,
                 FullRowSelect = true,
-                CheckBoxes = true,
-                GridLines = true,
+                CheckBoxes = false,
+                OwnerDraw = true,
+                GridLines = false,
                 BackColor = Color.FromArgb(18, 20, 26),
                 ForeColor = Color.White,
                 Font = new Font("Segoe UI", 9.2f),
                 BorderStyle = BorderStyle.None,
                 ShowItemToolTips = true
             };
-            _lvStocks.Columns.Add("종목명 (앱주문체크)", 135);
-            _lvStocks.Columns.Add("현재가", 72, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("전일대비", 62, HorizontalAlignment.Right);
+            _lvStocks.Columns.Add("종목명 (자동청산)", 142);
+            _lvStocks.Columns.Add("현재가", 74, HorizontalAlignment.Right);
+            _lvStocks.Columns.Add("전일대비", 66, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("평단", 72, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("보유", 45, HorizontalAlignment.Right);
+            _lvStocks.Columns.Add("보유", 54, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("손익금(원)", 80, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("수익률", 65, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("종합점수", 72, HorizontalAlignment.Center);
+            _lvStocks.Columns.Add("수익률", 66, HorizontalAlignment.Right);
+            _lvStocks.Columns.Add("종합점수", 70, HorizontalAlignment.Center);
             _lvStocks.Columns.Add("수급(외인·기관)", 100, HorizontalAlignment.Center);
-            _lvStocks.Columns.Add("지뢰검증", 75, HorizontalAlignment.Center);
+            _lvStocks.Columns.Add("지뢰검증", 68, HorizontalAlignment.Center);
             _lvStocks.Columns.Add("14일 RSI", 60, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("5일 거래량", 72, HorizontalAlignment.Right);
-            _lvStocks.Columns.Add("최종 액션", 112, HorizontalAlignment.Center);
+            _lvStocks.Columns.Add("최종 액션", 148, HorizontalAlignment.Left);
 
             // 표시 순서 최적화: [최종 액션](데이터 인덱스 12)을 [종합점수](표시 7) 바로 뒤인 [표시 위치 8]로 전진 배치!
             _lvStocks.Columns[12].DisplayIndex = 8;
 
+            _lvStocks.DrawColumnHeader += (s, e) => { e.DrawDefault = true; };
+            _lvStocks.DrawItem += (s, e) => { e.DrawDefault = false; };
+            _lvStocks.DrawSubItem += LvStocks_DrawSubItem;
             _lvStocks.Resize += (s, e) => AutoFitLastColumn();
             _lvStocks.SelectedIndexChanged += LvStocks_SelectedIndexChanged;
             _lvStocks.ColumnClick += LvStocks_ColumnClick;
@@ -348,33 +352,26 @@ namespace GateHelper.StockAdvisor
             };
             _lvStocks.MouseDown += (s, e) =>
             {
-                if (e.Clicks > 1) _isDoubleClick = true;
-            };
-            _lvStocks.ItemCheck += (s, e) =>
-            {
-                if (_isDoubleClick)
+                if (e.Button == MouseButtons.Left && e.Clicks == 1)
                 {
-                    e.NewValue = e.CurrentValue; // 더블클릭 시 체크박스 토글 오동작 방지
-                    _isDoubleClick = false;
-                }
-            };
-            _lvStocks.ItemChecked += (s, e) =>
-            {
-                if (_isUpdatingUi) return;
-                if (e.Item?.Tag is StockHoldingItem itm)
-                {
-                    itm.IsBrokerOrderSet = e.Item.Checked;
-                    SavePortfolio();
-                    if (_lblFilterSummary != null)
+                    var hit = _lvStocks.HitTest(e.Location);
+                    if (hit.Item?.Tag is StockHoldingItem clickedItem && hit.SubItem != null)
                     {
-                        int hCount = _portfolio.Items.Count(x => !x.IsWatchlist);
-                        int wCount = _portfolio.Items.Count(x => x.IsWatchlist);
-                        int oCount = _portfolio.Items.Count(x => x.IsBrokerOrderSet);
-                        _lblFilterSummary.Text = $"보유 {hCount}종목 | 관심 {wCount}종목 | 앱 주문설정 {oCount}건";
-                    }
-                    if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0] == e.Item)
-                    {
-                        UpdateDetailPanel(itm);
+                        int subIdx = hit.Item.SubItems.IndexOf(hit.SubItem);
+                        bool hitHoldBox = !clickedItem.IsWatchlist && subIdx == 0 &&
+                                          e.X >= hit.SubItem.Bounds.Left && e.X <= hit.SubItem.Bounds.Left + 22;
+                        bool hitBuyReserveBox = subIdx == 12 &&
+                                                e.X >= hit.SubItem.Bounds.Left && e.X <= hit.SubItem.Bounds.Left + 22;
+                        if (hitHoldBox)
+                        {
+                            ToggleBrokerOrderSet(clickedItem);
+                            return;
+                        }
+                        if (hitBuyReserveBox)
+                        {
+                            ToggleReservedBuyOrderSet(clickedItem);
+                            return;
+                        }
                     }
                 }
             };
@@ -397,9 +394,10 @@ namespace GateHelper.StockAdvisor
             var mnuToggleOrder = new ToolStripMenuItem("증권앱 주문 설정 (체크박스 토글)");
             mnuToggleOrder.Click += (s, e) =>
             {
-                if (_lvStocks.SelectedItems.Count > 0)
+                if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0].Tag is StockHoldingItem selItm)
                 {
-                    _lvStocks.SelectedItems[0].Checked = !_lvStocks.SelectedItems[0].Checked;
+                    if (selItm.IsWatchlist) ToggleReservedBuyOrderSet(selItm);
+                    else ToggleBrokerOrderSet(selItm);
                 }
             };
 
@@ -470,9 +468,9 @@ namespace GateHelper.StockAdvisor
                 mnuToggleLongTermEtf.Enabled = hasSelection;
                 if (hasSelection && _lvStocks.SelectedItems[0].Tag is StockHoldingItem selItm)
                 {
-                    mnuToggleOrder.Text = selItm.IsBrokerOrderSet
-                        ? "✓ 증권앱 주문 설정됨 (체크 해제)"
-                        : (selItm.IsWatchlist ? "증권앱 예약매수 걸림으로 체크" : "증권앱 자동청산 걸림으로 체크");
+                    mnuToggleOrder.Text = selItm.IsWatchlist
+                        ? (selItm.IsReservedBuyOrderSet ? "✓ HTS 예약매수 걸림 (체크 해제)" : "HTS 예약매수 걸림으로 체크")
+                        : (selItm.IsBrokerOrderSet ? "✓ HTS 자동청산 설정됨 (체크 해제)" : "HTS 자동청산 걸림으로 체크");
 
                     string safeName = (selItm.StockName ?? string.Empty).Replace("&", "&&");
                     mnuToggleAlertMute.Text = selItm.IsAlertMuted
@@ -533,6 +531,7 @@ namespace GateHelper.StockAdvisor
             _btnFilterHolding = CreateFilterTabButton("보유 (0)", StockFilterMode.HoldingOnly);
             _btnFilterWatchlist = CreateFilterTabButton("★ 관심 (0)", StockFilterMode.WatchlistOnly);
             _btnFilterBuyOnly = CreateFilterTabButton("🟢 매수추천 (0)", StockFilterMode.BuyRecommendedOnly);
+            _btnFilterReservedBuy = CreateFilterTabButton("📌 예약매수 (0)", StockFilterMode.ReservedBuyOnly);
             _btnFilterUnsetOnly = CreateFilterTabButton("⚠ 앱미설정 (0)", StockFilterMode.BrokerUnsetOnly);
             _btnFilterPlungeOnly = CreateFilterTabButton("🔻 급락 (0)", StockFilterMode.PlungeOnly);
 
@@ -558,6 +557,7 @@ namespace GateHelper.StockAdvisor
             flpFilter.Controls.Add(_btnFilterHolding);
             flpFilter.Controls.Add(_btnFilterWatchlist);
             flpFilter.Controls.Add(_btnFilterBuyOnly);
+            flpFilter.Controls.Add(_btnFilterReservedBuy);
             flpFilter.Controls.Add(_btnFilterUnsetOnly);
             flpFilter.Controls.Add(_btnFilterPlungeOnly);
             flpFilter.Controls.Add(_btnBulkManage);

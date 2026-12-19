@@ -57,12 +57,17 @@ namespace GateHelper.StockAdvisor
 
             int orderSetCount = 0;
             int buyRecCount = 0;
+            int reservedBuyCount = 0;
             int brokerUnsetCount = 0;
             int plungeCount = 0;
             foreach (var item in _portfolio.Items)
             {
-                if (item.IsBrokerOrderSet) orderSetCount++;
-                if (item.IsWatchlist) watchlistCount++;
+                if (!item.IsWatchlist && item.IsBrokerOrderSet) orderSetCount++;
+                if (item.IsReservedBuyOrderSet) reservedBuyCount++;
+                if (item.IsWatchlist)
+                {
+                    watchlistCount++;
+                }
                 else
                 {
                     holdingCount++;
@@ -83,6 +88,7 @@ namespace GateHelper.StockAdvisor
             if (_btnFilterHolding != null) _btnFilterHolding.Text = $"보유 ({holdingCount})";
             if (_btnFilterWatchlist != null) _btnFilterWatchlist.Text = $"★ 관심 ({watchlistCount})";
             if (_btnFilterBuyOnly != null) _btnFilterBuyOnly.Text = $"🟢 매수추천 ({buyRecCount})";
+            if (_btnFilterReservedBuy != null) _btnFilterReservedBuy.Text = $"📌 예약매수 ({reservedBuyCount})";
             if (_btnFilterUnsetOnly != null) _btnFilterUnsetOnly.Text = $"⚠ 앱미설정 ({brokerUnsetCount})";
             if (_btnFilterPlungeOnly != null) _btnFilterPlungeOnly.Text = $"🔻 급락 ({plungeCount})";
             if (_lblFilterSummary != null) _lblFilterSummary.Text = $"보유 {holdingCount}종목 | 관심 {watchlistCount}종목 | 앱 주문설정 {orderSetCount}건";
@@ -95,7 +101,6 @@ namespace GateHelper.StockAdvisor
                 prevSelectedCode = prevItem.StockCode;
             }
 
-            _isUpdatingUi = true;
             try
             {
                 _lvStocks.BeginUpdate();
@@ -107,6 +112,7 @@ namespace GateHelper.StockAdvisor
                     // 필터 모드 적용
                     if (_filterMode == StockFilterMode.HoldingOnly && item.IsWatchlist) continue;
                     if (_filterMode == StockFilterMode.WatchlistOnly && !item.IsWatchlist) continue;
+                    if (_filterMode == StockFilterMode.ReservedBuyOnly && !item.IsReservedBuyOrderSet) continue;
                     if (_filterMode == StockFilterMode.BrokerUnsetOnly && (item.IsWatchlist || item.IsBrokerOrderSet)) continue;
                     if (_filterMode == StockFilterMode.PlungeOnly && (!item.IsPriceScrapeSuccess || item.ChangeRate > StockVerdictHelper.PlungeThresholdPercent)) continue;
 
@@ -159,11 +165,11 @@ namespace GateHelper.StockAdvisor
                     });
 
                     lvi.Tag = item;
-                    lvi.Checked = item.IsBrokerOrderSet;
 
-                    string orderTip = item.IsBrokerOrderSet
-                        ? (item.IsWatchlist ? "[증권앱 지정가 매수주문 설정 완료]" : "[증권앱 손절/익절 자동청산 설정 완료]")
-                        : (item.IsWatchlist ? "[증권앱 매수주문 미설정 - 체크박스로 관리]" : "[증권앱 자동청산 미설정 - 체크박스로 관리]");
+                    string orderTip = item.IsWatchlist
+                        ? (item.IsReservedBuyOrderSet ? "[HTS 예약매수 주문 걸림]" : "[HTS 예약매수 미설정]")
+                        : ((item.IsBrokerOrderSet ? "[HTS 자동청산 설정 완료]" : "[HTS 자동청산 미설정]") +
+                           (item.IsReservedBuyOrderSet ? " · [추가매수 예약 걸림]" : ""));
 
                     var usEarnAlert = _activeMarket == MarketRegion.US
                         ? EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3)
@@ -175,13 +181,28 @@ namespace GateHelper.StockAdvisor
                         ? $"\n📅 [어닝 임박 {usEarnAlert.DDayBadge}] {usEarnAlert.EarningsDate:yyyy-MM-dd} 실적 발표 예정 (장 마감 후 ±10~20% 변동성 주의)"
                         : string.Empty;
 
-                    // 급한 종목 하이라이트 (당일 -5% 급락 또는 손절가 터치/이탈 등)
+                    // 급한 종목 및 HTS 예약매수 걸림(신규/추가매수 취소 검토 포함) 시각적 하이라이트
+                    bool isReservedBuy = item.IsReservedBuyOrderSet;
+                    bool isReservedCancelWarn = isReservedBuy && !verdict.CanBuy;
                     if (verdict.IsEmergency)
                     {
                         lvi.BackColor = Color.FromArgb(44, 18, 24); // 부드러운 다크 와인 틴트
-                        lvi.SubItems[0].Text = $"{item.StockName}{earnTag} ⚠️";
+                        lvi.SubItems[0].Text = isReservedBuy ? $"{item.StockName}{earnTag} [예약취소!] ⚠️" : $"{item.StockName}{earnTag} ⚠️";
                         lvi.SubItems[0].ForeColor = Color.FromArgb(255, 140, 150);
                         lvi.ToolTipText = $"⚠️ [위급 경보 종목] {verdict.EmergencyReason}\n{item.StockName} ({item.StockCode}) · {orderTip}{earnTip}";
+                    }
+                    else if (isReservedCancelWarn)
+                    {
+                        lvi.BackColor = Color.FromArgb(42, 30, 18); // 주황 경고 틴트 (예약매수 취소 검토)
+                        lvi.SubItems[0].Text = $"{item.StockName}{earnTag} [예약취소?]";
+                        lvi.SubItems[0].ForeColor = Color.FromArgb(255, 185, 85);
+                        lvi.ToolTipText = $"⚠️ [HTS 예약매수 취소 검토] 매수추천 탈락({verdict.BadgeText}) 상태입니다.\n{item.StockName} ({item.StockCode}) · {orderTip}{earnTip}";
+                    }
+                    else if (isReservedBuy)
+                    {
+                        lvi.SubItems[0].Text = $"{item.StockName}{earnTag} [예약]";
+                        lvi.SubItems[0].ForeColor = Color.FromArgb(0, 225, 255);
+                        lvi.ToolTipText = $"📌 [HTS 예약매수 주문 걸림] {item.StockName} ({item.StockCode}) · {orderTip}{earnTip}";
                     }
                     else
                     {
@@ -262,10 +283,7 @@ namespace GateHelper.StockAdvisor
                 }
                 _lvStocks.EndUpdate();
             }
-            finally
-            {
-                _isUpdatingUi = false;
-            }
+            catch { }
 
             // 기존 정렬 상태 유지
             if (_sortColumn >= 0 && _sortOrder != SortOrder.None)
@@ -335,6 +353,7 @@ namespace GateHelper.StockAdvisor
             UpdateButtonTabStyle(_btnFilterHolding, StockFilterMode.HoldingOnly);
             UpdateButtonTabStyle(_btnFilterWatchlist, StockFilterMode.WatchlistOnly);
             UpdateButtonTabStyle(_btnFilterBuyOnly, StockFilterMode.BuyRecommendedOnly);
+            UpdateButtonTabStyle(_btnFilterReservedBuy, StockFilterMode.ReservedBuyOnly);
             UpdateButtonTabStyle(_btnFilterUnsetOnly, StockFilterMode.BrokerUnsetOnly);
             UpdateButtonTabStyle(_btnFilterPlungeOnly, StockFilterMode.PlungeOnly);
         }
@@ -353,6 +372,124 @@ namespace GateHelper.StockAdvisor
             btn.BackColor = active ? Color.FromArgb(18, 52, 74) : Color.FromArgb(24, 28, 38);
             btn.ForeColor = active ? Color.FromArgb(0, 216, 255) : Color.FromArgb(140, 160, 185);
             btn.FlatAppearance.BorderColor = active ? Color.FromArgb(0, 216, 255) : Color.FromArgb(42, 54, 72);
+        }
+
+        // Zero-Resource 정적 GDI+ 캐시 (OwnerDraw DrawSubItem 내 GC 할당 0B)
+        private static readonly SolidBrush BrushLvBgNormal = new SolidBrush(Color.FromArgb(18, 20, 26));
+        private static readonly SolidBrush BrushLvBgAlt = new SolidBrush(Color.FromArgb(24, 33, 48)); // 홀수 행 은은한 연파랑(다크 네이비) 교차 줄
+        private static readonly SolidBrush BrushLvBgSelected = new SolidBrush(Color.FromArgb(26, 62, 102));
+        private static readonly SolidBrush BrushLvBgEmergency = new SolidBrush(Color.FromArgb(44, 18, 24));
+        private static readonly SolidBrush BrushLvBgWarn = new SolidBrush(Color.FromArgb(42, 30, 18));
+        private static readonly SolidBrush BrushChkFillHold = new SolidBrush(Color.FromArgb(0, 185, 130));
+        private static readonly SolidBrush BrushChkFillWatch = new SolidBrush(Color.FromArgb(0, 175, 225));
+        private static readonly SolidBrush BrushChkBgUnchecked = new SolidBrush(Color.FromArgb(26, 32, 46));
+        private static readonly Pen PenLvGrid = new Pen(Color.FromArgb(30, 36, 48), 1f);
+        private static readonly Pen PenChkBorderHold = new Pen(Color.FromArgb(95, 130, 165), 1.2f);
+        private static readonly Pen PenChkBorderWatch = new Pen(Color.FromArgb(70, 155, 185), 1.2f);
+        private static readonly Pen PenChkMark = new Pen(Color.White, 1.8f);
+
+        private void ToggleBrokerOrderSet(StockHoldingItem itm)
+        {
+            if (itm == null || itm.IsWatchlist) return;
+            itm.IsBrokerOrderSet = !itm.IsBrokerOrderSet;
+            SavePortfolio();
+            UpdateUi();
+            if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0].Tag == itm)
+            {
+                UpdateDetailPanel(itm);
+            }
+        }
+
+        private void ToggleReservedBuyOrderSet(StockHoldingItem itm)
+        {
+            if (itm == null) return;
+            itm.IsReservedBuyOrderSet = !itm.IsReservedBuyOrderSet;
+            if (!itm.IsReservedBuyOrderSet)
+            {
+                itm.WasReservedBuyCancelAlerted = false;
+            }
+            SavePortfolio();
+            UpdateUi();
+            if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0].Tag == itm)
+            {
+                UpdateDetailPanel(itm);
+            }
+        }
+
+        private void LvStocks_DrawSubItem(object sender, DrawListViewSubItemEventArgs e)
+        {
+            var item = e.Item?.Tag as StockHoldingItem;
+            Rectangle bounds = e.Bounds;
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+
+            // 1. 셀 배경 (선택 > 위급 > 예약취소 경고 > 홀짝 교차 줄 색상)
+            SolidBrush bgBrush = (e.ItemIndex % 2 == 1) ? BrushLvBgAlt : BrushLvBgNormal;
+            if (e.Item.Selected)
+            {
+                bgBrush = BrushLvBgSelected;
+            }
+            else if (e.Item.BackColor.R == 44 && e.Item.BackColor.G == 18)
+            {
+                bgBrush = BrushLvBgEmergency;
+            }
+            else if (e.Item.BackColor.R == 42 && e.Item.BackColor.G == 30)
+            {
+                bgBrush = BrushLvBgWarn;
+            }
+            e.Graphics.FillRectangle(bgBrush, bounds);
+            e.Graphics.DrawLine(PenLvGrid, bounds.Left, bounds.Bottom - 1, bounds.Right, bounds.Bottom - 1);
+            e.Graphics.DrawLine(PenLvGrid, bounds.Right - 1, bounds.Top, bounds.Right - 1, bounds.Bottom);
+
+            // 2. 분리 체크박스 렌더링 (0번 열: 보유종목 자동청산 전용 / 12번 열: 전체 종목 신규·추가매수 예약 공통 → 전 행 일자 정렬!)
+            bool drawHoldCheckbox = (e.ColumnIndex == 0 && item != null && !item.IsWatchlist);
+            bool drawReserveCheckbox = (e.ColumnIndex == 12 && item != null);
+
+            Rectangle textRect = bounds;
+            TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
+
+            if (drawHoldCheckbox || drawReserveCheckbox)
+            {
+                int boxSize = 13;
+                int boxX = bounds.Left + 4;
+                int boxY = bounds.Top + (bounds.Height - boxSize) / 2;
+                var boxRect = new Rectangle(boxX, boxY, boxSize, boxSize);
+
+                bool isChecked = drawHoldCheckbox ? item.IsBrokerOrderSet : item.IsReservedBuyOrderSet;
+                if (isChecked)
+                {
+                    e.Graphics.FillRectangle(drawHoldCheckbox ? BrushChkFillHold : BrushChkFillWatch, boxRect);
+                    e.Graphics.DrawLine(PenChkMark, boxX + 3, boxY + 6, boxX + 5, boxY + 9);
+                    e.Graphics.DrawLine(PenChkMark, boxX + 5, boxY + 9, boxX + 10, boxY + 3);
+                }
+                else
+                {
+                    e.Graphics.FillRectangle(BrushChkBgUnchecked, boxRect);
+                    e.Graphics.DrawRectangle(drawHoldCheckbox ? PenChkBorderHold : PenChkBorderWatch, boxRect);
+                }
+
+                textRect = new Rectangle(bounds.Left + 20, bounds.Top, Math.Max(0, bounds.Width - 21), bounds.Height);
+                flags |= TextFormatFlags.Left;
+            }
+            else
+            {
+                textRect = new Rectangle(bounds.Left + 2, bounds.Top, Math.Max(0, bounds.Width - 4), bounds.Height);
+                if (e.Header.TextAlign == HorizontalAlignment.Right)
+                {
+                    flags |= TextFormatFlags.Right;
+                }
+                else if (e.Header.TextAlign == HorizontalAlignment.Center)
+                {
+                    flags |= TextFormatFlags.HorizontalCenter;
+                }
+                else
+                {
+                    flags |= TextFormatFlags.Left;
+                }
+            }
+
+            Font drawFont = e.SubItem.Font ?? e.Item.Font ?? _lvStocks.Font;
+            Color drawColor = e.SubItem.ForeColor.IsEmpty ? Color.White : e.SubItem.ForeColor;
+            TextRenderer.DrawText(e.Graphics, e.SubItem.Text ?? string.Empty, drawFont, textRect, drawColor, flags);
         }
 
         private void LvStocks_SelectedIndexChanged(object sender, EventArgs e)
