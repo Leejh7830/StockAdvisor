@@ -188,12 +188,16 @@ namespace GateHelper.StockAdvisor.Models
     {
         public static (string Text, Color Color, bool IsBold) GetSimplifiedBadge(StockHoldingItem item)
         {
-            if (item == null) return ("안전", Color.FromArgb(0, 230, 118), false);
+            if (item == null) return ("미확인", Color.FromArgb(165, 175, 195), false);
 
             string raw = item.LandmineBadge ?? string.Empty;
             if (item.HasCriticalLandmine || raw.Contains("적자") || raw.Contains("CB") || raw.Contains("BW") || raw.Contains("유상") || raw.Contains("위기") || raw.Contains("횡령") || raw.Contains("감사"))
             {
                 return ("위험", Color.FromArgb(255, 75, 75), true);
+            }
+            if (!item.IsFinanceDataValid || !item.IsDisclosureDataValid || raw.Contains("데이터없음") || raw.Contains("미확인"))
+            {
+                return ("미확인", Color.FromArgb(165, 175, 195), false);
             }
             if (raw.Contains("부채") || raw.Contains("과열") || item.DebtRatio >= 250m)
             {
@@ -535,6 +539,9 @@ namespace GateHelper.StockAdvisor.Models
         public bool HasCriticalLandmine { get; set; } = false;
         public decimal DebtRatio { get; set; } = 0m;
         public int ConsecutiveLossYears { get; set; } = 0;
+        public bool IsSupplyDataValid { get; set; } = true;
+        public bool IsFinanceDataValid { get; set; } = true;
+        public bool IsDisclosureDataValid { get; set; } = true;
 
         // --- 실적 발표(어닝) D-Day 레이더 지표 ---
         public int? EarningsDaysRemaining { get; set; } = null;

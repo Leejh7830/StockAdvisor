@@ -223,6 +223,9 @@ namespace GateHelper.StockAdvisor
                     LandmineBadge = intel.LandmineBadge,
                     LandmineDetail = intel.LandmineDetail,
                     HasCriticalLandmine = intel.HasCriticalLandmine,
+                    IsSupplyDataValid = intel.IsSupplySuccess,
+                    IsFinanceDataValid = intel.IsFinanceSuccess,
+                    IsDisclosureDataValid = intel.IsDisclosureSuccess,
                     DebtRatio = intel.DebtRatio,
                     ConsecutiveLossYears = intel.ConsecutiveLossYears,
                     QuantBadge = quant.QuantGradeBadge,
@@ -351,13 +354,22 @@ namespace GateHelper.StockAdvisor
                 : $"• {intel.SupplyDetail}\n• 최근 순매수 : 외인 {intel.ForeignNetQuantity:+#,##0;-#,##0;0}주 | 기관 {intel.OrganNetQuantity:+#,##0;-#,##0;0}주";
 
             _lblLandmineBadge.Text = $"지뢰 검증: {intel.LandmineBadge}";
-            _lblLandmineBadge.ForeColor = intel.HasCriticalLandmine ? Color.FromArgb(255, 95, 95) : Color.FromArgb(100, 240, 140);
+            bool isLandmineUnknown = !intel.IsFinanceSuccess || !intel.IsDisclosureSuccess ||
+                (!string.IsNullOrEmpty(intel.LandmineBadge) && intel.LandmineBadge.Contains("데이터없음"));
+            _lblLandmineBadge.ForeColor = intel.HasCriticalLandmine
+                ? Color.FromArgb(255, 95, 95)
+                : (isLandmineUnknown ? Color.FromArgb(185, 195, 215) : Color.FromArgb(100, 240, 140));
 
-            _lblLandmineDetails.Text = $"• {intel.LandmineDetail}\n• 부채비율 {intel.DebtRatio:F1}% | 연속적자 {intel.ConsecutiveLossYears}개년";
+            string finLine = intel.IsFinanceSuccess
+                ? $"부채비율 {intel.DebtRatio:F1}% | 연속적자 {intel.ConsecutiveLossYears}개년"
+                : "재무 데이터 미수신 (부채비율·연속적자 미확인)";
+            _lblLandmineDetails.Text = $"• {intel.LandmineDetail}\n• {finLine}";
 
-            _lblDisclosures.Text = string.IsNullOrEmpty(intel.RecentDisclosuresSummary)
-                ? "• 최근 20건 DART 공시 중 특이 지뢰 사항 없음 (정상)"
-                : $"• 최신 공시: {intel.RecentDisclosuresSummary}";
+            _lblDisclosures.Text = !intel.IsDisclosureSuccess
+                ? "• DART 공시 데이터 미수신 (지뢰 여부 미확인 — 보수적 매수 보류)"
+                : (string.IsNullOrEmpty(intel.RecentDisclosuresSummary)
+                    ? "• 최근 20건 DART 공시 중 특이 지뢰 사항 없음 (정상)"
+                    : $"• 최신 공시: {intel.RecentDisclosuresSummary}");
 
             // 카드 3 갱신 (정통 퀀트 8대 필터 리스트뷰)
             _lblQuantHeader.Text = $"통과율: {quant.PassCount} / {quant.TotalCount} 통과 ({quant.PassPercent:F0}%)";

@@ -32,7 +32,28 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static decimal CurrentMarketTemperature { get; set; } = 36.5m;
 
-        public static bool IsFearDefenseMode => CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
+        /// <summary>
+        /// 시장 체온 데이터가 실제 정상 조회되었는지 여부 (조회 실패/미수신 시 이전·초기값 36.5℃를 정상 시장으로 간주하지 않음)
+        /// </summary>
+        public static bool IsMarketTemperatureValid { get; set; } = false;
+
+        /// <summary>
+        /// 시장 체온 조회 결과를 반영합니다. 실패 시 이전 정상값을 유지하지 않고 보수(매수 보류) 상태로 전환합니다.
+        /// </summary>
+        public static void ApplyMarketTemperatureResult(bool isSuccess, decimal temperature)
+        {
+            if (isSuccess && temperature > 0m)
+            {
+                CurrentMarketTemperature = temperature;
+                IsMarketTemperatureValid = true;
+            }
+            else
+            {
+                IsMarketTemperatureValid = false;
+            }
+        }
+
+        public static bool IsFearDefenseMode => IsMarketTemperatureValid && CurrentMarketTemperature > 0m && CurrentMarketTemperature < 34.5m;
 
         private static readonly TimeZoneInfo KstTimeZone = ResolveKstTimeZone();
         private static readonly TimeZoneInfo UsEasternTimeZone = ResolveUsEasternTimeZone();
@@ -448,6 +469,40 @@ namespace GateHelper.StockAdvisor.Models
             }
             else if (isBuy)
             {
+                // [데이터 무결성 방어 1] 시장 체온 조회 실패/미수신 시 이전·초기값(36.5℃)으로 정상 시장을 가정하지 않고 보수 모드(매수 보류) 전환
+                if (!IsMarketTemperatureValid)
+                {
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "관망";
+                    info.TitleText = "[ 시장 체온 미수신 — 보수 모드 : 신규 매수 보류 ]";
+                    info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 시장 체온 데이터를 정상 수신하지 못했습니다. 미수신 시 정상 시장으로 간주하지 않으며, 지수 수신 복구 후 진입을 검토하세요.";
+                    info.BuyPriceText = $"• 매수가: [시장 데이터 미수신 보류] (수신 복구 후 기준선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(36, 32, 24);
+                    info.ForeColor = Color.FromArgb(255, 205, 110);
+                    info.BorderColor = Color.FromArgb(165, 125, 50);
+                    info.ListBadgeColor = Color.FromArgb(240, 195, 95);
+                    info.CanBuy = false;
+                    return info;
+                }
+
+                // [데이터 무결성 방어 2] 재무·공시 조회 실패("데이터없음") 시 안전으로 간주하지 않고 신규 매수 보류
+                bool isIntelMissing = !item.IsFinanceDataValid || !item.IsDisclosureDataValid ||
+                                      (!string.IsNullOrEmpty(item.LandmineBadge) && item.LandmineBadge.Contains("데이터없음"));
+                if (isIntelMissing)
+                {
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "관망";
+                    info.TitleText = "[ 재무·공시 데이터 미수신 : 안전 미확인 매수 보류 ]";
+                    info.GuideText = $"차트·점수({item.FinalScore}점)는 양호하나 재무 또는 공시 조회에 실패했습니다. 데이터 없음은 안전이 아니므로 정상 조회 후 진입을 검토하세요.";
+                    info.BuyPriceText = $"• 매수가: [재무·공시 미확인 보류] (재조회 후 기준선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(36, 32, 24);
+                    info.ForeColor = Color.FromArgb(255, 205, 110);
+                    info.BorderColor = Color.FromArgb(165, 125, 50);
+                    info.ListBadgeColor = Color.FromArgb(240, 195, 95);
+                    info.CanBuy = false;
+                    return info;
+                }
+
                 // [공포장 방어 모드] 시장 체온 35.0°C 이하 전면 하락장에서는 초우량 과매도 양봉 반등(8점+) 외 신규 매수를 자동 보수화
                 if (IsFearDefenseMode && !(item.FinalScore >= 8 && isOversold && item.ChangeRate >= 0m))
                 {

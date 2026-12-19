@@ -18,6 +18,7 @@
     <Compile Include="Modules\StockAdvisor\Services\EarningsRadarService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\MarketLeaderRadarService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\StockMasterService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\RecommendationLogService.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">

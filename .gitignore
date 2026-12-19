@@ -33,6 +33,20 @@ bld/
 [Ll]og/
 [Ll]ogs/
 
+# StockAdvisor 민감 설정·계좌·개인 투자 데이터 보호 (recommendations.jsonl / outcomes.jsonl 은 검증용으로 추적 허용)
+_meta/
+**/_meta/
+user_options.json
+**/user_options.json
+stock_portfolio*.dat
+**/stock_portfolio*.dat
+stock_alert_history*.json
+**/stock_alert_history*.json
+stock_trade_journal*.json
+**/stock_trade_journal*.json
+kb_sec_config*.dat
+**/kb_sec_config*.dat
+
 # Visual Studio 2015/2017 cache/options directory
 .vs/
 # Uncomment if you have tasks that create the project's static files in wwwroot

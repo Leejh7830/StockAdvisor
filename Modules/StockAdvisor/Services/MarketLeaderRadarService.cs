@@ -417,7 +417,11 @@ namespace GateHelper.StockAdvisor.Services
                             RecommendedBuyPrice = ind.RecommendedBuyPrice,
                             TimingBadge = ind.TimingBadge,
                             MajorSupplyBadge = item.SupplyBadge,
+                            LandmineBadge = item.LandmineBadge,
                             HasCriticalLandmine = item.HasCriticalLandmine,
+                            IsSupplyDataValid = intel.IsSupplySuccess,
+                            IsFinanceDataValid = intel.IsFinanceSuccess,
+                            IsDisclosureDataValid = intel.IsDisclosureSuccess,
                             IsLongTermEtf = item.IsEtf
                         };
                         var verdict = StockVerdictHelper.Evaluate(tempItem);
@@ -566,7 +570,11 @@ namespace GateHelper.StockAdvisor.Services
                                 SecondaryBuyPrice = ind.SecondaryBuyPrice,
                                 TimingBadge = ind.TimingBadge,
                                 MajorSupplyBadge = intel.SupplyBadge,
-                                HasCriticalLandmine = intel.HasCriticalLandmine
+                                LandmineBadge = intel.LandmineBadge,
+                                HasCriticalLandmine = intel.HasCriticalLandmine,
+                                IsSupplyDataValid = intel.IsSupplySuccess,
+                                IsFinanceDataValid = intel.IsFinanceSuccess,
+                                IsDisclosureDataValid = intel.IsDisclosureSuccess
                             };
                             var verdict = StockVerdictHelper.Evaluate(tempItem);
 

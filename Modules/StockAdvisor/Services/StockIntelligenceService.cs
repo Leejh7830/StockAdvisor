@@ -30,13 +30,18 @@ namespace GateHelper.StockAdvisor.Services
         public long OrganNetQuantity { get; set; } = 0;
         public long IndividualNetQuantity { get; set; } = 0;
 
-        // 지뢰 탐지 지표
-        public string LandmineBadge { get; set; } = "클린안전";
-        public string LandmineDetail { get; set; } = "재무·공시 지뢰 없음";
+        // 지뢰 탐지 지표 (기본값은 "데이터없음" — 조회 성공 전까지 절대 안전으로 간주하지 않음)
+        public string LandmineBadge { get; set; } = "데이터없음";
+        public string LandmineDetail { get; set; } = "[데이터 없음] 재무·공시 조회 전 (안전 미확인)";
         public bool HasCriticalLandmine { get; set; } = false;
         public decimal DebtRatio { get; set; } = 0m;
         public int ConsecutiveLossYears { get; set; } = 0;
         public string RecentDisclosuresSummary { get; set; } = string.Empty;
+
+        // 데이터 조회 성공 여부 플래그 (실패 시 안전으로 오판 방지)
+        public bool IsSupplySuccess { get; set; } = false;
+        public bool IsFinanceSuccess { get; set; } = false;
+        public bool IsDisclosureSuccess { get; set; } = false;
     }
 
     /// <summary>
@@ -83,8 +88,9 @@ namespace GateHelper.StockAdvisor.Services
                 var trendData = trendTask.Result;
                 if (trendData != null)
                 {
-                    result.SupplyBadge = trendData.Badge;
-                    result.SupplyDetail = trendData.Detail;
+                    result.IsSupplySuccess = trendData.IsSuccess;
+                    result.SupplyBadge = trendData.IsSuccess ? trendData.Badge : "수급조회실패";
+                    result.SupplyDetail = trendData.IsSuccess ? trendData.Detail : "수급 데이터 조회 실패";
                     result.ForeignNetQuantity = trendData.ForeignNet;
                     result.OrganNetQuantity = trendData.OrganNet;
                     result.IndividualNetQuantity = trendData.IndividualNet;
@@ -94,47 +100,23 @@ namespace GateHelper.StockAdvisor.Services
                 var finData = financeTask.Result;
                 var discData = disclosureTask.Result;
 
-                result.DebtRatio = finData.DebtRatio;
-                result.ConsecutiveLossYears = finData.ConsecutiveLossYears;
-                result.RecentDisclosuresSummary = discData.RecentSummary;
+                result.IsFinanceSuccess = finData != null && finData.IsSuccess;
+                result.IsDisclosureSuccess = discData != null && discData.IsSuccess;
+                result.DebtRatio = finData != null ? finData.DebtRatio : 0m;
+                result.ConsecutiveLossYears = finData != null ? finData.ConsecutiveLossYears : 0;
+                result.RecentDisclosuresSummary = discData != null ? discData.RecentSummary : string.Empty;
 
-                // 지뢰 판정
-                if (discData.HasCriticalLandmine)
-                {
-                    result.HasCriticalLandmine = true;
-                    result.LandmineBadge = discData.CriticalBadge;
-                    result.LandmineDetail = $"[공시지뢰] {discData.CriticalDetail}";
-                }
-                else if (finData.ConsecutiveLossYears >= 3)
-                {
-                    result.HasCriticalLandmine = true;
-                    result.LandmineBadge = "3년연속적자";
-                    result.LandmineDetail = $"[재무지뢰] 3개년 연속 영업손실 (관리종목/상폐 위험)";
-                }
-                else if (discData.HasOverheatWarning)
-                {
-                    result.HasCriticalLandmine = false;
-                    result.LandmineBadge = "과열경고";
-                    result.LandmineDetail = $"[과열주의] {discData.OverheatDetail} (기업 부실 아님 · 단기 급등 추격 금지)";
-                }
-                else if (finData.DebtRatio >= 250m)
-                {
-                    result.HasCriticalLandmine = false;
-                    result.LandmineBadge = "부채주의";
-                    result.LandmineDetail = $"[재무주의] 부채비율 {finData.DebtRatio:F1}% 과다 (재무 건전성 점검 필요)";
-                }
-                else if (discData.HasShareholderFriendly)
-                {
-                    result.HasCriticalLandmine = false;
-                    result.LandmineBadge = "주주환원";
-                    result.LandmineDetail = $"[호재공시] {discData.ShareholderDetail}";
-                }
-                else
-                {
-                    result.HasCriticalLandmine = false;
-                    result.LandmineBadge = "클린안전";
-                    result.LandmineDetail = $"부채비율 {finData.DebtRatio:F0}% 건전 | 최근 CB/유증 지뢰 0건";
-                }
+                ApplyLandmineClassification(
+                    result,
+                    result.IsFinanceSuccess,
+                    result.IsDisclosureSuccess,
+                    discData != null && discData.HasCriticalLandmine,
+                    discData?.CriticalBadge,
+                    discData?.CriticalDetail,
+                    discData != null && discData.HasOverheatWarning,
+                    discData?.OverheatDetail,
+                    discData != null && discData.HasShareholderFriendly,
+                    discData?.ShareholderDetail);
             }
             catch (Exception ex)
             {
@@ -260,6 +242,9 @@ namespace GateHelper.StockAdvisor.Services
                     }
                 }
 
+                result.IsSupplySuccess = !string.IsNullOrWhiteSpace(integJson);
+                result.IsFinanceSuccess = !string.IsNullOrWhiteSpace(finJson);
+                result.IsDisclosureSuccess = true; // 미국 종목은 국내 DART 공시 대상 아님
                 result.DebtRatio = debtRatio;
                 result.ConsecutiveLossYears = consecutiveLoss;
 
@@ -268,6 +253,12 @@ namespace GateHelper.StockAdvisor.Services
                     result.HasCriticalLandmine = true;
                     result.LandmineBadge = "3년연속적자";
                     result.LandmineDetail = "[재무지뢰] 3개년 연속 영업손실 기록 (실적 턴어라운드 확인 전 보수 접근)";
+                }
+                else if (!result.IsFinanceSuccess)
+                {
+                    result.HasCriticalLandmine = false;
+                    result.LandmineBadge = "데이터없음";
+                    result.LandmineDetail = "[데이터 없음] 미국 재무 데이터 조회 실패 — 안전으로 간주하지 않음";
                 }
                 else if (debtRatio >= 250m)
                 {
@@ -325,8 +316,78 @@ namespace GateHelper.StockAdvisor.Services
 
         #region Internal Fetchers
 
+        /// <summary>
+        /// 재무·공시 조회 성공 여부를 반영해 지뢰 배지를 분류합니다.
+        /// 원칙: 데이터가 조회 실패(없음)인 경우 절대 "클린안전"으로 간주하지 않고 "데이터없음"으로 보류 처리합니다.
+        /// </summary>
+        public static void ApplyLandmineClassification(
+            SupplyAndLandmineDto result,
+            bool financeSuccess,
+            bool disclosureSuccess,
+            bool hasCriticalDisclosure,
+            string criticalBadge,
+            string criticalDetail,
+            bool hasOverheatWarning,
+            string overheatDetail,
+            bool hasShareholderFriendly,
+            string shareholderDetail)
+        {
+            if (result == null) return;
+            result.IsFinanceSuccess = financeSuccess;
+            result.IsDisclosureSuccess = disclosureSuccess;
+
+            if (hasCriticalDisclosure)
+            {
+                result.HasCriticalLandmine = true;
+                result.LandmineBadge = criticalBadge ?? "공시지뢰";
+                result.LandmineDetail = $"[공시지뢰] {criticalDetail}";
+            }
+            else if (financeSuccess && result.ConsecutiveLossYears >= 3)
+            {
+                result.HasCriticalLandmine = true;
+                result.LandmineBadge = "3년연속적자";
+                result.LandmineDetail = "[재무지뢰] 3개년 연속 영업손실 (관리종목/상폐 위험)";
+            }
+            else if (!financeSuccess || !disclosureSuccess)
+            {
+                result.HasCriticalLandmine = false;
+                result.LandmineBadge = "데이터없음";
+                string missing = (!financeSuccess && !disclosureSuccess)
+                    ? "재무·공시"
+                    : (!financeSuccess ? "재무" : "공시");
+                result.LandmineDetail = $"[데이터 없음] {missing} 데이터 조회 실패 — 안전으로 간주하지 않음 (매수 보류)";
+            }
+            else if (hasOverheatWarning)
+            {
+                result.HasCriticalLandmine = false;
+                result.LandmineBadge = "과열경고";
+                result.LandmineDetail = $"[과열주의] {overheatDetail} (기업 부실 아님 · 단기 급등 추격 금지)";
+            }
+            else if (result.DebtRatio >= 250m)
+            {
+                result.HasCriticalLandmine = false;
+                result.LandmineBadge = "부채주의";
+                result.LandmineDetail = $"[재무주의] 부채비율 {result.DebtRatio:F1}% 과다 (재무 건전성 점검 필요)";
+            }
+            else if (hasShareholderFriendly)
+            {
+                result.HasCriticalLandmine = false;
+                result.LandmineBadge = "주주환원";
+                result.LandmineDetail = $"[호재공시] {shareholderDetail}";
+            }
+            else
+            {
+                result.HasCriticalLandmine = false;
+                result.LandmineBadge = "클린안전";
+                result.LandmineDetail = result.DebtRatio > 0m
+                    ? $"부채비율 {result.DebtRatio:F0}% 건전 | 최근 CB/유증 지뢰 0건"
+                    : "재무 조회 완료 · 최근 CB/유증 지뢰 0건";
+            }
+        }
+
         private class TrendResult
         {
+            public bool IsSuccess { get; set; } = false;
             public string Badge { get; set; } = "수급대기";
             public string Detail { get; set; } = string.Empty;
             public long ForeignNet { get; set; }
@@ -411,6 +472,7 @@ namespace GateHelper.StockAdvisor.Services
                     res.Badge = "수급공방";
                     res.Detail = $"외인 {latestFor:+0;-0;0} / 기관 {latestOrg:+0;-0;0}";
                 }
+                res.IsSuccess = true;
             }
             catch { }
             return res;
@@ -418,6 +480,7 @@ namespace GateHelper.StockAdvisor.Services
 
         private class FinanceResult
         {
+            public bool IsSuccess { get; set; } = false;
             public decimal DebtRatio { get; set; } = 0m;
             public int ConsecutiveLossYears { get; set; } = 0;
         }
@@ -486,6 +549,7 @@ namespace GateHelper.StockAdvisor.Services
                         }
                     }
                 }
+                res.IsSuccess = true;
             }
             catch { }
             return res;
@@ -493,6 +557,7 @@ namespace GateHelper.StockAdvisor.Services
 
         private class DisclosureResult
         {
+            public bool IsSuccess { get; set; } = false;
             public bool HasCriticalLandmine { get; set; } = false;
             public string CriticalBadge { get; set; } = string.Empty;
             public string CriticalDetail { get; set; } = string.Empty;
@@ -587,6 +652,7 @@ namespace GateHelper.StockAdvisor.Services
                 {
                     res.RecentSummary = arr[0]["title"]?.ToString() ?? string.Empty;
                 }
+                res.IsSuccess = true;
             }
             catch { }
             return res;

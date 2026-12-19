@@ -60,7 +60,8 @@ namespace GateHelper.StockAdvisor
 
                 SavePortfolio();
                 UpdateUi();
-                _ = RefreshMarketThermometerAsync();
+                await RefreshMarketThermometerAsync();
+                RecordBuyRecommendationsSnapshot();
                 CheckAndDispatchPriceTouchAlerts();
                 _ = CheckAndDispatchLeaderRadarAlertsAsync();
 
@@ -84,6 +85,25 @@ namespace GateHelper.StockAdvisor
                 {
                     UpdatePriceRefreshButtonStatus(false);
                 }
+            }
+        }
+
+        private void RecordBuyRecommendationsSnapshot()
+        {
+            try
+            {
+                if (_portfolio == null || _portfolio.Items == null || _portfolio.Items.Count == 0) return;
+                var snapshot = _portfolio.Items.ToList();
+                foreach (var item in snapshot)
+                {
+                    if (item == null || item.IsLongTermEtf) continue;
+                    var verdict = StockVerdictHelper.Evaluate(item);
+                    RecommendationLogService.RecordIfBuyTransition(item, verdict, _activeMarket);
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.RecordBuyRecommendationsSnapshot");
             }
         }
 
@@ -253,7 +273,10 @@ namespace GateHelper.StockAdvisor
                                 if (item.LastDiagnosedStopPrice <= 0) item.LastDiagnosedStopPrice = item.TargetStopPrice;
                             }
 
-                            // 수급 및 지뢰 탐지 지표 반영
+                            // 수급 및 지뢰 탐지 지표 반영 (조회 성공 플래그 포함 — 실패 시 안전 간주 차단)
+                            item.IsSupplyDataValid = intel.IsSupplySuccess;
+                            item.IsFinanceDataValid = intel.IsFinanceSuccess;
+                            item.IsDisclosureDataValid = intel.IsDisclosureSuccess;
                             item.MajorSupplyBadge = intel.SupplyBadge;
                             item.MajorSupplyDetail = intel.SupplyDetail;
                             item.LandmineBadge = intel.LandmineBadge;
@@ -361,6 +384,7 @@ namespace GateHelper.StockAdvisor
 
                     SavePortfolio();
                     UpdateUi();
+                    RecordBuyRecommendationsSnapshot();
                     CheckAndDispatchPriceTouchAlerts();
                     _ = CheckAndDispatchLeaderRadarAlertsAsync();
 
@@ -648,6 +672,7 @@ namespace GateHelper.StockAdvisor
                 // 최소화 백그라운드에서도 시장 체온(공포장 방어 모드)을 최신화한 뒤 가격 터치 판정 수행
                 await RefreshMarketThermometerAsync();
                 await RefreshPricesInternalAsync();
+                RecordBuyRecommendationsSnapshot();
                 CheckAndDispatchPriceTouchAlerts();
                 await CheckAndDispatchLeaderRadarAlertsAsync();
                 SavePortfolio();
@@ -675,11 +700,9 @@ namespace GateHelper.StockAdvisor
                 _marketTemperature = res;
 
                 bool prevFear = StockVerdictHelper.IsFearDefenseMode;
-                if (res != null && res.IsSuccess)
-                {
-                    StockVerdictHelper.CurrentMarketTemperature = res.Temperature;
-                }
-                bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode);
+                bool prevValid = StockVerdictHelper.IsMarketTemperatureValid;
+                StockVerdictHelper.ApplyMarketTemperatureResult(res != null && res.IsSuccess, res != null ? res.Temperature : 0m);
+                bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode) || (prevValid != StockVerdictHelper.IsMarketTemperatureValid);
 
                 if (this.IsHandleCreated && !this.IsDisposed)
                 {
@@ -736,14 +759,21 @@ namespace GateHelper.StockAdvisor
                         }
                         else
                         {
-                            _lblMarketThermometer.Text = "체온 대기";
-                            _lblMarketThermometer.ForeColor = Color.FromArgb(180, 190, 210);
-                            _lblMarketThermometer.BackColor = Color.FromArgb(28, 36, 50);
+                            _lblMarketThermometer.Text = "체온 미수신 · 보수";
+                            _lblMarketThermometer.ForeColor = Color.FromArgb(255, 200, 110);
+                            _lblMarketThermometer.BackColor = Color.FromArgb(52, 42, 26);
+                            if (fearChanged)
+                            {
+                                UpdateUi();
+                            }
                         }
                     }));
                 }
             }
-            catch { }
+            catch
+            {
+                StockVerdictHelper.ApplyMarketTemperatureResult(false, 0m);
+            }
         }
 
         private async Task RefreshEarningsScheduleAsync()
