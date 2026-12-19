@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Text;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
@@ -11,14 +12,36 @@ using GateHelper.StockAdvisor.Models;
 
 namespace GateHelper.StockAdvisor.Services
 {
+    public class OutcomeGroupSummary
+    {
+        public string StrategyVersion { get; set; } = "unknown";
+        public string HorizonUnit { get; set; } = "trading_days";
+        public int HorizonDays { get; set; }
+        public int SampleCount { get; set; }
+        public int UniqueTickers { get; set; }
+        public int UniqueSignalDays { get; set; }
+        public decimal WinRatePct { get; set; }
+        public decimal AvgNetReturnPct { get; set; }
+        public decimal MedianNetReturnPct { get; set; }
+        public decimal MaxLossPct { get; set; }
+        public decimal? AvgExcessReturnPct { get; set; }
+        public bool MeetsMinSampleThreshold => SampleCount >= OutcomeTrackingService.MinSampleSizeForTuning;
+    }
+
     /// <summary>
-    /// recommendations.jsonl에 기록된 매수 추천의 사후 5일·20일 성과를 추적하여
-    /// 프로젝트 루트 outcomes.jsonl에 append하는 사후 검증 서비스.
-    /// (ticker + ts + horizon_days 복합 키로 추천 기록과 1:1 정확 연결, 수수료·세금·슬리피지 반영/미반영 수익률 구분 기록)
+    /// recommendations.jsonl에 기록된 매수 추천의 사후 5거래일·20거래일 성과를 추적하여
+    /// 프로젝트 루트 outcomes.jsonl에 append하는 사후 검증 성적표 서비스.
+    /// (ticker + ts + horizon_days 복합 키로 1:1 연결, 거래일 기준 평가, 기간 중 고가/저가 MFE·MAE,
+    ///  익일 시가 진입 수익률, 시장 지수 대비 초과수익, 수수료·세금·슬리피지 구분 기록)
     /// </summary>
     public static class OutcomeTrackingService
     {
         public static readonly int[] DefaultHorizons = new[] { 5, 20 };
+
+        /// <summary>
+        /// 가중치·기준 튜닝 시 최소 요구 표본 수 (우연과 실력 구분 원칙)
+        /// </summary>
+        public const int MinSampleSizeForTuning = 30;
 
         // 시장별 왕복 거래비용 + 슬리피지 기준 (백분율 %)
         // KR: 왕복 위탁수수료 0.03% (0.015%×2) + 증권거래세 0.18% = 0.21%, 슬리피지 0.10% (0.05%×2) -> 합계 0.31%
@@ -31,6 +54,15 @@ namespace GateHelper.StockAdvisor.Services
 
         private static readonly object _fileLock = new object();
         private static DateTime _lastAutoRunUtc = DateTime.MinValue;
+        private static readonly HttpClient _benchHttpClient = CreateBenchHttpClient();
+
+        private static HttpClient CreateBenchHttpClient()
+        {
+            var client = new HttpClient { Timeout = TimeSpan.FromSeconds(8) };
+            client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36");
+            client.DefaultRequestHeaders.Add("Accept", "application/json, text/plain, */*");
+            return client;
+        }
 
         /// <summary>
         /// 테스트용 경로 오버라이드 (null이면 프로젝트 루트 recommendations.jsonl / outcomes.jsonl 사용)
@@ -88,7 +120,7 @@ namespace GateHelper.StockAdvisor.Services
             _lastAutoRunUtc = DateTime.UtcNow;
             try
             {
-                await EvaluatePendingOutcomesAsync(DateTimeOffset.Now, null).ConfigureAwait(false);
+                await EvaluatePendingOutcomesWithCandlesAsync(DateTimeOffset.Now, null, null).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -97,41 +129,38 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// recommendations.jsonl에서 5일·20일 경과 미평가 추천을 찾아 outcomes.jsonl에 기록합니다.
+        /// 하위 호환 진입점:
+        /// - priceResolver == null이면 거래일·고가/저가·MFE/MAE·익일시가·초과수익을 모두 계산하는 정식 캔들 엔진 실행
+        /// - priceResolver != null이면 기존 단일 종가 리졸버 기반 달력일 평가 실행(기존 단위 테스트 하위 호환)
         /// </summary>
-        /// <param name="asOfNow">평가 기준 시각 (테스트 시 임의 미래 시각 주입 가능)</param>
-        /// <param name="priceResolver">종목코드·목표일 기준으로 (발견여부, 실제종가일, 종가)를 반환하는 해결기 (null이면 네이버 일봉 조회 사용)</param>
-        /// <returns>이번 실행에서 새로 기록된 성과 건수</returns>
         public static async Task<int> EvaluatePendingOutcomesAsync(
             DateTimeOffset? asOfNow = null,
             Func<string, DateTime, Task<(bool Found, DateTime PriceDate, decimal ClosePrice)>> priceResolver = null)
         {
+            if (priceResolver == null)
+            {
+                return await EvaluatePendingOutcomesWithCandlesAsync(asOfNow, null, null).ConfigureAwait(false);
+            }
+
             DateTimeOffset now = asOfNow ?? DateTimeOffset.Now;
             string recPath = ResolveRecommendationsPath();
             string outPath = ResolveOutcomesPath();
-
             if (!File.Exists(recPath)) return 0;
 
             var existingKeys = LoadExistingOutcomeKeys(outPath);
             var recLines = File.ReadAllLines(recPath, Encoding.UTF8);
-            var resolver = priceResolver ?? DefaultCandlePriceResolverAsync;
-
             var newLines = new List<string>();
+
             foreach (string rawLine in recLines)
             {
                 if (string.IsNullOrWhiteSpace(rawLine)) continue;
-
                 JObject rec = ParseJsonRawDates(rawLine);
                 if (rec == null) continue;
 
                 string ts = rec["ts"]?.ToString()?.Trim();
                 string ticker = rec["ticker"]?.ToString()?.Trim();
                 if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
-
-                if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs))
-                {
-                    continue;
-                }
+                if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs)) continue;
 
                 decimal entryPrice = rec["price_at_signal"]?.Value<decimal>() ?? 0m;
                 if (entryPrice <= 0m) continue;
@@ -140,6 +169,7 @@ namespace GateHelper.StockAdvisor.Services
                 string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
                 string action = rec["action"]?.ToString() ?? string.Empty;
                 string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
+                string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
                 decimal targetPrice = rec["target"]?.Value<decimal>() ?? 0m;
                 decimal stopPrice = rec["stop_loss"]?.Value<decimal>() ?? 0m;
 
@@ -149,15 +179,16 @@ namespace GateHelper.StockAdvisor.Services
                     if (existingKeys.Contains(key)) continue;
 
                     DateTime targetDate = signalTs.Date.AddDays(horizon);
-                    if (now.Date < targetDate) continue; // 아직 해당 기간 미경과
+                    if (now.Date < targetDate) continue;
 
-                    var priceRes = await resolver(ticker, targetDate).ConfigureAwait(false);
+                    var priceRes = await priceResolver(ticker, targetDate).ConfigureAwait(false);
                     if (!priceRes.Found || priceRes.ClosePrice <= 0m) continue;
 
                     var ret = ComputeReturns(entryPrice, priceRes.ClosePrice, market);
-
                     var outcomeObj = new
                     {
+                        schema_version = 2,
+                        signal_id = signalId,
                         ts = ts,
                         evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
                         ticker = ticker,
@@ -166,6 +197,7 @@ namespace GateHelper.StockAdvisor.Services
                         action = action,
                         strategy_version = strategyVersion,
                         horizon_days = horizon,
+                        horizon_unit = "calendar_days",
                         price_at_signal = entryPrice,
                         price_at_horizon = priceRes.ClosePrice,
                         price_date = priceRes.PriceDate.ToString("yyyy-MM-dd"),
@@ -181,26 +213,304 @@ namespace GateHelper.StockAdvisor.Services
                         hit_stop = stopPrice > 0m && priceRes.ClosePrice <= stopPrice
                     };
 
-                    string jsonLine = JsonConvert.SerializeObject(outcomeObj, Formatting.None);
-                    newLines.Add(jsonLine);
+                    newLines.Add(JsonConvert.SerializeObject(outcomeObj, Formatting.None));
                     existingKeys.Add(key);
                 }
             }
 
-            if (newLines.Count > 0)
+            AppendLinesSafe(outPath, newLines);
+            return newLines.Count;
+        }
+
+        /// <summary>
+        /// 정식 성적표 평가 엔진 (거래일 5일·20일 기준, 기간 중 고가/저가 목표·손절 도달 + first_hit + MFE/MAE,
+        /// 익일 시가 진입 수익률, 시장 지수 대비 초과수익 산출)
+        /// </summary>
+        public static async Task<int> EvaluatePendingOutcomesWithCandlesAsync(
+            DateTimeOffset? asOfNow = null,
+            Func<string, Task<List<DailyCandle>>> candleSeriesResolver = null,
+            Func<string, Task<List<DailyCandle>>> benchmarkSeriesResolver = null)
+        {
+            DateTimeOffset now = asOfNow ?? DateTimeOffset.Now;
+            string recPath = ResolveRecommendationsPath();
+            string outPath = ResolveOutcomesPath();
+            if (!File.Exists(recPath)) return 0;
+
+            var existingKeys = LoadExistingOutcomeKeys(outPath);
+            var recLines = File.ReadAllLines(recPath, Encoding.UTF8);
+
+            var cResolver = candleSeriesResolver ?? DefaultCandleSeriesResolverAsync;
+            var bResolver = benchmarkSeriesResolver ?? DefaultBenchmarkSeriesResolverAsync;
+
+            var candleCache = new Dictionary<string, List<DailyCandle>>(StringComparer.OrdinalIgnoreCase);
+            var benchCache = new Dictionary<string, List<DailyCandle>>(StringComparer.OrdinalIgnoreCase);
+            var newLines = new List<string>();
+
+            foreach (string rawLine in recLines)
             {
-                lock (_fileLock)
+                if (string.IsNullOrWhiteSpace(rawLine)) continue;
+                JObject rec = ParseJsonRawDates(rawLine);
+                if (rec == null) continue;
+
+                string ts = rec["ts"]?.ToString()?.Trim();
+                string ticker = rec["ticker"]?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
+                if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs)) continue;
+
+                decimal entryPrice = rec["price_at_signal"]?.Value<decimal>() ?? 0m;
+                if (entryPrice <= 0m) continue;
+
+                string name = rec["name"]?.ToString() ?? string.Empty;
+                string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
+                string action = rec["action"]?.ToString() ?? string.Empty;
+                string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
+                string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
+                string marketSession = rec["market_session"]?.ToString() ?? "unknown";
+                string benchSymbol = rec["benchmark_symbol"]?.ToString() ?? (string.Equals(market, "US", StringComparison.OrdinalIgnoreCase) ? ".INX" : "KOSPI");
+                decimal? benchAtSignal = rec["benchmark_at_signal"]?.Type == JTokenType.Float || rec["benchmark_at_signal"]?.Type == JTokenType.Integer
+                    ? rec["benchmark_at_signal"].Value<decimal>()
+                    : (decimal?)null;
+                decimal targetPrice = rec["target"]?.Value<decimal>() ?? 0m;
+                decimal stopPrice = rec["stop_loss"]?.Value<decimal>() ?? 0m;
+
+                // 미평가 horizon이 하나라도 있는지 먼저 체크 (불필요한 API 호출 방지)
+                bool anyPending = false;
+                foreach (int h in DefaultHorizons)
                 {
-                    string dir = Path.GetDirectoryName(outPath);
-                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    if (!existingKeys.Contains(BuildOutcomeKey(ticker, ts, h)))
                     {
-                        Directory.CreateDirectory(dir);
+                        anyPending = true;
+                        break;
                     }
-                    File.AppendAllLines(outPath, newLines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                }
+                if (!anyPending) continue;
+
+                if (!candleCache.TryGetValue(ticker, out var candlesAsc))
+                {
+                    var rawCandles = await cResolver(ticker).ConfigureAwait(false);
+                    candlesAsc = (rawCandles ?? new List<DailyCandle>())
+                        .Where(c => c != null && c.Date != DateTime.MinValue && c.Close > 0m)
+                        .GroupBy(c => c.Date.Date)
+                        .Select(g => g.First())
+                        .OrderBy(c => c.Date.Date)
+                        .ToList();
+                    candleCache[ticker] = candlesAsc;
+                }
+
+                // 신호일 이후(strictly after signalDate) & 평가 기준일(now.Date) 이하의 실제 거래일 캔들 추출
+                var postCandles = candlesAsc
+                    .Where(c => c.Date.Date > signalTs.Date && c.Date.Date <= now.Date)
+                    .ToList();
+
+                if (postCandles.Count == 0) continue;
+
+                // 벤치마크 지수 일봉 캐시 조회 (초과수익 계산용)
+                if (!benchCache.TryGetValue(benchSymbol, out var benchAsc))
+                {
+                    var rawBench = await bResolver(benchSymbol).ConfigureAwait(false);
+                    benchAsc = (rawBench ?? new List<DailyCandle>())
+                        .Where(c => c != null && c.Date != DateTime.MinValue && c.Close > 0m)
+                        .GroupBy(c => c.Date.Date)
+                        .Select(g => g.First())
+                        .OrderBy(c => c.Date.Date)
+                        .ToList();
+                    benchCache[benchSymbol] = benchAsc;
+                }
+
+                // 추천 기록에 benchmark_at_signal이 없더라도 벤치마크 일봉에 신호일 종가가 있으면 보완
+                decimal? resolvedBenchEntry = benchAtSignal;
+                if ((!resolvedBenchEntry.HasValue || resolvedBenchEntry.Value <= 0m) && benchAsc.Count > 0)
+                {
+                    var bEntry = benchAsc.LastOrDefault(b => b.Date.Date <= signalTs.Date);
+                    if (bEntry != null && bEntry.Close > 0m) resolvedBenchEntry = bEntry.Close;
+                }
+
+                foreach (int horizon in DefaultHorizons)
+                {
+                    string key = BuildOutcomeKey(ticker, ts, horizon);
+                    if (existingKeys.Contains(key)) continue;
+
+                    // 정확히 N 거래일이 경과했는지 확인
+                    if (postCandles.Count < horizon) continue;
+
+                    var window = postCandles.Take(horizon).ToList();
+                    var firstCandle = window[0];
+                    var exitCandle = window[horizon - 1];
+
+                    var ret = ComputeReturns(entryPrice, exitCandle.Close, market);
+
+                    // 익일 시가 진입 현실성 수익률 병기
+                    decimal nextOpenPrice = firstCandle.Open > 0m ? firstCandle.Open : firstCandle.Close;
+                    var nextOpenRet = ComputeReturns(nextOpenPrice, exitCandle.Close, market);
+
+                    // 기간 중 고가/저가 기준 목표·손절 도달 및 MFE/MAE + first_hit 판정
+                    decimal maxHigh = decimal.MinValue;
+                    decimal minLow = decimal.MaxValue;
+                    bool hitTargetHigh = false;
+                    bool hitStopLow = false;
+                    string firstHit = "none";
+
+                    foreach (var c in window)
+                    {
+                        decimal hi = c.High > 0m ? c.High : c.Close;
+                        decimal lo = c.Low > 0m ? c.Low : c.Close;
+                        if (hi > maxHigh) maxHigh = hi;
+                        if (lo < minLow) minLow = lo;
+
+                        bool dayHitT = targetPrice > 0m && hi >= targetPrice;
+                        bool dayHitS = stopPrice > 0m && lo <= stopPrice;
+                        if (dayHitT) hitTargetHigh = true;
+                        if (dayHitS) hitStopLow = true;
+
+                        if (firstHit == "none" && (dayHitT || dayHitS))
+                        {
+                            if (dayHitT && dayHitS) firstHit = "same_day_both"; // 일봉 한계: 장중 선후 불명(보수 해석)
+                            else if (dayHitS) firstHit = "stop";
+                            else firstHit = "target";
+                        }
+                    }
+
+                    decimal mfePct = maxHigh > decimal.MinValue ? Math.Round((maxHigh - entryPrice) / entryPrice * 100m, 2) : 0m;
+                    decimal maePct = minLow < decimal.MaxValue ? Math.Round((minLow - entryPrice) / entryPrice * 100m, 2) : 0m;
+
+                    // 벤치마크 초과수익 계산
+                    decimal? benchAtHorizon = null;
+                    decimal? benchReturnPct = null;
+                    decimal? excessReturnPct = null;
+                    if (resolvedBenchEntry.HasValue && resolvedBenchEntry.Value > 0m && benchAsc.Count > 0)
+                    {
+                        var bExit = benchAsc.LastOrDefault(b => b.Date.Date <= exitCandle.Date.Date);
+                        if (bExit != null && bExit.Close > 0m)
+                        {
+                            benchAtHorizon = bExit.Close;
+                            benchReturnPct = Math.Round((bExit.Close - resolvedBenchEntry.Value) / resolvedBenchEntry.Value * 100m, 2);
+                            excessReturnPct = Math.Round(ret.NetReturnPct - benchReturnPct.Value, 2);
+                        }
+                    }
+
+                    var outcomeObj = new
+                    {
+                        schema_version = 2,
+                        signal_id = signalId,
+                        ts = ts,
+                        evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                        ticker = ticker,
+                        name = name,
+                        market = market,
+                        market_session = marketSession,
+                        action = action,
+                        strategy_version = strategyVersion,
+                        horizon_days = horizon,
+                        horizon_unit = "trading_days",
+                        price_at_signal = entryPrice,
+                        next_open_price = nextOpenPrice,
+                        price_at_horizon = exitCandle.Close,
+                        price_date = exitCandle.Date.ToString("yyyy-MM-dd"),
+                        gross_return_pct = ret.GrossReturnPct,
+                        net_return_pct = ret.NetReturnPct,
+                        next_open_gross_return_pct = nextOpenRet.GrossReturnPct,
+                        next_open_net_return_pct = nextOpenRet.NetReturnPct,
+                        cost_breakdown = new
+                        {
+                            fee_tax_pct = ret.FeeTaxPct,
+                            slippage_pct = ret.SlippagePct,
+                            total_cost_pct = ret.TotalCostPct
+                        },
+                        benchmark_symbol = benchSymbol,
+                        benchmark_at_signal = resolvedBenchEntry,
+                        benchmark_at_horizon = benchAtHorizon,
+                        benchmark_return_pct = benchReturnPct,
+                        excess_return_pct = excessReturnPct,
+                        hit_target = hitTargetHigh,
+                        hit_stop = hitStopLow,
+                        hit_target_close = targetPrice > 0m && exitCandle.Close >= targetPrice,
+                        hit_stop_close = stopPrice > 0m && exitCandle.Close <= stopPrice,
+                        first_hit = firstHit,
+                        mfe_pct = mfePct,
+                        mae_pct = maePct
+                    };
+
+                    newLines.Add(JsonConvert.SerializeObject(outcomeObj, Formatting.None));
+                    existingKeys.Add(key);
                 }
             }
 
+            AppendLinesSafe(outPath, newLines);
             return newLines.Count;
+        }
+
+        /// <summary>
+        /// outcomes.jsonl을 전략 버전·기간 단위·기간별로 집계하여 승률, 평균·중앙값 순수익률, 최대 손실, 초과수익, 표본 수(n)를 산출합니다.
+        /// </summary>
+        public static List<OutcomeGroupSummary> SummarizeOutcomes(string outcomesPath = null)
+        {
+            string path = string.IsNullOrWhiteSpace(outcomesPath) ? ResolveOutcomesPath() : outcomesPath;
+            var results = new List<OutcomeGroupSummary>();
+            if (!File.Exists(path)) return results;
+
+            var rows = new List<JObject>();
+            foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var obj = ParseJsonRawDates(line);
+                if (obj != null) rows.Add(obj);
+            }
+
+            var groups = rows.GroupBy(r => new
+            {
+                Strategy = r["strategy_version"]?.ToString() ?? "unknown",
+                Unit = r["horizon_unit"]?.ToString() ?? "calendar_days",
+                Horizon = r["horizon_days"]?.Value<int>() ?? 0
+            });
+
+            foreach (var g in groups)
+            {
+                var nets = g.Select(r => r["net_return_pct"]?.Value<decimal>() ?? 0m).OrderBy(x => x).ToList();
+                if (nets.Count == 0) continue;
+
+                var excessList = g
+                    .Where(r => r["excess_return_pct"]?.Type == JTokenType.Float || r["excess_return_pct"]?.Type == JTokenType.Integer)
+                    .Select(r => r["excess_return_pct"].Value<decimal>())
+                    .ToList();
+
+                int mid = nets.Count / 2;
+                decimal median = nets.Count % 2 == 0 ? Math.Round((nets[mid - 1] + nets[mid]) / 2m, 2) : nets[mid];
+
+                results.Add(new OutcomeGroupSummary
+                {
+                    StrategyVersion = g.Key.Strategy,
+                    HorizonUnit = g.Key.Unit,
+                    HorizonDays = g.Key.Horizon,
+                    SampleCount = nets.Count,
+                    UniqueTickers = g.Select(r => (r["ticker"]?.ToString() ?? string.Empty).Trim().ToUpperInvariant()).Distinct().Count(),
+                    UniqueSignalDays = g.Select(r =>
+                    {
+                        string t = r["ts"]?.ToString() ?? string.Empty;
+                        return t.Length >= 10 ? t.Substring(0, 10) : t;
+                    }).Distinct().Count(),
+                    WinRatePct = Math.Round((decimal)nets.Count(x => x > 0m) / nets.Count * 100m, 1),
+                    AvgNetReturnPct = Math.Round(nets.Average(), 2),
+                    MedianNetReturnPct = median,
+                    MaxLossPct = nets.Min(),
+                    AvgExcessReturnPct = excessList.Count > 0 ? (decimal?)Math.Round(excessList.Average(), 2) : null
+                });
+            }
+
+            return results;
+        }
+
+        private static void AppendLinesSafe(string outPath, List<string> newLines)
+        {
+            if (newLines == null || newLines.Count == 0) return;
+            lock (_fileLock)
+            {
+                string dir = Path.GetDirectoryName(outPath);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                File.AppendAllLines(outPath, newLines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            }
         }
 
         private static JObject ParseJsonRawDates(string json)
@@ -219,7 +529,7 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
-        private static string BuildOutcomeKey(string ticker, string ts, int horizonDays)
+        public static string BuildOutcomeKey(string ticker, string ts, int horizonDays)
         {
             return $"{ticker.Trim().ToUpperInvariant()}|{ts.Trim()}|{horizonDays}";
         }
@@ -250,37 +560,53 @@ namespace GateHelper.StockAdvisor.Services
             return keys;
         }
 
-        private static async Task<(bool Found, DateTime PriceDate, decimal ClosePrice)> DefaultCandlePriceResolverAsync(string ticker, DateTime targetDate)
+        private static async Task<List<DailyCandle>> DefaultCandleSeriesResolverAsync(string ticker)
         {
             try
             {
-                var ind = await TechnicalIndicatorService.AnalyzeIndicatorsAsync(ticker, 0m).ConfigureAwait(false);
-                if (ind == null || !ind.IsSuccess || ind.Candles == null || ind.Candles.Count == 0)
-                {
-                    return (false, DateTime.MinValue, 0m);
-                }
+                return await TechnicalIndicatorService.Fetch20DailyCandlesAsync(ticker).ConfigureAwait(false);
+            }
+            catch
+            {
+                return new List<DailyCandle>();
+            }
+        }
 
-                // targetDate 당일 또는 이후 가장 가까운 영업일 종가 탐색 (미래 선참조 없이 targetDate 도달 영업일 종가 사용)
-                DailyCandle matched = null;
-                DateTime matchedDate = DateTime.MaxValue;
-                foreach (var c in ind.Candles)
+        private static async Task<List<DailyCandle>> DefaultBenchmarkSeriesResolverAsync(string benchSymbol)
+        {
+            var list = new List<DailyCandle>();
+            try
+            {
+                bool isUs = string.Equals(benchSymbol, ".INX", StringComparison.OrdinalIgnoreCase);
+                string url = isUs
+                    ? "https://api.stock.naver.com/index/.INX/price?pageSize=60&page=1"
+                    : "https://m.stock.naver.com/api/index/KOSPI/price?pageSize=60&page=1";
+
+                using (var resp = await _benchHttpClient.GetAsync(url).ConfigureAwait(false))
                 {
-                    if (c.Date == DateTime.MinValue || c.Close <= 0m) continue;
-                    if (c.Date.Date >= targetDate.Date && c.Date.Date < matchedDate)
+                    if (!resp.IsSuccessStatusCode) return list;
+                    string json = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (string.IsNullOrWhiteSpace(json)) return list;
+
+                    var token = JToken.Parse(json);
+                    JArray arr = token as JArray ?? (token as JObject)?["value"] as JArray;
+                    if (arr == null) return list;
+
+                    foreach (var it in arr)
                     {
-                        matchedDate = c.Date.Date;
-                        matched = c;
+                        string ds = it["localTradedAt"]?.ToString();
+                        string cs = it["closePrice"]?.ToString()?.Replace(",", "").Trim();
+                        if (DateTime.TryParse(ds, out DateTime dt) &&
+                            decimal.TryParse(cs, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal close) &&
+                            close > 0m)
+                        {
+                            list.Add(new DailyCandle { Date = dt.Date, Close = close, Open = close, High = close, Low = close });
+                        }
                     }
-                }
-
-                if (matched != null)
-                {
-                    return (true, matchedDate, matched.Close);
                 }
             }
             catch { }
-
-            return (false, DateTime.MinValue, 0m);
+            return list;
         }
     }
 }

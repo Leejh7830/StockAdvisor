@@ -17,13 +17,20 @@ namespace GateHelper.StockAdvisor.Services
     {
         private static readonly object _syncLock = new object();
         private static readonly Dictionary<string, string> _lastStateByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> _rejectedDedupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static bool _isSeeded = false;
+        private static bool _isRejectedSeeded = false;
         private static string _cachedStrategyVersion = null;
 
         /// <summary>
         /// 테스트용 파일 경로 오버라이드 (null이면 프로젝트 루트의 recommendations.jsonl 사용)
         /// </summary>
         public static string LogFilePathOverride { get; set; }
+
+        /// <summary>
+        /// 테스트용 탈락·차단 종목 기록 경로 오버라이드 (null이면 프로젝트 루트의 rejected_signals.jsonl 사용)
+        /// </summary>
+        public static string RejectedLogFilePathOverride { get; set; }
 
         /// <summary>
         /// 테스트 격리를 위해 메모리 내 중복 방지 상태를 초기화합니다.
@@ -33,7 +40,9 @@ namespace GateHelper.StockAdvisor.Services
             lock (_syncLock)
             {
                 _lastStateByKey.Clear();
+                _rejectedDedupKeys.Clear();
                 _isSeeded = false;
+                _isRejectedSeeded = false;
             }
         }
 
@@ -48,6 +57,63 @@ namespace GateHelper.StockAdvisor.Services
                               ?? FindRepositoryRoot(Environment.CurrentDirectory)
                               ?? AppDomain.CurrentDomain.BaseDirectory;
             return Path.Combine(repoRoot, "recommendations.jsonl");
+        }
+
+        public static string ResolveRejectedLogFilePath()
+        {
+            if (!string.IsNullOrWhiteSpace(RejectedLogFilePathOverride))
+            {
+                return RejectedLogFilePathOverride;
+            }
+
+            string recPath = ResolveLogFilePath();
+            string dir = Path.GetDirectoryName(recPath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            return Path.Combine(dir, "rejected_signals.jsonl");
+        }
+
+        /// <summary>
+        /// 기준 근접 탈락(near_miss: 5점) 및 가드 차단(guard_blocked: 6점↑인데 안전벨트/데이터미수신으로 차단) 종목을
+        /// recommendations.jsonl과 분리된 rejected_signals.jsonl에 1일·1사유당 1회만 기록합니다.
+        /// </summary>
+        public static bool RecordRejectedIfEligible(StockHoldingItem item, StockVerdictInfo verdict, MarketRegion market)
+        {
+            if (item == null || verdict == null || verdict.CanBuy || string.IsNullOrWhiteSpace(item.StockCode)) return false;
+            if (item.FinalScore < 5) return false; // 4점 이하 명백한 비매수/회피 종목은 노이즈 방지를 위해 기록 제외
+
+            string decision = item.FinalScore >= 6 ? "guard_blocked" : "near_miss";
+            string marketCode = market == MarketRegion.US ? "US" : "KR";
+            string normTicker = item.StockCode.Trim().TrimStart('0');
+            if (string.IsNullOrEmpty(normTicker)) normTicker = item.StockCode.Trim();
+            string todayKey = DateTimeOffset.Now.ToString("yyyy-MM-dd");
+            string primaryReason = (verdict.BadgeText ?? "관망").Trim();
+            string dedupKey = $"{marketCode}:{normTicker}:{todayKey}:{decision}:{primaryReason}";
+
+            string path = ResolveRejectedLogFilePath();
+            lock (_syncLock)
+            {
+                EnsureRejectedSeededFromFileNoLock(path);
+                if (_rejectedDedupKeys.Contains(dedupKey)) return false;
+
+                var record = BuildRecordObject(item, verdict, marketCode, primaryReason, source: "portfolio", decision: decision);
+                string line = JsonConvert.SerializeObject(record, Formatting.None);
+
+                try
+                {
+                    string dir = Path.GetDirectoryName(path);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+                    File.AppendAllText(path, line + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    _rejectedDedupKeys.Add(dedupKey);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    LogManager.LogException(ex, LogManager.Level.Warning, "RecommendationLogService.RecordRejectedIfEligible");
+                    return false;
+                }
+            }
         }
 
         /// <summary>
@@ -84,7 +150,7 @@ namespace GateHelper.StockAdvisor.Services
                     return false;
                 }
 
-                var record = BuildRecordObject(item, verdict, marketCode, actionText);
+                var record = BuildRecordObject(item, verdict, marketCode, actionText, source: "portfolio", decision: "buy");
                 string line = JsonConvert.SerializeObject(record, Formatting.None);
 
                 try
@@ -118,7 +184,13 @@ namespace GateHelper.StockAdvisor.Services
             return actionDisplay;
         }
 
-        private static object BuildRecordObject(StockHoldingItem item, StockVerdictInfo verdict, string marketCode, string actionText)
+        private static object BuildRecordObject(
+            StockHoldingItem item,
+            StockVerdictInfo verdict,
+            string marketCode,
+            string actionText,
+            string source = "portfolio",
+            string decision = "buy")
         {
             decimal targetPrice = item.RecommendedTargetPrice > 0m ? item.RecommendedTargetPrice : item.ResistancePrice;
             decimal stopPrice = item.TargetStopPrice > 0m
@@ -138,20 +210,43 @@ namespace GateHelper.StockAdvisor.Services
             var appliedGuards = new List<string>();
             if (StockVerdictHelper.IsFearDefenseMode) appliedGuards.Add("fear_defense_mode");
             if (!StockVerdictHelper.IsMarketTemperatureValid) appliedGuards.Add("market_temp_unavailable");
+            if (!item.IsSupplyDataValid) appliedGuards.Add("supply_data_missing");
             if (!item.IsFinanceDataValid) appliedGuards.Add("finance_data_missing");
             if (!item.IsDisclosureDataValid) appliedGuards.Add("disclosure_data_missing");
             if (item.HasCriticalLandmine) appliedGuards.Add("critical_landmine");
             if (item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) appliedGuards.Add("sharp_drop_guard");
             if (item.Rsi >= 68.0m) appliedGuards.Add("rsi_overheat_guard");
+            if (item.Rsi > 0m && item.Rsi <= 36.5m) appliedGuards.Add("oversold_zone_guard");
+
+            string tsNow = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
+            string normTicker = (item.StockCode ?? string.Empty).Trim().TrimStart('0');
+            if (string.IsNullOrEmpty(normTicker)) normTicker = (item.StockCode ?? string.Empty).Trim();
+            string signalId = $"{marketCode}:{normTicker}:{tsNow}";
+            MarketRegion region = string.Equals(marketCode, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+            string marketSession = StockVerdictHelper.IsRegularMarketHours(region) ? "regular" : "after_hours";
+
+            string expectedBenchSymbol = region == MarketRegion.US ? ".INX" : "KOSPI";
+            decimal? benchAtSignal = (StockVerdictHelper.IsMarketTemperatureValid &&
+                                      StockVerdictHelper.CurrentBenchmarkPrice > 0m &&
+                                      string.Equals(StockVerdictHelper.CurrentBenchmarkSymbol, expectedBenchSymbol, StringComparison.OrdinalIgnoreCase))
+                ? (decimal?)StockVerdictHelper.CurrentBenchmarkPrice
+                : null;
 
             return new
             {
-                ts = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                schema_version = 2,
+                signal_id = signalId,
+                ts = tsNow,
+                source = source,
+                decision = decision,
                 ticker = item.StockCode,
                 name = item.StockName,
                 market = marketCode,
+                market_session = marketSession,
                 action = actionText,
                 price_at_signal = item.CurrentPrice,
+                benchmark_symbol = expectedBenchSymbol,
+                benchmark_at_signal = benchAtSignal,
                 scores = new
                 {
                     total = item.FinalScore,
@@ -187,8 +282,39 @@ namespace GateHelper.StockAdvisor.Services
                 stop_loss = stopPrice,
                 target = targetPrice,
                 horizon_days = 20,
+                horizon_unit = "trading_days",
                 strategy_version = ResolveStrategyVersion()
             };
+        }
+
+        private static void EnsureRejectedSeededFromFileNoLock(string path)
+        {
+            if (_isRejectedSeeded) return;
+            _isRejectedSeeded = true;
+            try
+            {
+                if (!File.Exists(path)) return;
+                foreach (string rawLine in File.ReadLines(path))
+                {
+                    if (string.IsNullOrWhiteSpace(rawLine)) continue;
+                    try
+                    {
+                        var obj = Newtonsoft.Json.Linq.JObject.Parse(rawLine);
+                        string mkt = obj["market"]?.ToString() ?? "KR";
+                        string ticker = (obj["ticker"]?.ToString() ?? string.Empty).Trim().TrimStart('0');
+                        string ts = obj["ts"]?.ToString() ?? string.Empty;
+                        string day = ts.Length >= 10 ? ts.Substring(0, 10) : string.Empty;
+                        string dec = obj["decision"]?.ToString() ?? "guard_blocked";
+                        string act = (obj["action"]?.ToString() ?? "관망").Trim();
+                        if (!string.IsNullOrEmpty(ticker) && !string.IsNullOrEmpty(day))
+                        {
+                            _rejectedDedupKeys.Add($"{mkt}:{ticker}:{day}:{dec}:{act}");
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
         }
 
         private static void EnsureSeededFromFileNoLock(string path)

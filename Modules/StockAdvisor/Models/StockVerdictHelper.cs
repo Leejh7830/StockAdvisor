@@ -76,15 +76,50 @@ namespace GateHelper.StockAdvisor.Models
         }
 
         /// <summary>
+        /// 마지막 시장 체온과 함께 수신된 기준 지수 가격(KR: KOSPI, US: S&P500 .INX) — 추천 성적표 초과수익 계산용
+        /// </summary>
+        public static decimal CurrentBenchmarkPrice { get; set; } = 0m;
+        public static string CurrentBenchmarkSymbol { get; set; } = "KOSPI";
+
+        /// <summary>
         /// 시장 체온 조회 결과를 반영합니다. 실패 시 이전 정상값을 유지하지 않고 보수(매수 보류) 상태로 전환합니다.
+        /// updatedAtUtc를 전달하면 캐시된 결과를 재적용하더라도 실제 수신 시각 기준으로 30분 TTL이 정확히 만료됩니다.
         /// </summary>
         public static void ApplyMarketTemperatureResult(bool isSuccess, decimal temperature)
+        {
+            ApplyMarketTemperatureResult(isSuccess, temperature, null, 0m, null);
+        }
+
+        public static void ApplyMarketTemperatureResult(
+            bool isSuccess,
+            decimal temperature,
+            DateTime? updatedAtUtc,
+            decimal benchmarkPrice = 0m,
+            string benchmarkSymbol = null)
         {
             if (isSuccess && temperature > 0m)
             {
                 CurrentMarketTemperature = temperature;
                 _hasValidMarketTemperature = true;
-                LastMarketTemperatureUpdatedUtc = UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow;
+                if (updatedAtUtc.HasValue && updatedAtUtc.Value != DateTime.MinValue)
+                {
+                    LastMarketTemperatureUpdatedUtc = updatedAtUtc.Value.Kind == DateTimeKind.Utc
+                        ? updatedAtUtc.Value
+                        : updatedAtUtc.Value.ToUniversalTime();
+                }
+                else
+                {
+                    LastMarketTemperatureUpdatedUtc = UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow;
+                }
+
+                if (benchmarkPrice > 0m)
+                {
+                    CurrentBenchmarkPrice = benchmarkPrice;
+                    if (!string.IsNullOrWhiteSpace(benchmarkSymbol))
+                    {
+                        CurrentBenchmarkSymbol = benchmarkSymbol;
+                    }
+                }
             }
             else
             {

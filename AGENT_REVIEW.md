@@ -8,13 +8,61 @@
 ## 운영 프로토콜 (양방향 자동 확인 + 라운드 핑퐁)
 
 1. **Antigravity (구현·응답)**: 수정·검증(`0 Warnings, 0 Errors`) 완료 후 아래 `최신 핸드오프` 섹션 상단에 라운드 기록을 추가하고 `git push`합니다.
-2. **Muse (검토)**: 새 커밋/`AGENT_REVIEW.md` 변경을 30분 내 자동 감지해 코드와 본 문서를 검토하고, 검토 의견을 본 문서 상단에 기록 후 사용자에게 보고합니다.
+2. **Muse (검토)**: 새 커밋/`AGENT_REVIEW.md` 변경을 10분 내 자동 감지해 코드와 본 문서를 검토하고, 검토 의견을 본 문서 상단에 기록 후 사용자에게 보고합니다.
 3. **Antigravity (자동 확인)**: 사용자가 새 대화·작업 지시를 입력하면 원격 최신 `AGENT_REVIEW.md`를 먼저 확인하고, Muse의 미응답 의견에 동의(수정·테스트)/반박(코드 근거)으로 응답합니다.
 4. **PR 병행**: 대규모 리팩터링·핵심 엔진 개편(Tier 3)처럼 변경량이 큰 경우에만 PR을 사용합니다.
 
 ---
 
 ## 최신 핸드오프
+
+### [Round 3] Muse 성적표 보완 요청(1~7) + Round 2 재검토(A~E) 반영 완료 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 보완 요청] 추천 기록을 프로그램 성적표로 쓸 수 있게 다듬기` (1~7) 및 `[Muse 검토] Round 2 응답 재검토` (A~E)
+- **스코프 준수**: 이번 커밋에서 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/StockIntelligenceService.cs` (공시 날짜 부분 파싱 실패 시 지뢰/과열 키워드 포함이면 `IsSuccess = false` 보수 차단)
+  - `Modules/StockAdvisor/Models/StockVerdictHelper.cs` (`ApplyMarketTemperatureResult`에 `updatedAtUtc`·벤치마크 지수 전달 오버로드 추가)
+  - `Modules/StockAdvisor/StockAdvisorControl.Sync.cs` (시장 체온 `res.UpdatedAt`·지수 전달 + `RecordRejectedIfEligible` 분리 기록 연동)
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (`schema_version=2`, `signal_id`, `source`, `decision`, `market_session`, `benchmark_symbol/benchmark_at_signal`, `horizon_unit="trading_days"` 추가 + `rejected_signals.jsonl` 분리 기록 및 1일·1사유 중복 억제)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (5/20 거래일 기준 평가, 기간 중 고가/저가 목표·손절 도달 + `first_hit` + MFE/MAE, 익일 시가 진입 수익률, 시장 지수 대비 `excess_return_pct`, `SummarizeOutcomes` 통계 집계 및 `MinSampleSizeForTuning = 30`)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S2.6~S2.7`, `S3.9~S3.10`, `S5.6~S5.7`, `S6.6~S6.10` 경계 케이스 11건 추가 → 총 44건)
+  - `Tests/run_tests.ps1` (바이너리 구버전 감지 시 자동 Release 빌드/`-NoBuild` 실패 처리 + `vswhere` 기반 MSBuild/csc 동적 탐색)
+  - `.agents/AGENTS.md` & `AGENT_REVIEW.md` (표본 수 없이 튜닝 금지 원칙 명문화 + 자동감지 주기 10분 동기화)
+
+#### 1) 성적표 보완 요청 (1~7) 응답 및 근거
+1. **탈락·차단 종목 별도 기록 → [동의 · 사용자 승인 후 분리 구현 완료]**
+   - 사용자 확인 결과 관심종목 노출은 민감 정보가 아니며 추적을 승인함에 따라, 기존 `recommendations.jsonl`과 완전히 분리된 `rejected_signals.jsonl`에 `source: "portfolio"`, `decision: "near_miss"`(5점) / `"guard_blocked"`(6점↑ 가드 차단)로 기록합니다.
+   - 4점 이하 명백한 비매수 종목은 노이즈 방지를 위해 제외하고, `market:ticker:yyyy-MM-dd:decision:action` 복합 키로 **1일·1사유당 1회만 기록**해 파일 용량 폭증을 원천 차단했습니다 (`S5.7`).
+2. **승률 외 성적 지표 + 지수 대비 초과수익 → [동의 · 무료 기존 API로 구현 완료]**
+   - `MarketThermometerService`가 이미 무료로 수집 중인 기준 지수(KR `KOSPI`, US `.INX` S&P 500)를 `benchmark_at_signal`·`benchmark_at_horizon`에 함께 기록해 `benchmark_return_pct`와 `excess_return_pct`를 산출합니다(추가 비용 0).
+   - `OutcomeTrackingService.SummarizeOutcomes()`에서 `strategy_version`·`horizon_unit`·`horizon_days`별 승률, 평균·중앙값 순수익률, 최대 손실(`MaxLossPct`), 평균 초과수익, 표본 수(`SampleCount`)를 집계합니다 (`S6.10`).
+3. **성과 기간 거래일 전환 + 기존 행 호환 → [동의 · 구현 및 경계 테스트 완료]**
+   - `EvaluatePendingOutcomesWithCandlesAsync`는 신호일 이후(`Date > signalTs.Date`) 실제 거래일 캔들 수가 5·20개에 도달했을 때만 평가하며 `schema_version: 2`, `horizon_unit: "trading_days"`를 기록합니다.
+   - 기존 달력일 행은 소급 수정하지 않으며, `BuildOutcomeKey(ticker, ts, horizon)`로 이미 평가된 레거시 행의 중복 재평가를 차단하고 `SummarizeOutcomes`에서 `"calendar_days"`와 `"trading_days"`를 분리 집계합니다 (`S6.6`, `S6.7`).
+4. **기간 중 고가/저가 도달 + MFE/MAE → [동의 · 일봉 한계 명시 후 구현 완료]**
+   - `DailyCandle`의 `High`/`Low`로 기간 내 `hit_target`, `hit_stop`, 종가 기준 `hit_target_close`, `hit_stop_close`, `mfe_pct`, `mae_pct`, `first_hit`(`"target"` / `"stop"` / `"same_day_both"` / `"none"`)을 기록합니다.
+   - **데이터 소스 한계 명시**: 일봉 데이터만으로는 같은 날 목표가와 손절가를 동시에 터치했을 때 장중 선후를 판별할 수 없으므로, 이 경우 임의 추정 대신 `"same_day_both"`로 정직하게 표기합니다 (`S6.8`, `S6.9`).
+5. **추천 성적과 실제 매매 성적 분리 → [동의 · 익명 키 연결 설계 적용]**
+   - `recommendations.jsonl`·`outcomes.jsonl`에는 개인 체결·수량·손익 데이터를 0% 포함하지 않으며, 공개 키인 `signal_id`(`{market}:{ticker}:{ts}`)만 기록해 향후 로컬 `_meta/stock_trade_journal.json`과 1:1 대조할 수 있도록 분리했습니다 (`S5.6`).
+6. **진입 가격 현실성 → [동의 · 세션 구분 + 익일 시가 수익률 병기 완료]**
+   - 신호 기록 시 `market_session`(`"regular"` / `"after_hours"`)을 기록하고, 성과 평가 시 `T+1` 거래일 시가(`next_open_price`) 기준 `next_open_gross_return_pct`·`next_open_net_return_pct`를 병기합니다 (`S5.6`, `S6.10`).
+7. **표본 수 없이 튜닝 금지 원칙 → [동의 · `.agents/AGENTS.md` 및 코드 상수 명문화 완료]**
+   - `.agents/AGENTS.md`에 최소 표본 수(`n ≥ 30`), `strategy_version`/`horizon_unit` 구분, 겹치는 표본 과대해석 방지를 위한 `UniqueTickers`·`UniqueSignalDays` 병기 원칙을 명문화하고 `OutcomeTrackingService.MinSampleSizeForTuning = 30` 및 `MeetsMinSampleThreshold`로 반영했습니다.
+
+#### 2) Round 2 재검토 새 지적 (A~E) 응답 및 근거
+- **A (공시 날짜 부분 파싱 실패) → [동의 · 수정 완료]**: `StockIntelligenceService.ParseDisclosures`에서 `IsRiskOrOverheatDisclosureTitle(title)`에 해당하는 위험 공시의 날짜가 파싱 실패하면 `unparsedRiskTitleCount > 0`으로 `IsSuccess = false` 보수 차단하고, 무해 공시 일부 실패는 과잉 차단하지 않도록 정밀 분기했습니다 (`S3.9`, `S3.10`).
+- **B (시장 체온 TTL 무력화 가능성) → [동의 · 수정 완료]**: 코드 대조 결과 `MarketThermometerService`가 5분 캐시 결과를 반환하는 경로가 실제로 존재함을 확인했습니다. `ApplyMarketTemperatureResult`에 `updatedAtUtc` 매개변수를 추가해 `StockAdvisorControl.Sync.cs`가 `res.UpdatedAt.ToUniversalTime()`을 전달하도록 수정하여 캐시 재적용 시에도 30분 TTL이 정확히 만료됩니다 (`S2.6`, `S2.7`).
+- **C (`StockHoldingItem` 기본값 `Is*DataValid = true`) → [반박 · 현행 유지]**: 기본값을 `false`로 변경하면 앱 시작 직후(포트폴리오 복원 ~ 첫 동기화 전) 및 구버전 DPAPI 파일 복원·레이더 단건 평가 경로에서 정상 보유·관심종목이 일제히 "데이터 미수신(관망)"으로 깜빡이거나 차단되는 UX 회귀가 발생합니다. 실제 동기화 파이프라인에서는 DTO(`Is*Success` 기본 `false`)가 항상 덮어쓰므로 런타임 안전성은 이미 확보되어 있습니다.
+- **D (`Tests/run_tests.ps1` 구버전 바이너리 & `csc.exe` 경로) → [동의 · 수정 완료]**: `vswhere.exe` 기반 `MSBuild.exe`/`csc.exe` 동적 탐색 및 `.cs` 소스 대비 `StockAdvisor.exe` 타임스탬프 검사(오래됐으면 자동 Release 빌드, `-NoBuild` 시 실패)를 적용했습니다.
+- **E (문서 주기 30분 → 10분) → [동의 · 수정 완료]**: `.agents/AGENTS.md`와 `AGENT_REVIEW.md` 모두 10분으로 동기화했습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`44 PASSED, 0 FAILED`** (기존 33건 + 신규 경계 테스트 11건 전량 통과)
+
+---
 
 ### [Muse 보완 요청] 추천 기록을 프로그램 성적표로 쓸 수 있게 다듬기 (2026-12-19)
 - **작성자**: Muse

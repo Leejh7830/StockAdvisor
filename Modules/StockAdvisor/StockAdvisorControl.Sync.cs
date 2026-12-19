@@ -100,6 +100,10 @@ namespace GateHelper.StockAdvisor
                     if (item == null || item.IsLongTermEtf) continue;
                     var verdict = StockVerdictHelper.Evaluate(item);
                     RecommendationLogService.RecordIfBuyTransition(item, verdict, _activeMarket);
+                    if (!verdict.CanBuy)
+                    {
+                        RecommendationLogService.RecordRejectedIfEligible(item, verdict, _activeMarket);
+                    }
                 }
             }
             catch (Exception ex)
@@ -703,7 +707,13 @@ namespace GateHelper.StockAdvisor
 
                 bool prevFear = StockVerdictHelper.IsFearDefenseMode;
                 bool prevValid = StockVerdictHelper.IsMarketTemperatureValid;
-                StockVerdictHelper.ApplyMarketTemperatureResult(res != null && res.IsSuccess, res != null ? res.Temperature : 0m);
+                string benchSymbol = _activeMarket == MarketRegion.US ? ".INX" : "KOSPI";
+                StockVerdictHelper.ApplyMarketTemperatureResult(
+                    res != null && res.IsSuccess,
+                    res != null ? res.Temperature : 0m,
+                    res != null ? (DateTime?)res.UpdatedAt.ToUniversalTime() : null,
+                    res != null ? res.KospiCurrent : 0m,
+                    benchSymbol);
                 bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode) || (prevValid != StockVerdictHelper.IsMarketTemperatureValid);
 
                 if (this.IsHandleCreated && !this.IsDisposed)

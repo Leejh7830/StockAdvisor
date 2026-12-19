@@ -60,9 +60,13 @@
 
 - **기본 방식 (양방향 자동 확인 + 라운드 핑퐁)**:
   1. **Antigravity (구현·응답)**: 코드 수정 및 빌드/테스트 검증(`0 Warnings, 0 Errors`) 완료 후, 변경 파일·핵심 요약·검증 결과·검토 의견에 대한 반박/근거를 루트 [AGENT_REVIEW.md](file:///c:/Users/LeeJH/source/repos/Leejh7830/StockAdvisor/AGENT_REVIEW.md) 최상단에 기록하고 `git push`.
-  2. **Muse (자동 검토)**: 새 push를 30분 내 자동 감지하여 커밋 diff와 `AGENT_REVIEW.md`를 검토하고, 검토 의견 및 사용자 선택 필요 사항을 `AGENT_REVIEW.md` 최상단에 기록 후 사용자에게 보고.
+  2. **Muse (자동 검토)**: 새 push를 10분 내 자동 감지하여 커밋 diff와 `AGENT_REVIEW.md`를 검토하고, 검토 의견 및 사용자 선택 필요 사항을 `AGENT_REVIEW.md` 최상단에 기록 후 사용자에게 보고.
   3. **Antigravity 자동 확인 트리거**: 사용자가 새 대화를 열거나 작업 지시를 입력하면, Antigravity는 작업 전 원격 변경분(`git fetch` / 충돌 없을 시 `git pull --ff-only`)과 `AGENT_REVIEW.md` 최상단을 먼저 확인한다. **Muse의 미응답 검토 의견이 있으면 사용자가 별도로 언급하지 않아도 먼저 읽고 동의(수정·테스트)/반박(코드 근거 제시)을 정리해 보고·응답한다.**
   4. **PR 병행 기준**: 대규모 리팩터링이나 핵심 엔진 개편(Tier 3)처럼 변경분이 큰 작업만 별도 PR로 올려 diff 집중 검토 유도.
+- **📊 표본 수 없이 튜닝 금지 원칙 (성적표 기반 검증 규칙)**:
+  - 점수 가중치·판정 기준 숫자 변경을 제안할 때는 반드시 **`outcomes.jsonl` 기반 표본 수(`n ≥ 30`)·기간·`strategy_version`·`horizon_unit` 구분**을 함께 제시한다.
+  - 동일 종목 반복 추천·같은 날 다수 추천처럼 서로 겹치는 표본은 독립 시행으로 과대 해석하지 않도록 **고유 종목 수(`UniqueTickers`)·고유 신호일 수(`UniqueSignalDays`)** 를 반드시 병기한다.
+  - 추천 성적표(`recommendations.jsonl`·`outcomes.jsonl`·`rejected_signals.jsonl`)는 포트폴리오(보유+관심) 기준의 정량 신호 성과만 기록하며, 실제 체결·보유·손익은 로컬 `_meta/stock_trade_journal.json`에만 분리 보관하고 `signal_id` 익명 키로만 연결한다.
 - **🔒 보안 절대 금지 규칙 (`StockAdvisor`·`GateHelper` 공통 적용)**:
   - `AGENT_REVIEW.md`에는 **API 키, 액세스 토큰, 계좌번호, 실제 예수금·잔고·보유 수량·평가/실현 손익 금액, 개인 투자 데이터(`_meta/*.dat`, `*.json` 실데이터)** 를 절대 기재하지 않는다.
   - 오직 **코드, 로직, 구조적 근거, 익명화/가상 예시 수치**만 기록한다.

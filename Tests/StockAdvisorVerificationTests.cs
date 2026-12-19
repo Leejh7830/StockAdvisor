@@ -148,6 +148,16 @@ class StockAdvisorVerificationTests
             AssertTrue(StockVerdictHelper.IsMarketTemperatureValid && StockVerdictHelper.Evaluate(healthyItem).CanBuy,
                 "S2.5 Market temperature recovery -> CanBuy=true restored");
 
+            // [Muse B] 캐시된 오래된 결과(UpdatedAt 35분 전)를 재적용해도 TTL이 만료 상태로 유지되어야 함
+            StockVerdictHelper.ApplyMarketTemperatureResult(true, 36.5m, fakeUtcNow.AddMinutes(-35), 2600m, "KOSPI");
+            AssertTrue(!StockVerdictHelper.IsMarketTemperatureValid && !StockVerdictHelper.Evaluate(healthyItem).CanBuy,
+                "S2.6 Cached stale UpdatedAt (>30min old) re-applied -> TTL stays expired (CanBuy=false)");
+
+            // 정상 최신 수신 복구 (벤치마크 포함)
+            StockVerdictHelper.ApplyMarketTemperatureResult(true, 36.5m, fakeUtcNow, 2650.5m, "KOSPI");
+            AssertTrue(StockVerdictHelper.IsMarketTemperatureValid && StockVerdictHelper.CurrentBenchmarkPrice == 2650.5m,
+                "S2.7 Fresh UpdatedAt with benchmark -> valid & benchmark stored");
+
             // ============================================================
             // [Suite 3] 공시 날짜 필터 + 빈 배열 vs 파싱 실패 구분
             // ============================================================
@@ -201,6 +211,22 @@ class StockAdvisorVerificationTests
             AssertTrue(StockIntelligenceService.ParseDisclosures(recentOverheatArr, refNow).HasOverheatWarning,
                 "S3.8 Recent overheat warning (<=30d) applied");
 
+            // [Muse A] 정상 공시 날짜는 파싱됐으나 지뢰 키워드 공시의 날짜가 파싱 실패한 경우 -> 보수적으로 IsSuccess=false
+            var partialRiskFailArr = JArray.Parse(@"[
+                { ""title"": ""임원 주요주주 특정증권등 소유상황보고서"", ""datetime"": ""2026-12-10T09:00:00"", ""author"": ""DART"" },
+                { ""title"": ""유상증자 결정"", ""datetime"": ""BROKEN_DATE"", ""author"": ""DART"" }
+            ]");
+            AssertTrue(!StockIntelligenceService.ParseDisclosures(partialRiskFailArr, refNow).IsSuccess,
+                "S3.9 Partial date parse failure on risk/landmine title -> IsSuccess=false (fail closed)");
+
+            // [Muse A] 정상 공시 날짜는 파싱됐고, 무해 공시 1건만 날짜 파싱 실패 -> 과잉 차단 없이 IsSuccess=true
+            var partialHarmlessFailArr = JArray.Parse(@"[
+                { ""title"": ""현금 배당 결정"", ""datetime"": ""2026-12-10T09:00:00"", ""author"": ""DART"" },
+                { ""title"": ""기업설명회(IR) 개최"", ""datetime"": ""BROKEN_DATE"", ""author"": ""DART"" }
+            ]");
+            AssertTrue(StockIntelligenceService.ParseDisclosures(partialHarmlessFailArr, refNow).IsSuccess,
+                "S3.10 Partial date parse failure on harmless title -> IsSuccess=true (no over-blocking)");
+
             // ============================================================
             // [Suite 4] Gemini 뉴스 점수 근거화 (자료 없음 시 강제 차단)
             // ============================================================
@@ -232,10 +258,12 @@ class StockAdvisorVerificationTests
             // [Suite 5] recommendations.jsonl 기록 · 중복 차단 · 재진입
             // ============================================================
             string tempRec = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rec_" + Guid.NewGuid().ToString("N") + ".jsonl");
+            string tempRej = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rej_" + Guid.NewGuid().ToString("N") + ".jsonl");
             string tempOut = Path.Combine(Path.GetTempPath(), "stockadvisor_test_out_" + Guid.NewGuid().ToString("N") + ".jsonl");
             try
             {
                 RecommendationLogService.LogFilePathOverride = tempRec;
+                RecommendationLogService.RejectedLogFilePathOverride = tempRej;
                 RecommendationLogService.ResetStateForTesting();
 
                 var buyVerdict = StockVerdictHelper.Evaluate(healthyItem);
@@ -253,15 +281,44 @@ class StockAdvisorVerificationTests
                            recObj["data_ok"]?["supply_ok"]?.Value<bool>() == true,
                     "S5.4 Required schema fields (scores, indicators, data_ok) present");
 
+                AssertTrue(recObj["schema_version"]?.Value<int>() == 2 &&
+                           !string.IsNullOrEmpty(recObj["signal_id"]?.ToString()) &&
+                           recObj["source"]?.ToString() == "portfolio" &&
+                           recObj["decision"]?.ToString() == "buy" &&
+                           recObj["benchmark_symbol"]?.ToString() == "KOSPI" &&
+                           recObj["benchmark_at_signal"]?.Value<decimal>() == 2650.5m &&
+                           (recObj["market_session"]?.ToString() == "regular" || recObj["market_session"]?.ToString() == "after_hours") &&
+                           recObj["horizon_unit"]?.ToString() == "trading_days",
+                    "S5.6 Enriched v2 schema fields (signal_id, source, decision, benchmark, market_session, horizon_unit) present");
+
                 healthyItem.Rsi = 75.0m;
-                RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                var overheatVerdict = StockVerdictHelper.Evaluate(healthyItem);
+                RecommendationLogService.RecordIfBuyTransition(healthyItem, overheatVerdict, MarketRegion.KR);
+
+                // [Scorecard 1] 탈락·차단 종목 별도 기록(rejected_signals.jsonl) 및 1일·1사유 중복 억제 검증
+                bool rej1 = RecommendationLogService.RecordRejectedIfEligible(healthyItem, overheatVerdict, MarketRegion.KR);
+                bool rej1Dup = RecommendationLogService.RecordRejectedIfEligible(healthyItem, overheatVerdict, MarketRegion.KR);
+                var nearMissItem = CreateHealthyBuyCandidate();
+                nearMissItem.StockCode = "000660";
+                nearMissItem.FinalScore = 5;
+                bool rej2 = RecommendationLogService.RecordRejectedIfEligible(nearMissItem, StockVerdictHelper.Evaluate(nearMissItem), MarketRegion.KR);
+                var lowScoreItem = CreateHealthyBuyCandidate();
+                lowScoreItem.StockCode = "035420";
+                lowScoreItem.FinalScore = 3;
+                bool rej3Ignored = RecommendationLogService.RecordRejectedIfEligible(lowScoreItem, StockVerdictHelper.Evaluate(lowScoreItem), MarketRegion.KR);
+                var rejLines = File.Exists(tempRej) ? File.ReadAllLines(tempRej).Select(ParseJsonRawDates).ToList() : new List<JObject>();
+                AssertTrue(rej1 && !rej1Dup && rej2 && !rej3Ignored && rejLines.Count == 2 &&
+                           rejLines[0]["decision"]?.ToString() == "guard_blocked" &&
+                           rejLines[1]["decision"]?.ToString() == "near_miss",
+                    "S5.7 Rejected signals separated (guard_blocked & near_miss), 1/day deduped, score<=4 ignored");
+
                 healthyItem.Rsi = 45.0m;
                 AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
                            File.ReadAllLines(tempRec).Length == 2,
                     "S5.5 Re-entry after non-buy transition records 2nd line");
 
                 // ============================================================
-                // [Suite 6] outcomes.jsonl 5d/20d 성과 추적 · 비용 구분 · ticker+ts 연결
+                // [Suite 6] outcomes.jsonl 5d/20d 성과 추적 · 거래일 · 고가/저가 MFE/MAE · 초과수익
                 // ============================================================
                 string krTs = "2026-11-01T10:00:00+09:00";
                 string usTs = "2026-11-01T10:00:00-05:00";
@@ -303,14 +360,120 @@ class StockAdvisorVerificationTests
                     new DateTimeOffset(2026, 11, 25, 12, 0, 0, TimeSpan.FromHours(9)), mockResolver).GetAwaiter().GetResult();
                 AssertTrue(addedDay24 == 2 && File.ReadAllLines(tempOut).Length == 4,
                     "S6.5 Day 24 records 20d outcomes (total 4 rows)");
+
+                // [Scorecard 2, 3, 4, 6, 7] 거래일 기준 · 고가/저가 MFE/MAE · same_day_both · 익일시가 · 초과수익 · 레거시 호환 경계 테스트
+                string tempRecV2 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_recv2_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                string tempOutV2 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_outv2_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                try
+                {
+                    string sigTs1 = "2026-11-02T14:00:00+09:00"; // 월요일
+                    string sigTs2 = "2026-11-02T15:00:00+09:00"; // same_day_both 테스트 종목
+                    File.WriteAllLines(tempRecV2, new[]
+                    {
+                        @"{""schema_version"":2,""signal_id"":""KR:5930:" + sigTs1 + @""",""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""name"":""삼성전자"",""market"":""KR"",""market_session"":""regular"",""action"":""매수추천(눌림목)"",""price_at_signal"":100000,""benchmark_symbol"":""KOSPI"",""benchmark_at_signal"":2500.0,""stop_loss"":95000,""target"":110000,""strategy_version"":""v2test""}",
+                        @"{""schema_version"":2,""signal_id"":""KR:660:" + sigTs2 + @""",""ts"":""" + sigTs2 + @""",""ticker"":""000660"",""name"":""SK하이닉스"",""market"":""KR"",""market_session"":""regular"",""action"":""매수추천(눌림목)"",""price_at_signal"":200000,""benchmark_symbol"":""KOSPI"",""benchmark_at_signal"":2500.0,""stop_loss"":190000,""target"":210000,""strategy_version"":""v2test""}"
+                    });
+
+                    // 20거래일치 캔들 생성 (11/03 화 ~ 11/30 월, 주말 제외)
+                    var tradingDates = new List<DateTime>();
+                    for (DateTime d = new DateTime(2026, 11, 3); tradingDates.Count < 20; d = d.AddDays(1))
+                    {
+                        if (d.DayOfWeek != DayOfWeek.Saturday && d.DayOfWeek != DayOfWeek.Sunday)
+                            tradingDates.Add(d);
+                    }
+
+                    var c5930 = new List<DailyCandle>();
+                    var c0660 = new List<DailyCandle>();
+                    var cBench = new List<DailyCandle> { new DailyCandle { Date = new DateTime(2026, 11, 2), Open = 2500m, High = 2500m, Low = 2500m, Close = 2500m } };
+
+                    for (int idx = 0; idx < tradingDates.Count; idx++)
+                    {
+                        DateTime dt = tradingDates[idx];
+                        // 005930: T+1 시가 102000, T+2 장중 고가 112000(목표가 110000 터치 후 종가 106000 복귀), T+3 저가 97000(손절 95000 미도달), T+5 종가 105000
+                        decimal o1 = idx == 0 ? 102000m : 104000m;
+                        decimal h1 = idx == 1 ? 112000m : 107000m;
+                        decimal l1 = idx == 2 ? 97000m : 101000m;
+                        decimal cl1 = idx == 4 ? 105000m : (idx == 19 ? 108000m : 104000m);
+                        c5930.Add(new DailyCandle { Date = dt, Open = o1, High = h1, Low = l1, Close = cl1 });
+
+                        // 000660: T+1 같은 날 고가 212000(목표가 터치) & 저가 188000(손절가 터치) 동시 발생 -> same_day_both
+                        decimal h2 = idx == 0 ? 212000m : 202000m;
+                        decimal l2 = idx == 0 ? 188000m : 196000m;
+                        c0660.Add(new DailyCandle { Date = dt, Open = 200000m, High = h2, Low = l2, Close = 198000m });
+
+                        // KOSPI: T+5 종가 2550 (+2.0%), T+20 종가 2600 (+4.0%)
+                        decimal bc = idx == 4 ? 2550m : (idx == 19 ? 2600m : 2520m);
+                        cBench.Add(new DailyCandle { Date = dt, Open = bc, High = bc, Low = bc, Close = bc });
+                    }
+
+                    Func<string, Task<List<DailyCandle>>> mockCandles = tk => Task.FromResult(tk == "005930" ? c5930 : c0660);
+                    Func<string, Task<List<DailyCandle>>> mockBench = sym => Task.FromResult(cBench);
+
+                    OutcomeTrackingService.RecommendationsPathOverride = tempRecV2;
+                    OutcomeTrackingService.OutcomesPathOverride = tempOutV2;
+
+                    // [S6.6] 달력일 6일(11/08 일요일)이지만 거래일은 4일(화·수·목·금)뿐 -> 5거래일 미도달로 0건!
+                    int before5td = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                        new DateTimeOffset(2026, 11, 8, 12, 0, 0, TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                    AssertTrue(before5td == 0, "S6.6 6 calendar days with only 4 trading days -> 0 outcomes (strict trading-day horizon)");
+
+                    // [S6.7] 기존 레거시 행(horizon_unit 없음, 005930 5일)이 이미 존재할 때 중복 평가되지 않고 000660 5일만 추가됨
+                    File.WriteAllText(tempOutV2, @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""horizon_days"":5,""net_return_pct"":4.00,""strategy_version"":""v2test""}" + Environment.NewLine);
+                    int on5td = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                        new DateTimeOffset(tradingDates[4], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                    AssertTrue(on5td == 1 && File.ReadAllLines(tempOutV2).Length == 2,
+                        "S6.7 Legacy row for (005930, 5) preserved without duplication; new row added for 000660 only");
+
+                    // 005930도 새 거래일 행으로 검증하기 위해 tempOutV2 초기화 후 5거래일·20거래일 전체 실행
+                    File.Delete(tempOutV2);
+                    int allV2 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                        new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                    var v2Rows = File.ReadAllLines(tempOutV2).Select(ParseJsonRawDates).ToList();
+                    var r5930_5 = v2Rows.First(x => x["ticker"]?.ToString() == "005930" && x["horizon_days"]?.Value<int>() == 5);
+                    var r0660_5 = v2Rows.First(x => x["ticker"]?.ToString() == "000660" && x["horizon_days"]?.Value<int>() == 5);
+
+                    // [S6.8] 고가/저가 도달 + 종가 미도달 구분 + first_hit="target" + MFE(+12.0%) / MAE(-3.0%)
+                    AssertTrue(allV2 == 4 &&
+                               r5930_5["horizon_unit"]?.ToString() == "trading_days" &&
+                               r5930_5["hit_target"]?.Value<bool>() == true &&
+                               r5930_5["hit_target_close"]?.Value<bool>() == false &&
+                               r5930_5["hit_stop"]?.Value<bool>() == false &&
+                               r5930_5["first_hit"]?.ToString() == "target" &&
+                               r5930_5["mfe_pct"]?.Value<decimal>() == 12.00m &&
+                               r5930_5["mae_pct"]?.Value<decimal>() == -3.00m,
+                        "S6.8 Period High/Low hit, close-vs-intraday distinction, first_hit='target', MFE +12% / MAE -3%");
+
+                    // [S6.9] 같은 날 목표가+손절가 동시 터치 -> first_hit="same_day_both"
+                    AssertTrue(r0660_5["hit_target"]?.Value<bool>() == true &&
+                               r0660_5["hit_stop"]?.Value<bool>() == true &&
+                               r0660_5["first_hit"]?.ToString() == "same_day_both",
+                        "S6.9 Same-day target+stop touch flagged honestly as first_hit='same_day_both'");
+
+                    // [S6.10] 익일 시가 진입 수익률(102000->105000 = +2.94% - 0.31% = +2.63%), 지수 초과수익(+4.69% - 2.00% = +2.69%), 요약 표본규칙(n<30)
+                    var summaries = OutcomeTrackingService.SummarizeOutcomes(tempOutV2);
+                    var sum5 = summaries.FirstOrDefault(s => s.HorizonDays == 5 && s.HorizonUnit == "trading_days");
+                    AssertTrue(r5930_5["next_open_price"]?.Value<decimal>() == 102000m &&
+                               r5930_5["next_open_net_return_pct"]?.Value<decimal>() == 2.63m &&
+                               r5930_5["benchmark_return_pct"]?.Value<decimal>() == 2.00m &&
+                               r5930_5["excess_return_pct"]?.Value<decimal>() == 2.69m &&
+                               sum5 != null && sum5.SampleCount == 2 && !sum5.MeetsMinSampleThreshold,
+                        "S6.10 Next-open return, benchmark excess return (+2.69%), and SummarizeOutcomes min-sample guard verified");
+                }
+                finally
+                {
+                    if (File.Exists(tempRecV2)) File.Delete(tempRecV2);
+                    if (File.Exists(tempOutV2)) File.Delete(tempOutV2);
+                }
             }
             finally
             {
                 RecommendationLogService.LogFilePathOverride = null;
+                RecommendationLogService.RejectedLogFilePathOverride = null;
                 RecommendationLogService.ResetStateForTesting();
                 OutcomeTrackingService.RecommendationsPathOverride = null;
                 OutcomeTrackingService.OutcomesPathOverride = null;
                 if (File.Exists(tempRec)) File.Delete(tempRec);
+                if (File.Exists(tempRej)) File.Delete(tempRej);
                 if (File.Exists(tempOut)) File.Delete(tempOut);
             }
         }

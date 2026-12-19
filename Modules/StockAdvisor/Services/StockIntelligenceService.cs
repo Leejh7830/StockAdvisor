@@ -613,6 +613,7 @@ namespace GateHelper.StockAdvisor.Services
             int checkCount = Math.Min(20, arr.Count);
             int nonEmptyTitleCount = 0;
             int parsedDateCount = 0;
+            int unparsedRiskTitleCount = 0;
             for (int i = 0; i < checkCount; i++)
             {
                 var entry = arr[i];
@@ -621,7 +622,15 @@ namespace GateHelper.StockAdvisor.Services
                 nonEmptyTitleCount++;
 
                 // 날짜 파싱: 날짜가 확인되지 않거나 기준 기간을 초과한 오래된 공시는 자동 제외
-                if (!TryParseDisclosureDate(entry, out DateTime discDate)) continue;
+                // 단, 지뢰/과열 위험 키워드가 포함된 공시의 날짜 파싱이 실패하면 지뢰 누락을 막기 위해 실패 카운트 기록
+                if (!TryParseDisclosureDate(entry, out DateTime discDate))
+                {
+                    if (IsRiskOrOverheatDisclosureTitle(title))
+                    {
+                        unparsedRiskTitleCount++;
+                    }
+                    continue;
+                }
                 parsedDateCount++;
                 double ageDays = (referenceNow.Date - discDate.Date).TotalDays;
                 if (ageDays < -1.0) ageDays = 0.0; // 시간대 차이로 인한 미래 1일 보정
@@ -705,11 +714,29 @@ namespace GateHelper.StockAdvisor.Services
                 }
             }
 
-            // 공시 항목이 존재하는데 단 1건도 날짜를 파싱하지 못한 경우(API 스키마 변경/오류)에는
-            // "안전"으로 오판하지 않도록 조회 실패(IsSuccess = false)로 보수 처리.
-            // 반대로 빈 배열(arr.Count == 0, 공시 자체가 없는 신규/소형주)은 정상 조회("공시 없음", IsSuccess = true)로 구분.
-            res.IsSuccess = (nonEmptyTitleCount == 0 || parsedDateCount > 0);
+            // 1) 지뢰/과열 키워드가 포함된 공시의 날짜를 파싱하지 못한 경우 -> 지뢰 누락 방지를 위해 보수적으로 조회 실패 처리
+            // 2) 공시 항목이 존재하는데 단 1건도 날짜를 파싱하지 못한 경우(API 스키마 변경/오류) -> 조회 실패 처리
+            // 3) 반대로 빈 배열(arr.Count == 0, 공시 자체가 없는 신규/소형주)은 정상 조회("공시 없음", IsSuccess = true)로 구분
+            res.IsSuccess = (unparsedRiskTitleCount == 0) && (nonEmptyTitleCount == 0 || parsedDateCount > 0);
             return res;
+        }
+
+        private static bool IsRiskOrOverheatDisclosureTitle(string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return false;
+            bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") ||
+                                         title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
+            if (isResolvedOrCancelled) return false;
+
+            if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열")) return true;
+            if ((title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행")) &&
+                !title.Contains("취득") && !title.Contains("소각") && !title.Contains("상환") &&
+                (title.Contains("발행") || title.Contains("결정"))) return true;
+            if (title.Contains("유상증자 결정") || title.Contains("유상증자결정")) return true;
+            if (title.Contains("감사의견") && (title.Contains("거절") || title.Contains("한정") || title.Contains("부적정"))) return true;
+            if ((title.Contains("관리종목") || title.Contains("상장폐지") || title.Contains("거래정지")) && !title.Contains("예고")) return true;
+            if (title.Contains("횡령") || title.Contains("배임")) return true;
+            return false;
         }
 
         private static async Task<DisclosureResult> FetchDisclosureAsync(string stockCode)
