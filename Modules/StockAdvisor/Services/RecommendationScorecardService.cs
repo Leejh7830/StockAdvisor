@@ -91,6 +91,14 @@ namespace GateHelper.StockAdvisor.Services
         public string GuardsText { get; set; } = string.Empty;
     }
 
+    public class SampleReadinessResult
+    {
+        public bool IsReady { get; set; }
+        public string EvaluatedVersion { get; set; } = string.Empty;
+        public int Samples5d { get; set; }
+        public int Samples20d { get; set; }
+    }
+
     public class ScorecardLoadResult
     {
         public List<ScorecardRow> Recommendations { get; set; } = new List<ScorecardRow>();
@@ -289,6 +297,56 @@ namespace GateHelper.StockAdvisor.Services
             result.Summaries = OutcomeTrackingService.SummarizeOutcomes(outPath, recentDays, marketFilter, asOfDate);
             result.SkippedMalformedLines = malformed;
             return result;
+        }
+
+        /// <summary>
+        /// [Muse U] 동일 strategy_version 내에서 거래일 5일·20일 표본이 모두 최소 기준(30건) 이상인지 판정합니다.
+        /// (서로 다른 버전의 5일·20일 최대값을 섞어 충족으로 오판하지 않도록 버전별 독립 판정)
+        /// </summary>
+        public static SampleReadinessResult EvaluateSampleReadiness(List<OutcomeGroupSummary> summaries)
+        {
+            var res = new SampleReadinessResult();
+            if (summaries == null || summaries.Count == 0) return res;
+
+            int minRequired = OutcomeTrackingService.MinSampleSizeForTuning;
+            var tradingGroups = summaries
+                .Where(s => string.Equals(s.HorizonUnit, "trading_days", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(s => s.StrategyVersion ?? "unknown")
+                .Select(g => new
+                {
+                    Version = g.Key,
+                    N5 = g.Where(x => x.HorizonDays == 5).Select(x => x.SampleCount).DefaultIfEmpty(0).Max(),
+                    N20 = g.Where(x => x.HorizonDays == 20).Select(x => x.SampleCount).DefaultIfEmpty(0).Max()
+                })
+                .ToList();
+
+            if (tradingGroups.Count == 0) return res;
+
+            var ready = tradingGroups
+                .Where(x => x.N5 >= minRequired && x.N20 >= minRequired)
+                .OrderByDescending(x => Math.Min(x.N5, x.N20))
+                .ThenByDescending(x => x.N5 + x.N20)
+                .FirstOrDefault();
+
+            if (ready != null)
+            {
+                res.IsReady = true;
+                res.EvaluatedVersion = ready.Version;
+                res.Samples5d = ready.N5;
+                res.Samples20d = ready.N20;
+                return res;
+            }
+
+            var best = tradingGroups
+                .OrderByDescending(x => Math.Min(x.N5, x.N20))
+                .ThenByDescending(x => x.N5 + x.N20)
+                .First();
+
+            res.IsReady = false;
+            res.EvaluatedVersion = best.Version;
+            res.Samples5d = best.N5;
+            res.Samples20d = best.N20;
+            return res;
         }
 
         private static ScorecardOutcomeCell BuildOutcomeCell(Dictionary<string, JObject> map, string ticker, string ts, int horizon, ref int malformedCount)

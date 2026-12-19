@@ -162,7 +162,7 @@ namespace GateHelper.StockAdvisor.Services
                 if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
                 if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs)) continue;
 
-                decimal entryPrice = rec["price_at_signal"]?.Value<decimal>() ?? 0m;
+                decimal entryPrice = TryGetDecimal(rec["price_at_signal"]);
                 if (entryPrice <= 0m) continue;
 
                 string name = rec["name"]?.ToString() ?? string.Empty;
@@ -170,8 +170,8 @@ namespace GateHelper.StockAdvisor.Services
                 string action = rec["action"]?.ToString() ?? string.Empty;
                 string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
                 string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
-                decimal targetPrice = rec["target"]?.Value<decimal>() ?? 0m;
-                decimal stopPrice = rec["stop_loss"]?.Value<decimal>() ?? 0m;
+                decimal targetPrice = TryGetDecimal(rec["target"]);
+                decimal stopPrice = TryGetDecimal(rec["stop_loss"]);
 
                 foreach (int horizon in DefaultHorizons)
                 {
@@ -257,7 +257,7 @@ namespace GateHelper.StockAdvisor.Services
                 if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
                 if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs)) continue;
 
-                decimal entryPrice = rec["price_at_signal"]?.Value<decimal>() ?? 0m;
+                decimal entryPrice = TryGetDecimal(rec["price_at_signal"]);
                 if (entryPrice <= 0m) continue;
 
                 string name = rec["name"]?.ToString() ?? string.Empty;
@@ -270,8 +270,8 @@ namespace GateHelper.StockAdvisor.Services
                 decimal? benchAtSignal = rec["benchmark_at_signal"]?.Type == JTokenType.Float || rec["benchmark_at_signal"]?.Type == JTokenType.Integer
                     ? rec["benchmark_at_signal"].Value<decimal>()
                     : (decimal?)null;
-                decimal targetPrice = rec["target"]?.Value<decimal>() ?? 0m;
-                decimal stopPrice = rec["stop_loss"]?.Value<decimal>() ?? 0m;
+                decimal targetPrice = TryGetDecimal(rec["target"]);
+                decimal stopPrice = TryGetDecimal(rec["stop_loss"]);
 
                 // 미평가 horizon이 하나라도 있는지 먼저 체크 (불필요한 API 호출 방지)
                 bool anyPending = false;
@@ -657,28 +657,46 @@ namespace GateHelper.StockAdvisor.Services
             return $"{ticker.Trim().ToUpperInvariant()}|{ts.Trim()}|{horizonDays}";
         }
 
+        private static decimal TryGetDecimal(JToken token)
+        {
+            if (token == null) return 0m;
+            if (token.Type == JTokenType.Float || token.Type == JTokenType.Integer)
+            {
+                try { return token.Value<decimal>(); }
+                catch { return 0m; }
+            }
+            return 0m;
+        }
+
         private static HashSet<string> LoadExistingOutcomeKeys(string outPath)
         {
             var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             if (!File.Exists(outPath)) return keys;
 
-            try
+            string[] lines;
+            try { lines = File.ReadAllLines(outPath, Encoding.UTF8); }
+            catch { return keys; }
+
+            // [Muse V] 줄 단위 try/catch 격리: 깨진 줄 1건이 뒤따르는 정상 기존 키 로드를 중단시켜 중복 평가를 유발하지 않도록 방어
+            foreach (string line in lines)
             {
-                foreach (string line in File.ReadAllLines(outPath, Encoding.UTF8))
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var obj = ParseJsonRawDates(line);
+                if (obj == null) continue;
+                try
                 {
-                    if (string.IsNullOrWhiteSpace(line)) continue;
-                    var obj = ParseJsonRawDates(line);
-                    if (obj == null) continue;
                     string ticker = obj["ticker"]?.ToString();
                     string ts = obj["ts"]?.ToString();
-                    int horizon = obj["horizon_days"]?.Value<int>() ?? 0;
+                    var hTok = obj["horizon_days"];
+                    if (hTok == null || hTok.Type != JTokenType.Integer) continue;
+                    int horizon = hTok.Value<int>();
                     if (!string.IsNullOrWhiteSpace(ticker) && !string.IsNullOrWhiteSpace(ts) && horizon > 0)
                     {
                         keys.Add(BuildOutcomeKey(ticker, ts, horizon));
                     }
                 }
+                catch { }
             }
-            catch { }
 
             return keys;
         }

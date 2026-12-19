@@ -589,6 +589,23 @@ class StockAdvisorVerificationTests
                         AssertTrue(partialCount == 2 && p5 != null && p5["net_return_pct"] != null &&
                                    p20 != null && p20["status"]?.ToString() == "unverifiable_window_expired",
                             "S6.14 Muse S: Stale partial-candle (>90d old, >30d since last candle) evaluates 5d and expires only missing 20d");
+
+                        // [Muse V] 1) outcomes.jsonl 첫 줄에 깨진 horizon_days="BAD"가 있어도 뒤따르는 정상 기존 키를 계속 읽어 중복 평가 차단
+                        //          2) recommendations.jsonl에 price_at_signal="BAD" 줄이 있어도 뒤따르는 정상 추천 줄 평가를 중단하지 않음
+                        File.WriteAllLines(tempRecStale, new[]
+                        {
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""BAD01"",""name"":""깨진추천"",""market"":""KR"",""price_at_signal"":""NOT_NUM""}",
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""name"":""삼성전자"",""market"":""KR"",""price_at_signal"":100000,""stop_loss"":95000,""target"":110000,""strategy_version"":""v2test""}"
+                        });
+                        File.WriteAllLines(tempOutStale, new[]
+                        {
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""horizon_days"":""BAD_INT"",""net_return_pct"":1.0}",
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""horizon_days"":5,""net_return_pct"":4.69}"
+                        });
+                        int vCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        AssertTrue(vCount == 1 && File.ReadAllLines(tempOutStale).Length == 3,
+                            "S6.15 Muse V: Broken horizon_days in outcomes & string price_at_signal in recs isolated per line (no dup 5d, 20d evaluated)");
                     }
                     finally
                     {
@@ -666,6 +683,25 @@ class StockAdvisorVerificationTests
                         var nvdaRow = rRes.Recommendations.FirstOrDefault(x => x.Ticker == "NVDA");
                         AssertTrue(rRes.Recommendations.Count == 2 && nvdaRow != null && nvdaRow.Horizon5.IsEvaluated && !nvdaRow.Horizon5.HitTarget,
                             "S7.6 Muse R: String horizon_days & non-bool hit_target isolated safely without crashing SummarizeOutcomes or dropping recommendation row");
+
+                        // [Muse U] 서로 다른 버전(v1은 5일 35건, v2는 20일 35건)이 합쳐져도 동일 버전 기준 미충족(IsReady=false);
+                        //          동일 버전(v2)에서 5일·20일 모두 30건 이상일 때만 IsReady=true & EvaluatedVersion="v2"
+                        var crossVer = new List<OutcomeGroupSummary>
+                        {
+                            new OutcomeGroupSummary { StrategyVersion = "v1", HorizonUnit = "trading_days", HorizonDays = 5, SampleCount = 35 },
+                            new OutcomeGroupSummary { StrategyVersion = "v1", HorizonUnit = "trading_days", HorizonDays = 20, SampleCount = 5 },
+                            new OutcomeGroupSummary { StrategyVersion = "v2", HorizonUnit = "trading_days", HorizonDays = 5, SampleCount = 10 },
+                            new OutcomeGroupSummary { StrategyVersion = "v2", HorizonUnit = "trading_days", HorizonDays = 20, SampleCount = 35 }
+                        };
+                        var sameVerReady = new List<OutcomeGroupSummary>
+                        {
+                            new OutcomeGroupSummary { StrategyVersion = "v2", HorizonUnit = "trading_days", HorizonDays = 5, SampleCount = 32 },
+                            new OutcomeGroupSummary { StrategyVersion = "v2", HorizonUnit = "trading_days", HorizonDays = 20, SampleCount = 30 }
+                        };
+                        var rCross = RecommendationScorecardService.EvaluateSampleReadiness(crossVer);
+                        var rSame = RecommendationScorecardService.EvaluateSampleReadiness(sameVerReady);
+                        AssertTrue(!rCross.IsReady && rSame.IsReady && rSame.EvaluatedVersion == "v2" && rSame.Samples5d == 32 && rSame.Samples20d == 30,
+                            "S7.7 Muse U: Cross-version 5d/20d mix NOT ready; same-version 5d>=30 & 20d>=30 -> ready with version tag");
                     }
                     finally
                     {

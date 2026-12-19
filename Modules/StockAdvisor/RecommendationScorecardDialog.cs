@@ -296,10 +296,8 @@ namespace GateHelper.StockAdvisor
             _lblSummary5d.Text = FormatSummaryGroups($"5거래일({filterTag})", list5);
             _lblSummary20d.Text = FormatSummaryGroups($"20거래일({filterTag})", list20);
 
-            int maxSamples5 = list5.Where(x => x.HorizonUnit == "trading_days").Select(x => x.SampleCount).DefaultIfEmpty(0).Max();
-            int maxSamples20 = list20.Where(x => x.HorizonUnit == "trading_days").Select(x => x.SampleCount).DefaultIfEmpty(0).Max();
+            var readiness = RecommendationScorecardService.EvaluateSampleReadiness(data.Summaries);
             int minRequired = OutcomeTrackingService.MinSampleSizeForTuning;
-            bool bothMet = maxSamples5 >= minRequired && maxSamples20 >= minRequired;
             string malformedNote = data.SkippedMalformedLines > 0 ? $" | 깨진 줄 {data.SkippedMalformedLines}건 건너뜀" : string.Empty;
 
             if (data.HasReadError)
@@ -312,14 +310,15 @@ namespace GateHelper.StockAdvisor
                 _lblSampleWarning.Text = $"ℹ️ [{filterTag}] 평가 완료 표본 없음 (추천 후 5·20거래일 경과 시 자동 누적){malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(170, 195, 220);
             }
-            else if (!bothMet)
+            else if (!readiness.IsReady)
             {
-                _lblSampleWarning.Text = $"⚠️ 표본 부족 (거래일 기준 5일 n={maxSamples5} / 20일 n={maxSamples20} · 최소 {minRequired}건 필요) — 해석 주의 · 기준/가중치 조정 보류 권장{malformedNote}";
+                string verLabel = string.IsNullOrEmpty(readiness.EvaluatedVersion) ? "거래일 기준" : $"버전 {readiness.EvaluatedVersion}";
+                _lblSampleWarning.Text = $"⚠️ 표본 부족 ({verLabel} · 5일 n={readiness.Samples5d} / 20일 n={readiness.Samples20d} · 동일 버전 각 {minRequired}건 필요) — 해석 주의 · 기준 조정 보류 권장{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(255, 200, 85);
             }
             else
             {
-                _lblSampleWarning.Text = $"✅ 5일(n={maxSamples5})·20일(n={maxSamples20}) 거래일 최소 표본 기준 충족 (≥{minRequired}) — 버전별·고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
+                _lblSampleWarning.Text = $"✅ [버전 {readiness.EvaluatedVersion}] 5일(n={readiness.Samples5d})·20일(n={readiness.Samples20d}) 거래일 최소 표본 기준 충족 (≥{minRequired}) — 고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(95, 235, 155);
             }
         }

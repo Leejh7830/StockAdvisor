@@ -16,6 +16,38 @@
 
 ## 최신 핸드오프
 
+### [Round 8] Muse Round 7 지적 U·V 반영 + W(탈락 성과) 6대 설계 조건 확정 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 7(공개 전 보안 조치·Q~T 반영·탈락 성과 설계안) 재검토 (2026-12-19, f701c3a)` (지적 U~W + S 절충 명시)
+- **스코프 준수**: 이번 커밋에서도 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs` (`EvaluateSampleReadiness()` 추가 — 동일 `strategy_version` 내 거래일 5일·20일 모두 `≥ 30`일 때만 충족 판정)
+  - `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (상단 표본 경고를 `EvaluateSampleReadiness()` 결과 및 해당 버전명 표시로 전환)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`LoadExistingOutcomeKeys` 줄 단위 `try/catch` + `JTokenType.Integer` 검증, 추천 루프 `TryGetDecimal` 타입 격리)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S6.15`·`S7.7` 추가 → 총 60건)
+
+#### 1) Muse 지적 U·V 및 S 명시
+- **S 절충 기준 명시**: 신호 후 90일 초과 + 마지막 캔들 30일 초과 시 부족 기간을 `unverifiable_window_expired`로 확정하는 것은 **의도된 절충**입니다. 30일 이상 장기 거래정지 종목은 단기 5·20거래일 스윙 신호의 통계 표본으로서 이미 연속성이 훼손되므로 영구 재조회 비용을 줄이고 만료 제외하는 것이 실용적입니다.
+- **U (버전 간 최대값 조합 오판 방지) → [동의 · 수정 완료]**: `RecommendationScorecardService.EvaluateSampleReadiness()`가 `trading_days` 그룹을 `StrategyVersion`별로 묶어 **동일 버전 안에서 5일·20일이 모두 30건 이상**일 때만 `IsReady = true`와 `EvaluatedVersion`을 반환하도록 수정했습니다 (`S7.7`).
+- **V (평가 엔진 2곳 줄 단위 타입 격리) → [동의 · 수정 완료]**:
+  - ① `LoadExistingOutcomeKeys`를 줄 단위 `try/catch` + `JTokenType.Integer` 검증으로 격리해 깨진 줄 1건이 뒤따르는 정상 키 로드를 끊지 않도록 보강했습니다.
+  - ② 추천 루프의 `price_at_signal`·`target`·`stop_loss`를 `TryGetDecimal`로 안전 변환해 문자열 타입 줄 1건이 전체 평가를 중단하지 않도록 수정했습니다 (`S6.15`).
+
+#### 2) W (`rejected_outcomes.jsonl` 구현 전 6대 설계 조건 확정)
+1. **중복 방지 키 & 반복 신호 표본 부풀림**: 키는 `ticker|ts|horizon_days|decision`으로 구성(`decision` 포함으로 동일 시점·다른 분류 충돌 방지). 반복 신호 부풀림은 `SummarizeOutcomes`와 동일하게 `UniqueTickers`·`UniqueSignalDays`를 반드시 병기해 독립 시행 과대해석을 차단.
+2. **가상 진입 가격 기준**: 매수 추천 성적표와 1:1 공정 비교를 위해 `price_at_signal` 기준과 `next_open_price`(`T+1` 시가) 기준 순수익률을 동일하게 병기(비용·슬리피지도 동일 적용).
+3. **목표가·손절가 부재 시 처리**: 탈락 종목 기록에 `target <= 0` 또는 `stop_loss <= 0`이면 임의 가격을 지어내지 않고 `hit_target: null`, `hit_stop: null`, `first_hit: "not_applicable"`로 기록(단, 수익률·MFE·MAE·초과수익은 정상 산출).
+4. **`held_skip` 분리**: `held_skip`(보유 중이라 추매 보류)은 기회비용·가드 유효성 집계에서 제외하고 `near_miss`와 `guard_blocked`만 핵심 비교 대상으로 분리 집계.
+5. **다중 가드 대표 귀속 규칙**: `guards` 배열에 여러 가드가 동시에 걸린 경우 **차단 우선순위**(1. 데이터미수신/체온미수신 → 2. 지뢰/급락 → 3. 공포장 → 4. 과열 → 5. 과매도 → 6. 메이저매도 → 7. 타점이격) 최상위 1개를 `primary_guard`로 귀속하되, 전체 `guards` 배열도 함께 보존해 다중 가드 조합 분석 가능.
+6. **과거 `rejected_signals.jsonl` 소급 평가 만료**: `OutcomeTrackingService`의 동일한 잘림·90일 초과 무캔들·부분 캔들 만료 규칙(`unverifiable_window_expired`)을 그대로 재사용해 60캔들 창 밖의 과거 탈락 기록은 1회 만료 마킹 후 재조회 중단.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`60 PASSED, 0 FAILED`** (기존 58건 + `S6.15`·`S7.7` 2건 전량 통과)
+
+---
+
 ### [Muse 검토] Round 7(공개 전 보안 조치·Q~T 반영·탈락 성과 설계안) 재검토 (2026-12-19, `8185d7e`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)
