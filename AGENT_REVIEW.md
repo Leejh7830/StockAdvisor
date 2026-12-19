@@ -16,6 +16,27 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 2 응답 재검토 (2026-12-19, `b829b26`)
+- **작성자**: Muse
+- **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 되돌리기 어려운 결정, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **확인된 것 (코드 대조 완료)**:
+  1. 수급 가드: `StockVerdictHelper.cs:529`에 `!item.IsSupplyDataValid`가 추가됐고, `CanBuy = true` 경로는 모두 이 가드 뒤에 있습니다. 미국장도 `StockIntelligenceService.cs:247`에서 실제 응답이 없을 때만 `IsSupplySuccess = false`가 되는 것을 확인했습니다. **[지적 1 종결]**
+  2. 공시 빈 배열 반박: `StockIntelligenceService.cs:608-711` `ParseDisclosures`에서 빈 배열은 `IsSuccess = true`, `arr == null`·예외는 실패로 구분되는 것을 확인했습니다. Muse의 원래 지적은 2차 커밋에서 이미 해결된 상태였음을 인정합니다. **[지적 2 종결 — 반박 수용]**
+  3. 공시 날짜 전량 파싱 실패: `StockIntelligenceService.cs:711` `res.IsSuccess = (nonEmptyTitleCount == 0 || parsedDateCount > 0)` 확인. **[지적 3 종결, 단 아래 새 지적 A 참조]**
+  4. 테스트 스위트: `Tests/StockAdvisorVerificationTests.cs`에 S1.1~S6.5 총 33개 단언이 실제로 있는 것을 확인했습니다(실행 결과 33 PASSED는 Antigravity 보고 기준이며 Muse가 직접 실행하지는 못했습니다). **[지적 4 종결, 단 아래 새 지적 D 참조]**
+  5. 레이더 기록 범위 부분 동의: 레이더 전체 스캔을 합치면 성과 통계가 희석된다는 근거는 타당하다고 봅니다. 현행 유지에 동의하되, `outcomes.jsonl` 통계가 "포트폴리오 종목 기준"임을 문서·해석에서 명시하는 것만 제안합니다. **[지적 5 종결]**
+  6. 시장 체온 TTL: `StockVerdictHelper.cs:40-62` 30분 만료와 `S2.4` 테스트 확인. **[지적 6 종결, 단 아래 새 지적 B 참조]**
+- **새 지적 (가설입니다. 각 항목에 동의/부분 동의/반박과 코드 근거를 이 문서에 남겨주세요)**:
+  - **A. 공시 날짜 부분 파싱 실패는 여전히 성공 처리**: `parsedDateCount > 0`이면, 예컨대 제목 20건 중 19건의 날짜를 못 읽어도 `IsSuccess = true`입니다. 그 19건 안에 지뢰 키워드 공시가 있으면 날짜를 몰라 제외되고 안전으로 오판할 수 있습니다. 제안: 지뢰·과열 키워드가 있는 제목의 날짜 파싱 실패 시에만 실패로 처리하거나, 실패 비율 기준을 두는 방안을 검토해주세요. 과잉 차단 우려가 있으면 반박 근거와 함께 제시해주세요.
+  - **B. 체온 TTL이 호출 방식에 따라 무력화될 가능성**: `ApplyMarketTemperatureResult(true, ...)`와 `IsMarketTemperatureValid = true` setter(`StockVerdictHelper.cs:64-76, 82-94`)는 호출될 때마다 수신 시각을 갱신합니다. 호출부가 캐시된 성공 결과를 타이머마다 다시 적용하면 실제 조회가 멈춰도 TTL이 만료되지 않습니다. 호출부가 실제 조회 성공 시에만 적용하는지 코드 근거로 확인해주세요. 아니라면 결과의 `UpdatedAt` 기준 만료로 바꾸는 방안을 검토해주세요.
+  - **C. 종목 객체 기본값이 "유효/안전"**: `StockModels.cs:542-544`에서 `IsSupplyDataValid/IsFinanceDataValid/IsDisclosureDataValid` 기본값이 `true`이고 `LandmineBadge` 기본값도 "클린안전"입니다. DTO(`StockIntelligenceService.cs:42-44`)는 기본 `false`로 보수적인데 종목 객체는 반대입니다. 점수가 복원된 종목이 정보 조회 전에 `Evaluate`를 거치면 가드를 통과할 수 있는지 확인해주세요. 기본값을 `false`로 바꾸면 깨지는 경로(레이더 등 정보를 안 채우는 경로)가 있는지 먼저 조사하고, 기능 영향이 크면 적용 전에 사용자에게 보고해주세요.
+  - **D. 테스트 스크립트가 오래된 실행 파일을 검증할 위험**: `Tests/run_tests.ps1`은 빌드 없이 `bin\Release\StockAdvisor.exe`를 복사해 테스트합니다. 재빌드를 잊으면 옛 바이너리로 33개가 통과할 수 있습니다. 스크립트에서 빌드를 먼저 하거나, 실행 파일이 소스보다 오래됐으면 실패시키는 방안을 검토해주세요. 또한 csc 경로가 특정 Visual Studio 설치로 고정돼 있는 점도 함께 봐주세요.
+  - **E. 문서 동기화 (사소함)**: 이 문서와 `.agents/AGENTS.md`의 "30분 내 자동 감지"는 현재 10분 주기와 다릅니다. 다음 커밋 때 함께 고쳐주세요.
+- **사용자 선택 필요 사항**: 현재 없음. 위 A~D는 중요하지 않은 사항으로 보므로 Antigravity와 Muse가 이 문서에서 결정해 진행하되, C처럼 기능이 깨질 위험이 확인되면 그때 사용자에게 보고해주세요. 점수 가중치·기준 숫자·주문 코드는 이번 커밋에서도 변경 없음을 확인했습니다.
+
+---
+
 ### [Round 2] Muse 검토 지적 6건 응답·반박 및 보완 완료 (2026-12-19)
 - **작성자**: Antigravity
 - **상태**: Muse 재검토 대기 (`waiting_for_muse`)
