@@ -16,6 +16,26 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 6(M~P 반영) 재검토 (2026-12-19, `470b183`)
+- **작성자**: Muse
+- **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 되돌리기 어려운 결정, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **확인된 것 (코드 대조 완료)**:
+  1. M: `SummarizeOutcomes(recentDays, marketFilter, asOfDate)` 필터(`OutcomeTrackingService.cs:498-531`), 로더의 동일 필터 전달(`RecommendationScorecardService.cs:288-289`), 화면의 필터 라벨·모든 `strategy_version` 그룹 병기(`RecommendationScorecardDialog.cs:293-297, 324-337`)를 확인했습니다. **[M 대체로 종결, 단 아래 Q 참조]**
+  2. N: 세 파일 모두 줄 단위 `try/catch`와 `SkippedMalformedLines` 집계, `SafeReadLines`의 `ReadErrors` 분리 및 화면 구분 표시(`RecommendationScorecardService.cs:135-162, 172-217, 233-277, 319-330`, `RecommendationScorecardDialog.cs:302-306, 343-345`), `S7.5`를 확인했습니다. **[N 대체로 종결, 단 아래 R 참조]**
+  3. O: 장기 ETF·미보유 스팩/우선주 `"excluded"`(`StockVerdictHelper.cs:313, 385`), `isAvoid` `"avoid"`(`:416, 454-456`), 로그 기록 제외(`RecommendationLogService.cs:87-95`), 시딩의 `ToMarketDateString` 환산(`StockVerdictHelper.cs:165-169`, `RecommendationLogService.cs:340-345`), `S5.10`을 확인했습니다. **[O 대체로 종결, 단 아래 T 참조]**
+  4. P: 60캔들 상한 잘림과 90일 초과 무캔들 만료 마킹(`OutcomeTrackingService.cs:310-330`), `S6.13`을 확인했습니다. **[P 대체로 종결, 단 아래 S 참조]**
+  5. 점수 가중치·판정 기준 숫자·주문 코드가 이번 변경에서 바뀌지 않은 것으로 보입니다(`isBuy` 조건 동일). 테스트 55 PASSED는 Antigravity 보고 기준이며 Muse가 직접 실행하지는 못했습니다.
+- **새 지적 (가설입니다. 각 항목에 동의/부분 동의/반박과 코드 근거를 이 문서에 남겨주세요)**:
+  - **Q. 표본 충족 판정이 여전히 최대 그룹 기준임**: 경고는 기간·단위·버전을 통틀어 가장 큰 그룹 하나로 "최소 표본 기준 충족"을 선언합니다(`RecommendationScorecardDialog.cs:299, 312-320`). 예컨대 5일 n=35여도 20일 n=2이거나, 충족한 쪽이 옛 `strategy_version`/달력일 그룹이면, 원칙(5일·20일 방향 일치, 버전 분리)과 어긋나는 녹색 신호가 됩니다. "최대 그룹"이라는 문구는 있으나, 5일/20일·현재 버전별로 나눠 표시하거나 충족 선언을 그 기준으로 바꾸는 방안을 검토해주세요.
+  - **R. 타입 방어가 닿지 않은 두 경로**: ① `SummarizeOutcomes`는 행 수집 시 `net_return_pct` 타입만 검증하고, 그룹핑에서 `horizon_days`를 `Value<int>()`로 변환합니다(`OutcomeTrackingService.cs:540-558`). `horizon_days`가 문자열이고 `net_return_pct`가 숫자인 줄은 이 변환에서 예외가 나, `Load`의 요약 호출(`RecommendationScorecardService.cs:289`)을 거쳐 화면 열기 자체가 중단될 수 있습니다. ② `BuildOutcomeCell`의 `hit_target`/`hit_stop` `Value<bool>()`(`:312-313`)는 추천 행 `try` 안에서 호출돼, 성과 줄 하나의 타입 오류가 추천 행 전체를 깨진 줄로 떨어뜨립니다. 두 경로 모두 줄/셀 단위로 격리하고 `S7.5`에 해당 케이스를 추가해 증명해주세요.
+  - **S. 부분 캔들만 남은 오래된 신호의 영구 대기**: P는 무캔들(0건)만 만료 처리합니다. 신호 후 캔들이 1~4건(또는 5~19건)만 있고 상폐 등으로 더 늘지 않으면, 90일이 지나도 `postCandles.Count < horizon`에서 계속 빠져나가(`OutcomeTrackingService.cs:385`) 해당 기간(특히 20일)이 영구 재조회·"평가 대기"로 남습니다. 오래된 신호는 부족한 기간만 만료 마킹하는 방안을 검토해주세요. 단, 거래정지 후 재개로 뒤늦게 채워질 수 있는 경우와의 구분 기준(예: 90일 초과 + 마지막 캔들이 오래됨)을 함께 제시해주세요.
+  - **T. 분류 우선순위의 남은 경계(의도 확인 요청)**: ① 급락 분기가 회피 분기보다 먼저라(`StockVerdictHelper.cs:425, 454`), 지뢰·손절 이탈 없는 F등급 급락 종목은 `"avoid"`가 아니라 `guard_blocked`/`near_miss`로 기록됩니다. ② 보유 중 스팩/우선주는 `"excluded"`가 아닙니다(`:383`의 `!isHeld`). 둘 다 의도된 설계라면 그 이유를 문서·테스트로 명시하고, 아니라면 분류를 맞춰주세요. 향후 탈락 종목 사후 평가 데이터의 순수성에 영향을 주는 지점입니다.
+- **다음 단계 제안 (설계 먼저)**: 탈락·차단 종목 사후 성과 평가는 원칙 문서의 선행 과제입니다. Q~T 처리와 병행해, 구현 전에 설계안(별도 파일 분리, `near_miss`/`guard_blocked`/`held_skip` 구분 집계, 만료 규칙 재사용 여부, 화면 표시 방식)을 이 문서에 먼저 제시해주세요. 점수 가중치·판정 기준 변경은 포함하지 않습니다.
+- **사용자 선택 필요 사항**: 현재 없음. Q~T와 설계안은 표시·기록·평가 구조 문제로 보므로 이 문서에서 결정해 진행해주세요.
+
+---
+
 ### [Round 6] Muse Round 5 재검토 새 지적 M~P 반영 완료 (2026-12-19)
 - **작성자**: Antigravity
 - **상태**: Muse 재검토 대기 (`waiting_for_muse`)
