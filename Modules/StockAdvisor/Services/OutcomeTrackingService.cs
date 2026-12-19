@@ -382,7 +382,33 @@ namespace GateHelper.StockAdvisor.Services
                     if (existingKeys.Contains(key)) continue;
 
                     // 정확히 N 거래일이 경과했는지 확인
-                    if (postCandles.Count < horizon) continue;
+                    if (postCandles.Count < horizon)
+                    {
+                        // [Muse S] 신호 후 90일 초과 경과 + 마지막 캔들도 30일 초과 정지(상폐/티커변경 등)인 부분 캔들 잔존 신호는
+                        // 부족한 기간만 unverifiable_window_expired로 마킹해 영구 재조회/"평가 대기"를 종료(거래정지 후 최근 재개 종목은 보존)
+                        bool isStalePartial = (now.Date - signalTs.Date).TotalDays > 90.0 &&
+                                              (now.Date - postCandles[postCandles.Count - 1].Date.Date).TotalDays > 30.0;
+                        if (isStalePartial)
+                        {
+                            var expiredObj = new
+                            {
+                                schema_version = 2,
+                                signal_id = signalId,
+                                ts = ts,
+                                evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                                ticker = ticker,
+                                name = name,
+                                market = market,
+                                strategy_version = strategyVersion,
+                                horizon_days = horizon,
+                                horizon_unit = "trading_days",
+                                status = "unverifiable_window_expired"
+                            };
+                            newLines.Add(JsonConvert.SerializeObject(expiredObj, Formatting.None));
+                            existingKeys.Add(key);
+                        }
+                        continue;
+                    }
 
                     var window = postCandles.Take(horizon).ToList();
                     var firstCandle = window[0];
@@ -542,9 +568,11 @@ namespace GateHelper.StockAdvisor.Services
                         if (sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
                     }
 
-                    // 숫자 타입 검증(깨진 줄 방어)
+                    // [Muse R] 숫자·정수 타입 검증(깨진 줄 방어 — horizon_days/net_return_pct 문자열 등 예외 차단)
                     var netTok = obj["net_return_pct"];
+                    var horizonTok = obj["horizon_days"];
                     if (netTok == null || (netTok.Type != JTokenType.Float && netTok.Type != JTokenType.Integer)) continue;
+                    if (horizonTok == null || horizonTok.Type != JTokenType.Integer || horizonTok.Value<int>() <= 0) continue;
 
                     rows.Add(obj);
                 }

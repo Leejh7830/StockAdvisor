@@ -7,7 +7,7 @@
 ## ⚡ 1. 핵심 개발 및 시스템 빌드 가이드
 
 - **프로젝트 성격**: `StockAdvisor` C# WinForms 기반 독립 주식 퀀트·리스크 대응 플랫폼 (.NET Framework 4.8)
-- **프로젝트 경로**: `C:\Users\LeeJH\source\repos\Leejh7830\StockAdvisor\StockAdvisor.csproj`
+- **프로젝트 경로**: `StockAdvisor.csproj` (저장소 루트 기준)
 - **공식 빌드 명령어 (다중 대화창 동시 빌드 충돌 방지 인터락 포함)**:
   ```powershell
   while (Get-Process -Name "MSBuild","csc","__temp_capture" -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
@@ -38,7 +38,7 @@
 3. **🔴 Tier 3 (다중 파일·핵심 로직 개편)**: 3개 이상 파일 수정, 데이터 스키마 변경, 타이머/동기화/판정 엔진 변경 → **사전 사용자 확인 후 진행**.
 4. **채팅창 UX 수칙**:
    - 도구 호출 중간에 불필요한 상태 텍스트 도배 금지 (`run_command`의 `toolSummary` 활용).
-   - 완료 시 표준 아코디언 템플릿([hud_template.html](file:///C:/Users/LeeJH/source/repos/Leejh7830/StockAdvisor/.agents/skills/multi-agent-governance/resources/hud_template.html)) 기반 `<agent-embed>` HUD 출력.
+   - 완료 시 표준 아코디언 템플릿([hud_template.html](.agents/skills/multi-agent-governance/resources/hud_template.html)) 기반 `<agent-embed>` HUD 출력.
    - 에디터에 열려 있는 파일 목록(Open Documents)은 현재 관심사와 무관하므로 무시.
 
 ---
@@ -59,7 +59,7 @@
 ## 🤝 5. Muse ↔ Antigravity 협업 핸드오프 규칙 (`AGENT_REVIEW.md`)
 
 - **기본 방식 (양방향 자동 확인 + 라운드 핑퐁)**:
-  1. **Antigravity (구현·응답)**: 코드 수정 및 빌드/테스트 검증(`0 Warnings, 0 Errors`) 완료 후, 변경 파일·핵심 요약·검증 결과·검토 의견에 대한 반박/근거를 루트 [AGENT_REVIEW.md](file:///c:/Users/LeeJH/source/repos/Leejh7830/StockAdvisor/AGENT_REVIEW.md) 최상단에 기록하고 `git push`.
+  1. **Antigravity (구현·응답)**: 코드 수정 및 빌드/테스트 검증(`0 Warnings, 0 Errors`) 완료 후, 변경 파일·핵심 요약·검증 결과·검토 의견에 대한 반박/근거를 루트 [AGENT_REVIEW.md](AGENT_REVIEW.md) 최상단에 기록하고 `git push`.
   2. **Muse (자동 검토)**: 새 push를 10분 내 자동 감지하여 커밋 diff와 `AGENT_REVIEW.md`를 검토하고, 검토 의견 및 사용자 선택 필요 사항을 `AGENT_REVIEW.md` 최상단에 기록 후 사용자에게 보고.
   3. **Antigravity 자동 확인 트리거**: 사용자가 새 대화를 열거나 작업 지시를 입력하면, Antigravity는 작업 전 원격 변경분(`git fetch` / 충돌 없을 시 `git pull --ff-only`)과 `AGENT_REVIEW.md` 최상단을 먼저 확인한다. **Muse의 미응답 검토 의견이 있으면 사용자가 별도로 언급하지 않아도 먼저 읽고 동의(수정·테스트)/반박(코드 근거 제시)을 정리해 보고·응답한다.**
   4. **PR 병행 기준**: 대규모 리팩터링이나 핵심 엔진 개편(Tier 3)처럼 변경분이 큰 작업만 별도 PR로 올려 diff 집중 검토 유도.

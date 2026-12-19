@@ -367,6 +367,15 @@ class StockAdvisorVerificationTests
                            !recEtf && !recLand && usDateFromKstMidnight == "2026-12-18",
                     "S5.10 Muse O: ETF/landmine excluded from rejected_signals; US market-date seed conversion (KST 12/19 -> ET 12/18)");
 
+                // [Muse T] F등급(3점 이하)이 당일 급락(-5%)일 때도 guard_blocked가 아니라 avoid로 분류되어 rejected_signals 기록 제외
+                var fGradePlunge = CreateHealthyBuyCandidate();
+                fGradePlunge.StockCode = "000888";
+                fGradePlunge.FinalScore = 3;
+                fGradePlunge.ChangeRate = -5.5m;
+                var vFPlunge = StockVerdictHelper.Evaluate(fGradePlunge);
+                AssertTrue(vFPlunge.RejectionCategory == "avoid" && !RecommendationLogService.RecordRejectedIfEligible(fGradePlunge, vFPlunge, MarketRegion.KR),
+                    "S5.11 Muse T: F-grade sharp drop classified as 'avoid' (not guard_blocked) and excluded from rejected_signals");
+
                 healthyItem.Rsi = 45.0m;
                 AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
                            File.ReadAllLines(tempRec).Length == 2,
@@ -564,6 +573,22 @@ class StockAdvisorVerificationTests
                         AssertTrue(capCount == 2 && capRows.All(r => r["status"]?.ToString() == "unverifiable_window_expired") &&
                                    zeroCandleOldCount == 2 && zeroRows.All(r => r["status"]?.ToString() == "unverifiable_window_expired"),
                             "S6.13 Muse P: 60-candle fetch-cap truncation (<=14d gap) & >90d zero-candle signals both marked unverifiable_window_expired");
+
+                        // [Muse S] 신호 후 8거래일만 남고 상폐(>90일 경과 + 마지막 캔들 >30일 전): 5일은 정상 평가, 20일만 unverifiable_window_expired
+                        var partialDelistCandles = new List<DailyCandle> { new DailyCandle { Date = new DateTime(2026, 8, 1), Open = 100000m, High = 100000m, Low = 100000m, Close = 100000m } };
+                        for (int k = 1; k <= 8; k++)
+                        {
+                            partialDelistCandles.Add(new DailyCandle { Date = new DateTime(2026, 8, 1).AddDays(k), Open = 100000m, High = 103000m, Low = 99000m, Close = 101000m });
+                        }
+                        File.Delete(tempOutStale);
+                        int partialCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                            new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.FromHours(9)), tk => Task.FromResult(partialDelistCandles), mockBench).GetAwaiter().GetResult();
+                        var partialRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
+                        var p5 = partialRows.FirstOrDefault(r => r["horizon_days"]?.Value<int>() == 5);
+                        var p20 = partialRows.FirstOrDefault(r => r["horizon_days"]?.Value<int>() == 20);
+                        AssertTrue(partialCount == 2 && p5 != null && p5["net_return_pct"] != null &&
+                                   p20 != null && p20["status"]?.ToString() == "unverifiable_window_expired",
+                            "S6.14 Muse S: Stale partial-candle (>90d old, >30d since last candle) evaluates 5d and expires only missing 20d");
                     }
                     finally
                     {
@@ -629,6 +654,18 @@ class StockAdvisorVerificationTests
                         AssertTrue(typeSafeAllRes.Recommendations.Count == 2 && typeSafeAllRes.SkippedMalformedLines >= 4 &&
                                    typeSafeUsRes.Recommendations.Count == 0 && typeSafeUsRes.Summaries.Count == 0,
                             "S7.5 Muse M/N: Type-mismatch JSON rows skipped without crash; Summaries strictly match active market/period filter");
+
+                        // [Muse R] 1) horizon_days가 문자열인 성과 줄이 SummarizeOutcomes를 크래시시키지 않음
+                        //          2) hit_target이 문자열("YES")인 성과 줄이 추천 행 자체를 탈락시키지 않고 셀 단위로 안전 격리
+                        File.AppendAllLines(tempScOut, new[]
+                        {
+                            @"{""ts"":""2026-12-10T10:00:00+09:00"",""ticker"":""005930"",""market"":""KR"",""horizon_days"":""FIVE"",""net_return_pct"":3.00,""strategy_version"":""v2""}",
+                            @"{""ts"":""2026-10-01T10:00:00-04:00"",""ticker"":""NVDA"",""market"":""US"",""horizon_days"":5,""net_return_pct"":5.00,""hit_target"":""YES"",""hit_stop"":""NO"",""strategy_version"":""v2""}"
+                        });
+                        var rRes = RecommendationScorecardService.Load(tempScRec, tempScOut, tempScRej, recentDays: null, marketFilter: "ALL", asOfDate: new DateTime(2026, 12, 19));
+                        var nvdaRow = rRes.Recommendations.FirstOrDefault(x => x.Ticker == "NVDA");
+                        AssertTrue(rRes.Recommendations.Count == 2 && nvdaRow != null && nvdaRow.Horizon5.IsEvaluated && !nvdaRow.Horizon5.HitTarget,
+                            "S7.6 Muse R: String horizon_days & non-bool hit_target isolated safely without crashing SummarizeOutcomes or dropping recommendation row");
                     }
                     finally
                     {

@@ -209,8 +209,8 @@ namespace GateHelper.StockAdvisor.Services
                             TargetPrice = obj["target"]?.Value<decimal>() ?? 0m,
                             StopLossPrice = obj["stop_loss"]?.Value<decimal>() ?? 0m,
                             StrategyVersion = obj["strategy_version"]?.ToString() ?? "unknown",
-                            Horizon5 = BuildOutcomeCell(outcomeMap, ticker, ts, 5),
-                            Horizon20 = BuildOutcomeCell(outcomeMap, ticker, ts, 20)
+                            Horizon5 = BuildOutcomeCell(outcomeMap, ticker, ts, 5, ref malformed),
+                            Horizon20 = BuildOutcomeCell(outcomeMap, ticker, ts, 20, ref malformed)
                         };
                         result.Recommendations.Add(row);
                     }
@@ -291,29 +291,38 @@ namespace GateHelper.StockAdvisor.Services
             return result;
         }
 
-        private static ScorecardOutcomeCell BuildOutcomeCell(Dictionary<string, JObject> map, string ticker, string ts, int horizon)
+        private static ScorecardOutcomeCell BuildOutcomeCell(Dictionary<string, JObject> map, string ticker, string ts, int horizon, ref int malformedCount)
         {
             var cell = new ScorecardOutcomeCell();
             string key = OutcomeTrackingService.BuildOutcomeKey(ticker, ts, horizon);
             if (!map.TryGetValue(key, out var obj) || obj == null) return cell;
 
-            string status = obj["status"]?.ToString();
-            if (string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase))
+            try
             {
-                cell.IsExpiredUnverifiable = true;
+                string status = obj["status"]?.ToString();
+                if (string.Equals(status, "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase))
+                {
+                    cell.IsExpiredUnverifiable = true;
+                    return cell;
+                }
+
+                cell.NetReturnPct = obj["net_return_pct"]?.Value<decimal>() ?? 0m;
+                cell.ExcessReturnPct = (obj["excess_return_pct"]?.Type == JTokenType.Float || obj["excess_return_pct"]?.Type == JTokenType.Integer)
+                    ? obj["excess_return_pct"].Value<decimal>()
+                    : (decimal?)null;
+                cell.HitTarget = obj["hit_target"]?.Type == JTokenType.Boolean && obj["hit_target"].Value<bool>();
+                cell.HitStop = obj["hit_stop"]?.Type == JTokenType.Boolean && obj["hit_stop"].Value<bool>();
+                cell.FirstHit = obj["first_hit"]?.ToString() ?? "none";
+                cell.HorizonUnit = obj["horizon_unit"]?.ToString() ?? "calendar_days";
+                cell.IsEvaluated = true;
                 return cell;
             }
-
-            cell.IsEvaluated = true;
-            cell.NetReturnPct = obj["net_return_pct"]?.Value<decimal>() ?? 0m;
-            cell.ExcessReturnPct = (obj["excess_return_pct"]?.Type == JTokenType.Float || obj["excess_return_pct"]?.Type == JTokenType.Integer)
-                ? obj["excess_return_pct"].Value<decimal>()
-                : (decimal?)null;
-            cell.HitTarget = obj["hit_target"]?.Value<bool>() ?? false;
-            cell.HitStop = obj["hit_stop"]?.Value<bool>() ?? false;
-            cell.FirstHit = obj["first_hit"]?.ToString() ?? "none";
-            cell.HorizonUnit = obj["horizon_unit"]?.ToString() ?? "calendar_days";
-            return cell;
+            catch
+            {
+                // [Muse R] 성과 셀 1건의 타입 오류가 추천 행 전체를 탈락시키지 않도록 셀 단위로 격리
+                malformedCount++;
+                return new ScorecardOutcomeCell();
+            }
         }
 
         private static IEnumerable<string> SafeReadLines(string path, out string readError)

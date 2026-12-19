@@ -296,7 +296,10 @@ namespace GateHelper.StockAdvisor
             _lblSummary5d.Text = FormatSummaryGroups($"5거래일({filterTag})", list5);
             _lblSummary20d.Text = FormatSummaryGroups($"20거래일({filterTag})", list20);
 
-            int maxSamples = data.Summaries.Count > 0 ? data.Summaries.Max(x => x.SampleCount) : 0;
+            int maxSamples5 = list5.Where(x => x.HorizonUnit == "trading_days").Select(x => x.SampleCount).DefaultIfEmpty(0).Max();
+            int maxSamples20 = list20.Where(x => x.HorizonUnit == "trading_days").Select(x => x.SampleCount).DefaultIfEmpty(0).Max();
+            int minRequired = OutcomeTrackingService.MinSampleSizeForTuning;
+            bool bothMet = maxSamples5 >= minRequired && maxSamples20 >= minRequired;
             string malformedNote = data.SkippedMalformedLines > 0 ? $" | 깨진 줄 {data.SkippedMalformedLines}건 건너뜀" : string.Empty;
 
             if (data.HasReadError)
@@ -304,19 +307,19 @@ namespace GateHelper.StockAdvisor
                 _lblSampleWarning.Text = $"❌ 파일 읽기 오류: {string.Join(" / ", data.ReadErrors)}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(255, 110, 120);
             }
-            else if (maxSamples == 0)
+            else if (data.Summaries.Count == 0)
             {
                 _lblSampleWarning.Text = $"ℹ️ [{filterTag}] 평가 완료 표본 없음 (추천 후 5·20거래일 경과 시 자동 누적){malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(170, 195, 220);
             }
-            else if (maxSamples < OutcomeTrackingService.MinSampleSizeForTuning)
+            else if (!bothMet)
             {
-                _lblSampleWarning.Text = $"⚠️ 표본 부족 (현재 최대 그룹 n={maxSamples} < 기준 {OutcomeTrackingService.MinSampleSizeForTuning}) — 해석 주의 · 기준/가중치 조정 보류 권장{malformedNote}";
+                _lblSampleWarning.Text = $"⚠️ 표본 부족 (거래일 기준 5일 n={maxSamples5} / 20일 n={maxSamples20} · 최소 {minRequired}건 필요) — 해석 주의 · 기준/가중치 조정 보류 권장{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(255, 200, 85);
             }
             else
             {
-                _lblSampleWarning.Text = $"✅ 최소 표본 기준 충족 (최대 그룹 n={maxSamples} ≥ {OutcomeTrackingService.MinSampleSizeForTuning}) — 버전별·고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
+                _lblSampleWarning.Text = $"✅ 5일(n={maxSamples5})·20일(n={maxSamples20}) 거래일 최소 표본 기준 충족 (≥{minRequired}) — 버전별·고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(95, 235, 155);
             }
         }

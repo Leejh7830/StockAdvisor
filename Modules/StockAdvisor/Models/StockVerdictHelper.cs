@@ -424,12 +424,20 @@ namespace GateHelper.StockAdvisor.Models
 
             if (isSharpDrop && !isHardAvoid)
             {
-                bool wouldPassBaseScore = (item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
-                                           (item.FinalScore >= 6 && ((item.ChartScore >= 6 && item.SupplyFinanceScore >= 5) ||
-                                            (item.Rsi <= 36.5m && item.Rsi > 0m && item.RiskScore >= 7))))
-                                          && item.Grade != PositionGrade.C && item.Grade != PositionGrade.F
-                                          && !item.HasCriticalLandmine;
-                info.RejectionCategory = wouldPassBaseScore ? "guard_blocked" : "near_miss";
+                // [Muse T] 급락 분기가 회피 분기보다 먼저 실행되므로, 지뢰/손절이탈이 없더라도 F등급·3점 이하(isAvoid)는 "avoid"로 일관 분류
+                if (isAvoid)
+                {
+                    info.RejectionCategory = "avoid";
+                }
+                else
+                {
+                    bool wouldPassBaseScore = (item.Grade == PositionGrade.A || item.FinalScore >= 7 ||
+                                               (item.FinalScore >= 6 && ((item.ChartScore >= 6 && item.SupplyFinanceScore >= 5) ||
+                                                (item.Rsi <= 36.5m && item.Rsi > 0m && item.RiskScore >= 7))))
+                                              && item.Grade != PositionGrade.C && item.Grade != PositionGrade.F
+                                              && !item.HasCriticalLandmine;
+                    info.RejectionCategory = wouldPassBaseScore ? "guard_blocked" : "near_miss";
+                }
                 info.Type = ActionVerdictType.SharpDropAlert;
                 if (isHeld)
                 {

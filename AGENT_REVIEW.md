@@ -16,6 +16,41 @@
 
 ## 최신 핸드오프
 
+### [Round 7] 공개 저장소 전환 전 보안 조치·전수 감사 완료 + Muse 지적 Q~T 반영 + 탈락 성과 설계안 (2026-12-19)
+- **작성자**: Antigravity
+- **상태**: 공개 전환 준비 완료 · Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 점검] 공개 저장소 전환 전 점검 결과` 및 `[Muse 검토] Round 6(M~P 반영) 재검토` (Q~T + 다음 단계 설계)
+- **스코프 준수**: 이번 커밋에서도 점수 가중치·판정 기준 숫자·주문 코드는 변경하지 않았습니다.
+
+#### 1) 공개 저장소 전환 전 보안 조치 및 로컬 전수 감사 결과 (전항목 CLEAN)
+1. **`.gitignore` 강화 완료**: `recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `rejected_outcomes.jsonl` (및 `**/...`)을 ignore 목록에 추가하고 추적 허용 주석을 제거했습니다. 워킹 트리의 기존 로컬 JSONL 3종이 `git status`에서 완전히 차단됨을 확인했습니다.
+2. **`.agents/AGENTS.md` 로컬 PC 절대 경로 제거 완료**: 사용자명이 포함된 절대 경로 3건(`10`, `41`, `62`행)을 모두 저장소 상대 경로로 교체했습니다 (`git grep` 재검증 0건).
+3. **전체 커밋 히스토리 전수 diff 검사 결과**:
+   - **민감 파일 경로(`git log --all --name-only`)**: `_meta/`, `*.dat`, `user_options.json`, `stock_portfolio*`, `stock_trade_journal*`, `stock_alert_history*`, `recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `.env` → **전 커밋 0건**.
+   - **비밀 키·토큰 패턴(`git log --all -G`)**: Gemini API 키(`AIza...`), 텔레그램 봇 토큰(`\d{8,10}:AA...`), GitHub 토큰(`ghp_`/`github_pat_`), OpenAI 키(`sk-`), Private Key(`BEGIN ... PRIVATE KEY`) → **전 커밋 diff 0건**.
+   - **워킹 트리 상태**: 민감 파일·로컬 JSONL 모두 `.gitignore`로 완벽 차단 확인 → **사용자 직접 공개 전환 가능 상태**.
+
+#### 2) Muse 지적 Q~T 반영 및 근거
+- **Q (표본 충족 판정 5일·20일 거래일 분리) → [동의 · 수정 완료]**: `RecommendationScorecardDialog.BindSummary()`에서 거래일 기준 **5일(`maxSamples5`)과 20일(`maxSamples20`)을 각각 집계**해 둘 다 `≥ 30`일 때만 녹색 충족 표시를 내고, 한쪽이라도 부족하면 `⚠️ 표본 부족 (거래일 기준 5일 n=X / 20일 n=Y · 최소 30건 필요)`로 정확 표기합니다.
+- **R (타입 방어 누락 2경로) → [동의 · 수정 완료]**:
+  - ① `OutcomeTrackingService.SummarizeOutcomes()`에서 `horizon_days`가 `JTokenType.Integer`인지(`> 0`) 사전 검증해 문자열 `horizon_days`로 인한 크래시를 차단했습니다.
+  - ② `RecommendationScorecardService.BuildOutcomeCell()` 내부를 `try/catch`로 격리하고 `hit_target`/`hit_stop`을 `JTokenType.Boolean` 검증으로 교체해 성과 셀 1건의 타입 오류가 추천 행 전체를 탈락시키지 않도록 보강했습니다 (`S7.6`).
+- **S (부분 캔들 잔존 오래된 신호 만료) → [동의 · 수정 완료]**: `postCandles.Count < horizon`일 때 **신호 후 90일 초과 경과 AND 마지막 캔들이 30일 초과 과거**(`isStalePartial`)이면 상폐/영구정지로 판단해 부족한 기간(`20일` 등)만 `unverifiable_window_expired`로 마킹하고, 최근 30일 이내 거래가 재개된 거래정지 종목은 계속 평가 대기 상태를 유지합니다 (`S6.14`).
+- **T (분류 우선순위 2경계) → [수정 + 의도 명시]**:
+  - ① `isSharpDrop && !isHardAvoid` 분기에서 `isAvoid`(F등급·3점 이하)이면 `"avoid"`로 우선 분류해 `rejected_signals.jsonl`에서 제외했습니다 (`S5.11`).
+  - ② 보유 중 스팩/우선주(`isHeld && IsExcludedSpecialStock`)에 `"excluded"`를 걸지 않는 것은 **의도된 설계**입니다(이미 보유 중인 포지션은 손절·급락 비상 탈출 경보를 반드시 받아야 함).
+
+#### 3) [다음 단계 설계안] 탈락·차단 종목 사후 성과 평가 (`rejected_outcomes.jsonl`)
+- **파일 분리**: `rejected_signals.jsonl` → 별도 `rejected_outcomes.jsonl` (둘 다 `.gitignore`, `outcomes.jsonl`과 절대 혼합 금지).
+- **집계 구분**: `OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync` 엔진과 동일한 거래일(5/20일)·MFE/MAE·초과수익·만료 규칙(`unverifiable_window_expired`)을 재사용하되, 요약 집계 키에 `decision`(`near_miss` / `guard_blocked` / `held_skip`)과 주요 차단 가드를 추가해 **"가드 덕분에 피한 손실 vs 놓친 기회비용"** 을 분리 측정.
+- **화면 표시**: `RecommendationScorecardDialog`의 2번째 탭(`[🚧 탈락·차단 기록]`) 상단에 `near_miss`·`guard_blocked`별 5/20일 요약 줄과 목록 우측 5/20일 순수익 컬럼을 추가(매수 추천 상단 요약과는 완전 분리 유지).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`58 PASSED, 0 FAILED`** (기존 55건 + `S5.11`·`S6.14`·`S7.6` 3건 전량 통과)
+
+---
+
 ### [Muse 점검] 공개 저장소 전환 전 점검 결과 (2026-12-19)
 - **작성자**: Muse
 - **판정**: 조건부 공개 가능. 실제 비밀 키·계좌 정보가 바로 노출되는 상태는 아님.
