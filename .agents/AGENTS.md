@@ -53,3 +53,16 @@
 | **포지션 사이징** | `StockModels.cs` (`PositionSizingHelper`) | • 보수적 3중 상한: 계좌 리스크 1.0% / 1종목 최대 비중 10.0% / 가용 예수금 이내.<br>• **`매수추천(CanBuy)`일 때만 권장 수량 표시**, 그 외 모든 상태는 **`0주 (매수 금지 종목)`** 고정. |
 | **실시간 시세 · 알림** | `NaverStockPriceService.cs`, `StockAdvisorControl.Sync.cs` | • 정규장 외(프리/애프터마켓 NXT)는 시세 갱신·AI 진단만 수행, 토스트 알람은 **정규장(`09:00~15:30`)만** 발령.<br>• 70+ 종목 시세 갱신 시 `SemaphoreSlim(10)` 동시성 제어. |
 | **편의 도구 · 복기** | `MarketLeaderRadarDialog.cs`, `StockSellDialog.cs`, `TradeJournalDialog.cs` | • 주도주 레이더 `[+ A·B등급 일괄 담기]`, 메인 필터바 `[🔻 급락(-4%)]` & `[🧹 F등급 정리]`(보유 보호).<br>• 메인 하단 `총 자산(평가+예수금)` 통합 표시, 매수 시점 `EntryStrategy` 자동 기억 및 판매·복기 5종 청산사유 통일. |
+
+---
+
+## 🤝 5. Muse ↔ Antigravity 협업 핸드오프 규칙 (`AGENT_REVIEW.md`)
+
+- **기본 방식 (방식 1 + 자동 확인)**:
+  1. **Antigravity (구현)**: 코드 수정 및 빌드/테스트 검증(`0 Warnings, 0 Errors`) 완료 후, 변경 파일·핵심 요약·검증 결과·검토 의견에 대한 반박/근거를 루트 [AGENT_REVIEW.md](file:///c:/Users/LeeJH/source/repos/Leejh7830/StockAdvisor/AGENT_REVIEW.md) 최상단에 기록하고 `git push`.
+  2. **Muse (검토)**: 저장소 변경을 자동 감지하여 `AGENT_REVIEW.md`와 커밋 diff를 검토하고 사용자에게 보고.
+  3. **PR 병행 기준**: 대규모 리팩터링이나 핵심 엔진 개편(Tier 3)처럼 변경분이 큰 작업만 별도 PR로 올려 diff 집중 검토 유도.
+- **🔒 보안 절대 금지 규칙 (`StockAdvisor`·`GateHelper` 공통 적용)**:
+  - `AGENT_REVIEW.md`에는 **API 키, 액세스 토큰, 계좌번호, 실제 예수금·잔고·보유 수량·평가/실현 손익 금액, 개인 투자 데이터(`_meta/*.dat`, `*.json` 실데이터)** 를 절대 기재하지 않는다.
+  - 오직 **코드, 로직, 구조적 근거, 익명화/가상 예시 수치**만 기록한다.
+
