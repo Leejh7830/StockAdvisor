@@ -754,6 +754,33 @@ class StockAdvisorVerificationTests
                                lowCashPortfolio.DepositCash == 0m,
                         "S8.4 Muse AA: Cash clamp reports ActualCashDeducted (20000) and CashShortfall (30000) transparently");
 
+                    // [신규 매수 예수금 차감] 보유 전환 차감 · 체크 해제 미차감 · 부족 클램프 · 기본값 검증
+                    var newBuyPort = new PortfolioData { DepositCash = 500000m };
+                    var buyDeductOk = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 5, 70000m, deductRequested: true);
+                    AssertTrue(buyDeductOk.Deducted && buyDeductOk.RequestedAmount == 350000m &&
+                               buyDeductOk.ActualDeducted == 350000m && buyDeductOk.Shortfall == 0m &&
+                               newBuyPort.DepositCash == 150000m,
+                        "S8.5 New buy / convert-to-holding deducts qty*buyPrice from DepositCash");
+
+                    var buyDeductOff = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 2, 50000m, deductRequested: false);
+                    AssertTrue(!buyDeductOff.Deducted && buyDeductOff.ActualDeducted == 0m && newBuyPort.DepositCash == 150000m,
+                        "S8.6 Unchecked deduct option leaves DepositCash untouched (no double deduction)");
+
+                    var buyClamp = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 4, 50000m, deductRequested: true);
+                    AssertTrue(buyClamp.Deducted && buyClamp.RequestedAmount == 200000m &&
+                               buyClamp.ActualDeducted == 150000m && buyClamp.Shortfall == 50000m &&
+                               newBuyPort.DepositCash == 0m,
+                        "S8.7 New buy cash shortfall clamps to 0 and reports ActualDeducted + Shortfall (AA rule)");
+
+                    var watchItemForDlg = CreateHealthyBuyCandidate();
+                    watchItemForDlg.Quantity = 0;
+                    using (var dlgConvert = new StockItemDialog(watchItemForDlg, forceConvertToHolding: true))
+                    using (var dlgNew = new StockItemDialog())
+                    {
+                        AssertTrue(dlgConvert.DeductFromDepositCash && !dlgNew.DeductFromDepositCash,
+                            "S8.8 Default checkbox policy: convert-to-holding=Checked(true), new-add=Unchecked(false)");
+                    }
+
                     // ============================================================
                     // [Suite 9] HTS 대조기 수량 대조 (일치·등록불일치·청산부족·구형표)
                     // ============================================================

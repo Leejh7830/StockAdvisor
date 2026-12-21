@@ -22,6 +22,7 @@ namespace GateHelper.StockAdvisor
         private Button btnSave;
         private Button btnCancel;
         private CheckBox chkBrokerOrder;
+        private CheckBox chkDeductDepositCash;
         private Label lblPreviewPrice;
         private StockSearchPopup _searchPopup;
 
@@ -29,11 +30,34 @@ namespace GateHelper.StockAdvisor
         private decimal _verifiedCurrentPrice = 0m;
         private string _verifiedReutersCode = string.Empty;
         private MarketRegion _dialogMarket = MarketRegion.KR;
+        private readonly bool _isConvertToHoldingMode = false;
 
         public StockHoldingItem Item { get; private set; }
+        public bool DeductFromDepositCash => chkDeductDepositCash != null && chkDeductDepositCash.Enabled && chkDeductDepositCash.Checked;
+
+        /// <summary>
+        /// 신규 매수/보유 전환 시 계좌 예수금에서 매수금액(수량×평단, 수수료 미포함)을 차감합니다.
+        /// (매도 합산·추가매수 차감과 동일 규칙 및 AA 클램프 규칙 통일: 음수 방지 + 실제 차감액/부족분 투명 반환)
+        /// </summary>
+        public static (bool Deducted, decimal RequestedAmount, decimal ActualDeducted, decimal Shortfall)
+            ApplyDepositCashDeduction(PortfolioData portfolio, int quantity, decimal buyPrice, bool deductRequested)
+        {
+            if (!deductRequested || portfolio == null || quantity <= 0 || buyPrice <= 0m)
+            {
+                return (false, 0m, 0m, 0m);
+            }
+
+            decimal requested = quantity * buyPrice;
+            decimal available = Math.Max(0m, portfolio.DepositCash);
+            decimal actual = Math.Min(available, requested);
+            decimal shortfall = Math.Max(0m, requested - available);
+            portfolio.DepositCash = Math.Max(0m, portfolio.DepositCash - requested);
+            return (true, requested, actual, shortfall);
+        }
 
         public StockItemDialog(StockHoldingItem existingItem = null, bool forceConvertToHolding = false)
         {
+            _isConvertToHoldingMode = forceConvertToHolding;
             _dialogMarket = existingItem != null
                 ? MarketFormatHelper.DetectMarket(existingItem.StockCode)
                 : MarketFormatHelper.ActiveMarket;
@@ -43,7 +67,7 @@ namespace GateHelper.StockAdvisor
                 ? "📌 보유 / 관심 종목 등록"
                 : (forceConvertToHolding ? "🛒 관심종목 매수 완료 (보유 전환)" : "✏️ 종목 정보 수정");
             this.Text = baseTitle + marketLabel;
-            this.Size = new Size(540, 560);
+            this.Size = new Size(540, 594);
             this.StartPosition = FormStartPosition.CenterParent;
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
@@ -72,11 +96,13 @@ namespace GateHelper.StockAdvisor
                 {
                     rdoHolding.Checked = true;
                     chkBrokerOrder.Checked = false; // 보유 전환 시 기존 예약매수 체크 해제 (자동청산 미설정 상태)
+                    chkDeductDepositCash.Checked = true; // 실제 매수 체결 반영 경로이므로 예수금 차감 기본 체크
                     numQuantity.Value = Math.Max(1, existingItem.Quantity);
                     decimal defaultBuy = existingItem.CurrentPrice > 0m
                         ? (_dialogMarket == MarketRegion.US ? Math.Round(existingItem.CurrentPrice, 2) : Math.Round(existingItem.CurrentPrice, 0))
                         : existingItem.BuyPrice;
                     numBuyPrice.Value = Math.Max(0, Math.Min(numBuyPrice.Maximum, defaultBuy));
+                    UpdateDeductDepositCashUi();
                     this.Shown += (s, e) =>
                     {
                         numQuantity.Focus();
@@ -86,16 +112,39 @@ namespace GateHelper.StockAdvisor
                 else if (existingItem.IsWatchlist)
                 {
                     rdoWatchlist.Checked = true;
+                    chkDeductDepositCash.Checked = false;
+                    UpdateDeductDepositCashUi();
                 }
                 else
                 {
                     rdoHolding.Checked = true;
+                    chkDeductDepositCash.Checked = false; // 기존 보유 수정 시 이중 차감 방지를 위해 기본 해제
+                    UpdateDeductDepositCashUi();
                 }
             }
             else
             {
                 Item = new StockHoldingItem();
+                chkDeductDepositCash.Checked = false; // 기존 보유 종목 사후 등록 이중 차감 방지를 위해 기본 해제
+                UpdateDeductDepositCashUi();
             }
+        }
+
+        private void UpdateDeductDepositCashUi()
+        {
+            if (chkDeductDepositCash == null) return;
+            bool isHolding = rdoHolding != null && rdoHolding.Checked;
+            chkDeductDepositCash.Enabled = isHolding;
+            if (!isHolding)
+            {
+                chkDeductDepositCash.Checked = false;
+                chkDeductDepositCash.Text = "예수금에서 매수금액 차감 (보유 종목 선택 시 활성화)";
+                return;
+            }
+
+            decimal estAmount = numQuantity.Value * numBuyPrice.Value;
+            string amtStr = estAmount > 0m ? MarketFormatHelper.FormatPrice(estAmount, _dialogMarket) : "0";
+            chkDeductDepositCash.Text = $"예수금에서 매수금액 차감 (예상: {amtStr} · 수수료 미포함)";
         }
 
         private void InitializeCustomUi()
@@ -105,7 +154,7 @@ namespace GateHelper.StockAdvisor
                 Dock = DockStyle.Fill,
                 Padding = new Padding(22, 18, 22, 18),
                 ColumnCount = 2,
-                RowCount = 10,
+                RowCount = 11,
                 BackColor = Color.FromArgb(20, 24, 34)
             };
             pnlMain.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 120));
@@ -120,7 +169,8 @@ namespace GateHelper.StockAdvisor
             pnlMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 28)); // 6: 안내 라벨
             pnlMain.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); // 7: 메모
             pnlMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); // 8: 증권앱 주문 체크
-            pnlMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 45)); // 9: 버튼 행
+            pnlMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 32)); // 9: 예수금 차감 체크
+            pnlMain.RowStyles.Add(new RowStyle(SizeType.Absolute, 45)); // 10: 버튼 행
 
             Font lblFont = new Font("Malgun Gothic", 9.5f, FontStyle.Bold);
             Font inputFont = new Font("Segoe UI", 9.5f);
@@ -402,9 +452,31 @@ namespace GateHelper.StockAdvisor
                     ? "증권앱에 지정가 예약매수 주문 걸어둠 (관심종목)"
                     : "증권앱에 손절/익절 자동청산 주문 걸어둠 (보유종목)";
             }
-            rdoHolding.CheckedChanged += (s, e) => UpdateBrokerOrderText();
-            rdoWatchlist.CheckedChanged += (s, e) => UpdateBrokerOrderText();
+            rdoHolding.CheckedChanged += (s, e) => { UpdateBrokerOrderText(); UpdateDeductDepositCashUi(); };
+            rdoWatchlist.CheckedChanged += (s, e) => { UpdateBrokerOrderText(); UpdateDeductDepositCashUi(); };
+            numQuantity.ValueChanged += (s, e) => UpdateDeductDepositCashUi();
+            numBuyPrice.ValueChanged += (s, e) => UpdateDeductDepositCashUi();
             UpdateBrokerOrderText();
+
+            var lblDeposit = new Label
+            {
+                Text = "예수금 반영:",
+                Font = lblFont,
+                ForeColor = Color.FromArgb(120, 235, 175),
+                Anchor = AnchorStyles.Left,
+                AutoSize = true
+            };
+            chkDeductDepositCash = new CheckBox
+            {
+                Text = "예수금에서 매수금액 차감 (예상: 0 · 수수료 미포함)",
+                Font = new Font("Malgun Gothic", 9f),
+                ForeColor = Color.FromArgb(120, 235, 175),
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 4, 0, 0),
+                Cursor = Cursors.Hand,
+                Checked = _isConvertToHoldingMode
+            };
 
             pnlMain.Controls.Add(lblSearch, 0, 0);
             pnlMain.Controls.Add(pnlCodeRow, 1, 0);
@@ -433,8 +505,11 @@ namespace GateHelper.StockAdvisor
             pnlMain.Controls.Add(lblBroker, 0, 8);
             pnlMain.Controls.Add(chkBrokerOrder, 1, 8);
 
+            pnlMain.Controls.Add(lblDeposit, 0, 9);
+            pnlMain.Controls.Add(chkDeductDepositCash, 1, 9);
+
             pnlMain.SetColumnSpan(pnlBtns, 2);
-            pnlMain.Controls.Add(pnlBtns, 0, 9);
+            pnlMain.Controls.Add(pnlBtns, 0, 10);
 
             this.Controls.Add(pnlMain);
             this.CancelButton = btnCancel;

@@ -668,9 +668,19 @@ namespace GateHelper.StockAdvisor
                         _portfolio.Items.Add(dlg.Item);
                     }
 
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, dlg.Item.Quantity, dlg.Item.BuyPrice, dlg.DeductFromDepositCash);
+
                     SavePortfolio();
                     UpdateUi(); // AI 진단 중이더라도 등록 즉시 화면에 0.01초 만에 표시!
                     _ = RefreshPricesAsync();
+
+                    if (cashRes.Deducted)
+                    {
+                        string cashMsg = cashRes.Shortfall > 0m
+                            ? $"[{dlg.Item.StockName}] 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (부족분 {MarketFormatHelper.FormatPrice(cashRes.Shortfall, _activeMarket)} → 잔고 0 보정, 예수금 확인 필요)"
+                            : $"[{dlg.Item.StockName}] 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})";
+                        ToastNotification.Show(cashMsg, "예수금 차감 반영", cashRes.Shortfall > 0m ? ToastIcon.Warning : ToastIcon.Info, autoCloseMs: 3500);
+                    }
                 }
             }
         }
@@ -1075,17 +1085,26 @@ namespace GateHelper.StockAdvisor
                     {
                         item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
                     }
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash);
+
                     SavePortfolio();
                     UpdateUi();
                     _ = RefreshPricesAsync();
+                    string cashNote = string.Empty;
+                    if (cashRes.Deducted)
+                    {
+                        cashNote = cashRes.Shortfall > 0m
+                            ? $"\n• 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (부족분 {MarketFormatHelper.FormatPrice(cashRes.Shortfall, _activeMarket)} → 잔고 0 보정, 예수금 확인 필요)"
+                            : $"\n• 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})";
+                    }
                     string exitNote = item.IsBrokerOrderSet
                         ? " · [✓ 자동청산 설정됨]"
                         : "\n※ HTS에서 손절/익절 자동청산을 설정한 뒤 종목명 앞 체크박스를 켜주세요.";
                     ToastNotification.Show(
-                        $"[{item.StockName}] 보유 전환 완료 ({item.Quantity:N0}주 · 평단 {MarketFormatHelper.FormatPrice(item.BuyPrice, _activeMarket)}){exitNote}",
+                        $"[{item.StockName}] 보유 전환 완료 ({item.Quantity:N0}주 · 평단 {MarketFormatHelper.FormatPrice(item.BuyPrice, _activeMarket)}){exitNote}{cashNote}",
                         "🛒 매수 완료",
-                        ToastIcon.Success,
-                        autoCloseMs: 3500);
+                        cashRes.Shortfall > 0m ? ToastIcon.Warning : ToastIcon.Success,
+                        autoCloseMs: 4000);
                 }
             }
         }
@@ -1109,9 +1128,24 @@ namespace GateHelper.StockAdvisor
                     {
                         item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
                     }
+                    if (wasWatchlistBeforeEdit && item.Quantity > 0)
+                    {
+                        item.IsReservedBuyOrderSet = false;
+                        item.WasReservedBuyCancelAlerted = false;
+                    }
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash);
+
                     SavePortfolio();
                     UpdateUi(); // 수정 즉시 화면에 반영!
                     _ = RefreshPricesAsync();
+
+                    if (cashRes.Deducted)
+                    {
+                        string cashMsg = cashRes.Shortfall > 0m
+                            ? $"[{item.StockName}] 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (부족분 {MarketFormatHelper.FormatPrice(cashRes.Shortfall, _activeMarket)} → 잔고 0 보정, 예수금 확인 필요)"
+                            : $"[{item.StockName}] 예수금 -{MarketFormatHelper.FormatPrice(cashRes.ActualDeducted, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})";
+                        ToastNotification.Show(cashMsg, "예수금 차감 반영", cashRes.Shortfall > 0m ? ToastIcon.Warning : ToastIcon.Info, autoCloseMs: 3500);
+                    }
                 }
             }
         }

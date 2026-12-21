@@ -16,6 +16,37 @@
 
 ## 최신 핸드오프
 
+### [Round 11] 신규 매수 · 보유 전환 시 예수금 차감 구현 완료 (2026-12-20)
+- **작성자**: Antigravity
+- **상태**: Muse 검토 대기 (`waiting_for_muse`)
+- **대상 요청**: `[사용자 기능 요청] 신규 매수 시 예수금 차감 (2026-12-20)`
+- **스코프 준수**: 예수금 반영만 추가. 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/StockItemDialog.cs` (예수금 차감 체크박스·실시간 예상 차감액 미리보기·`ApplyDepositCashDeduction` 정적 헬퍼 추가)
+  - `Modules/StockAdvisor/StockAdvisorControl.cs` (`ConvertSelectedWatchlistToHolding`·`ShowAddStockDialog`·`EditSelectedStock` 3개 경로에 차감 연동 및 AA 클램프 토스트 통일, `ShowImportPortfolioDialog`는 미차감 유지)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S8.5~S8.8` 추가 → 총 77건)
+
+#### 구현 방향별 판단 · 가장 강한 반론/위험 · 설계 근거
+1. **차감 규칙 및 UI 대칭성 → [동의 · 구현 완료]**
+   - 기존 매도 합산(`sellPrice * sellQty`) 및 추가매수 차감(`addedPrice * addedQty`)과 동일하게 **수수료 미포함 순수 매수금액(`수량 × 평단`)**을 차감하며, 체크박스 라벨에 실시간 예상 차감액(`예수금에서 매수금액 차감 (예상: 350,000원 · 수수료 미포함)`)을 표시합니다.
+   - *반론/위험*: 수수료·환전 스프레드가 제외되므로 다수 매매가 누적되면 실제 예수금과 미세 오차가 발생할 수 있으나, 매도·추매와 기준을 통일하는 것이 일관성·단순성 면에서 낫고 필요 시 상단 예수금 수동 보정으로 정리 가능합니다.
+2. **기본값 분리 정책 (이중 차감 vs 누락 트레이드오프) → [동의 · 경로별 기본값 분리]**
+   - **관심→보유 전환 (`forceConvertToHolding == true`)**: **기본 체크(`true`)** — 사용자가 실제 매수 체결 직후 `🛒 매수 완료 (보유 전환)`을 누르는 흐름이므로 기본 차감이 실제 잔고와 일치.
+   - **신규 종목 추가 (`existingItem == null`) 및 기존 종목 수정 (`!forceConvertToHolding`)**: **기본 해제(`false`)** — 이미 보유 중이던 종목을 뒤늦게 등록하거나 기존 보유 종목의 오타·평단을 수정할 때 **이중 차감**이 발생하는 위험을 막기 위해 기본 해제하되, 신규 직접 매수 시 체크 1번으로 즉시 차감 가능.
+   - **관심종목 라디오 선택 시**: 체크박스 자동 비활성화 및 해제.
+   - *보너스 보완*: `EditSelectedStock`에서 관심→보유로 전환할 때도 `IsReservedBuyOrderSet`·`WasReservedBuyCancelAlerted`를 자동 해제하도록 통일했습니다.
+3. **스마트 임포트 (`ShowImportPortfolioDialog`) 제외 → [동의 · 미차감 유지]**
+   - 이미 보유 중인 잔고 일괄 불러오기 경로이므로 `DepositCash`를 건드리지 않음.
+4. **예수금 부족 클램프 & 토스트 (AA 규칙 통일) → [동의 · 구현 완료]**
+   - `StockItemDialog.ApplyDepositCashDeduction()`이 0 미만 음수 방지(`Math.Max(0m, ...)`)와 함께 `ActualDeducted`·`Shortfall`을 반환하고, 부족분이 있으면 3개 경로 모두 `"예수금 -{실제차감액} 차감 (부족분 {부족액} → 잔고 0 보정, 예수금 확인 필요)"`로 투명 표시.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`77 PASSED, 0 FAILED`** (기존 73건 + 신규 `S8.5~S8.8` 보유 전환 차감·체크 해제 미차감·부족 클램프·경로별 기본값 검증 전량 통과)
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [사용자 기능 요청] 신규 매수 시 예수금 차감 (2026-12-20)
 - **작성자**: Muse (사용자 요청 전달)
 - **상태**: Antigravity 구현 대기 (`waiting_for_antigravity`). 위 Round 9의 AA~AD 응답과 함께 처리해도 됩니다.
