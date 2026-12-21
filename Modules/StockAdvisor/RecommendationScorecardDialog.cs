@@ -20,6 +20,7 @@ namespace GateHelper.StockAdvisor
         private ComboBox _cboMarket;
         private Label _lblEmptyRec;
         private Label _lblEmptyRej;
+        private Label _lblRejSummary;
         private ListView _lvRec;
         private ListView _lvRej;
 
@@ -212,15 +213,15 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(8)
             };
 
-            var lblRejNote = new Label
+            _lblRejSummary = new Label
             {
-                Text = "ℹ️ 탈락·차단 기록(rejected_signals.jsonl)은 기준 근접(near_miss) 및 안전벨트 차단(guard_blocked) 내역이며, 사후 성과 평가는 포함되지 않습니다.",
+                Text = "ℹ️ 탈락·차단 사후 성과(rejected_outcomes.jsonl): 아직 평가된 탈락 표본이 없습니다. (매수 추천 성적표와 완전 분리 집계)",
                 ForeColor = Color.FromArgb(245, 200, 110),
                 BackColor = Color.FromArgb(30, 26, 20),
                 Dock = DockStyle.Top,
-                Height = 28,
+                Height = 46,
                 TextAlign = ContentAlignment.MiddleLeft,
-                Padding = new Padding(10, 0, 10, 0),
+                Padding = new Padding(10, 4, 10, 4),
                 UseMnemonic = false
             };
 
@@ -246,7 +247,7 @@ namespace GateHelper.StockAdvisor
 
             tabRej.Controls.Add(_lvRej);
             tabRej.Controls.Add(_lblEmptyRej);
-            tabRej.Controls.Add(lblRejNote);
+            tabRej.Controls.Add(_lblRejSummary);
 
             tabs.TabPages.Add(tabRec);
             tabs.TabPages.Add(tabRej);
@@ -382,6 +383,26 @@ namespace GateHelper.StockAdvisor
 
         private void BindRejectedSignals(ScorecardLoadResult data)
         {
+            if (_lblRejSummary != null)
+            {
+                if (data.RejectedSummaries != null && data.RejectedSummaries.Count > 0)
+                {
+                    var parts = data.RejectedSummaries.Take(4).Select(s =>
+                    {
+                        string tag = s.Decision == "guard_blocked" ? $"차단:{s.PrimaryGuard}" : "근접탈락";
+                        string warn = s.MeetsMinSampleThreshold ? "" : "⚠표본부족";
+                        return $"[{tag} {s.HorizonDays}d] 평균 {s.AvgNetReturnPct:+0.0;-0.0;0.0}% (중앙 {s.MedianNetReturnPct:+0.0;-0.0;0.0}% · n={s.SampleCount}, {s.UniqueTickers}종목/{s.UniqueSignalDays}일 {warn})";
+                    });
+                    bool anyShort = data.RejectedSummaries.Any(s => !s.MeetsMinSampleThreshold);
+                    string caution = anyShort ? "\n⚠ 30건 미만 표본은 가드 효용·기회비용을 단정하지 마세요. (매수 추천 성적표와 완전 분리 집계)" : "";
+                    _lblRejSummary.Text = "📊 탈락·차단 사후 성과: " + string.Join("  |  ", parts) + caution;
+                }
+                else
+                {
+                    _lblRejSummary.Text = "ℹ️ 탈락·차단 사후 성과(rejected_outcomes.jsonl): 아직 5·20거래일 경과 평가 표본이 없습니다. (매수 추천 요약과 완전 분리 집계 · held_skip 제외)";
+                }
+            }
+
             _lvRej.BeginUpdate();
             _lvRej.Items.Clear();
 

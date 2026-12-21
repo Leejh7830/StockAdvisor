@@ -742,6 +742,18 @@ class StockAdvisorVerificationTests
                     AssertTrue(!vZeroQty.IsValid && !vZeroPrice.IsValid && vSwap.IsValid && vSwap.NeedsConfirmation && vOk.IsValid && !vOk.NeedsConfirmation,
                         "S8.3 Additional-buy input validation blocks <=0 and flags swap/outlier suspect");
 
+                    // [Muse AA] 예수금보다 추가 매입액이 클 때 실제 차감액과 부족분을 분리 반환(조용한 전액 차감 과장 방지)
+                    var lowCashPortfolio = new PortfolioData { DepositCash = 20000m };
+                    var lowCashItem = CreateHealthyBuyCandidate();
+                    lowCashItem.Quantity = 2;
+                    lowCashItem.BuyPrice = 10000m;
+                    var clampRes = StockAdditionalBuyDialog.ApplyAdditionalBuy(
+                        lowCashItem, lowCashPortfolio, 5, 10000m, deductDepositCash: true, registerJournal: false, memo: "", market: MarketRegion.KR);
+                    AssertTrue(clampRes.Applied && clampRes.AddedAmount == 50000m &&
+                               clampRes.ActualCashDeducted == 20000m && clampRes.CashShortfall == 30000m &&
+                               lowCashPortfolio.DepositCash == 0m,
+                        "S8.4 Muse AA: Cash clamp reports ActualCashDeducted (20000) and CashShortfall (30000) transparently");
+
                     // ============================================================
                     // [Suite 9] HTS 대조기 수량 대조 (일치·등록불일치·청산부족·구형표)
                     // ============================================================
@@ -828,6 +840,15 @@ class StockAdvisorVerificationTests
                                    nm5["primary_guard"]?.ToString() == "none" &&
                                    nm5["next_open_net_return_pct"] != null,
                             "S10.4 Muse X & W2: Missing both target/stop -> both null, first_hit=not_applicable, next_open_net_return_pct present");
+
+                        // [Muse AB] 탈락 사후 성과 화면 분리 집계 (decision·primary_guard·horizon별 고유 종목·신호일 + 표본 30건 미만 플래그)
+                        var rejSummaries = RecommendationScorecardService.SummarizeRejectedOutcomes(tempRejOutW);
+                        var gb5Sum = rejSummaries.FirstOrDefault(s => s.Decision == "guard_blocked" && s.PrimaryGuard == "overheat" && s.HorizonDays == 5);
+                        var nm5Sum = rejSummaries.FirstOrDefault(s => s.Decision == "near_miss" && s.PrimaryGuard == "none" && s.HorizonDays == 5);
+                        AssertTrue(rejSummaries.Count == 4 && gb5Sum != null && gb5Sum.SampleCount == 1 &&
+                                   gb5Sum.UniqueTickers == 1 && gb5Sum.UniqueSignalDays == 1 && !gb5Sum.MeetsMinSampleThreshold &&
+                                   nm5Sum != null && nm5Sum.SampleCount == 1 && !nm5Sum.MeetsMinSampleThreshold,
+                            "S10.5 Muse AB: SummarizeRejectedOutcomes groups by decision/primary_guard/horizon with unique tickers/days and <30 sample warning");
                     }
                     finally
                     {

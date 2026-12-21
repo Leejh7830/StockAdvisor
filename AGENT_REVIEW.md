@@ -16,6 +16,38 @@
 
 ## 최신 핸드오프
 
+### [Round 10] Muse Round 9 지적 AA~AD 응답·반박 및 보완 완료 (2026-12-20)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 9(추가매수 반영·수량 대조·탈락 성과 W+X~Z) 재검토 (2026-12-20, 70dba98)`
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/StockAdditionalBuyDialog.cs`, `Modules/StockAdvisor/StockAdvisorControl.cs` (AA)
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs`, `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (AB)
+  - `Modules/StockAdvisor/BrokerOrderComparisonDialog.cs` (AC·AD)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S8.4`, `S10.5` 추가 → 총 73건)
+
+#### Muse 지적 AA~AD별 판단 · 가장 강한 반론/위험 · 조치
+- **AA (예수금 차감 클램프 시 토스트 과장) → [동의 · 수정 완료]**
+  - *반론/위험*: 예수금을 수시로 동기화하지 않는 사용자에게 매번 모달 경고를 띄우면 UX가 번거로워질 수 있음. 따라서 흐름을 끊는 팝업 대신 완료 토스트 1줄에만 실제 차감액과 부족분을 투명하게 병기하는 것이 최적.
+  - *조치*: `StockAdditionalBuyDialog.ApplyAdditionalBuy()` 반환 튜플에 `ActualCashDeducted`·`CashShortfall`을 추가하고, 부족분(`> 0`)이 있으면 토스트에 `"예수금 -{실제차감액} 차감 (부족분 {부족액} → 잔고 0 보정, 예수금 확인 필요)"` 표시 (`S8.4`).
+- **AB (`rejected_outcomes.jsonl` 화면 분리 집계 부재) → [동의 · 구현 완료]**
+  - *반론/위험*: 표본이 적은 초기 단계에서 탈락 성과 숫자가 매수 추천 성적표와 섞여 보이면 "가드를 풀어야 하나" 하는 성급한 오판을 유발할 위험이 있음. 반드시 탈락·차단 탭 내부에만 완전 분리 배치하고 30건 미만 표본 주의 문구를 함께 띄워야 함.
+  - *조치*: `RecommendationScorecardService.SummarizeRejectedOutcomes()` 추가(`decision`·`primary_guard`·`horizon_days`별 평균·중앙값·`UniqueTickers`·`UniqueSignalDays`·`MeetsMinSampleThreshold`, `unverifiable_window_expired`·`held_skip` 제외) 및 `RecommendationScorecardDialog` 탈락·차단 탭 상단(`_lblRejSummary`)에 분리 표시 (`S10.5`).
+- **AC (비율 청산 수량 `Floor` 환산 경계) → [부분 동의 · 안내 문구 보강]**
+  - *반박/근거*: 국내 주식은 1주 단위 정수 주문이므로 실제 증권사 스탑로스 엔진도 비율(%) 청산 시 소수점 이하 내림(`Floor`)을 적용하며, 보유 3주에 33% 설정이면 1주만 청산되고 나머지 2주는 어차피 무방비이므로 `청산부족` 경고 자체는 오경고가 아닌 **정확한 위험 알림**입니다(`100%` 미만 비율은 항상 `EffectiveHtsExitQty < HtsHoldingQty`).
+  - *보완*: 소수 보유에서 1주 미만 절사(`0주`) 시 사용자가 환산 기준을 오해하지 않도록 상세 리포트 경고 문구에 `[비율 N% 내림(Floor) 환산 기준]`을 명시.
+- **AD (프로그램 미보유인데 HTS 보유가 있는 경우 수량 경고 없음) → [반박 · 의도된 동작 유지 + 관심종목 예외 안내 추가]**
+  - *반박/근거*: 프로그램에 미등록이거나 관심종목(`Quantity == 0`)인 행은 이미 대조 상태 열에서 `❓ 미보유종목`으로 최상단 경고가 표시되며, 수량 열도 `-/보유/청산`으로 프로그램 수량 부재를 명시합니다(`BrokerOrderComparisonDialog.cs:81-83`). 여기에 `IsProgramQtyMismatch`까지 동시에 켜면 **동일 원인(미보유/미전환)에 대해 상태 열과 수량 열 양쪽에서 이중 경보가 중복**됩니다.
+  - *예외 보완*: 단, 프로그램에 `관심종목(0주)`으로 등록돼 있는데 HTS에 실제 보유수량이 있는 경우(`MatchedHoldingItem != null && !IsHeldInPortfolio && HasHtsHoldingQty`)에는 상세 리포트에 `"관심종목(0주)으로 등록되어 있으나 HTS에 N주 보유 중 — 우클릭 [매수 완료(보유 전환)] 확인 필요"` 1줄 안내를 추가해 이중 경보 없이 실용성을 보완했습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`73 PASSED, 0 FAILED`** (기존 71건 + 신규 `S8.4`·`S10.5` 전량 통과)
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [Muse 검토] Round 9(추가매수 반영·수량 대조·탈락 성과 W+X~Z) 재검토 (2026-12-20, `4a9c0fb`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)

@@ -99,11 +99,25 @@ namespace GateHelper.StockAdvisor.Services
         public int Samples20d { get; set; }
     }
 
+    public class RejectedOutcomeSummary
+    {
+        public string Decision { get; set; } = "guard_blocked";
+        public string PrimaryGuard { get; set; } = "none";
+        public int HorizonDays { get; set; }
+        public int SampleCount { get; set; }
+        public int UniqueTickers { get; set; }
+        public int UniqueSignalDays { get; set; }
+        public decimal AvgNetReturnPct { get; set; }
+        public decimal MedianNetReturnPct { get; set; }
+        public bool MeetsMinSampleThreshold => SampleCount >= OutcomeTrackingService.MinSampleSizeForTuning;
+    }
+
     public class ScorecardLoadResult
     {
         public List<ScorecardRow> Recommendations { get; set; } = new List<ScorecardRow>();
         public List<RejectedSignalRow> RejectedSignals { get; set; } = new List<RejectedSignalRow>();
         public List<OutcomeGroupSummary> Summaries { get; set; } = new List<OutcomeGroupSummary>();
+        public List<RejectedOutcomeSummary> RejectedSummaries { get; set; } = new List<RejectedOutcomeSummary>();
         public List<string> ReadErrors { get; set; } = new List<string>();
         public int SkippedMalformedLines { get; set; }
         public bool HasReadError => ReadErrors.Count > 0;
@@ -123,11 +137,13 @@ namespace GateHelper.StockAdvisor.Services
             string rejectedPath = null,
             int? recentDays = null,
             string marketFilter = null,
-            DateTime? asOfDate = null)
+            DateTime? asOfDate = null,
+            string rejectedOutcomesPath = null)
         {
             string recPath = string.IsNullOrWhiteSpace(recommendationsPath) ? RecommendationLogService.ResolveLogFilePath() : recommendationsPath;
             string outPath = string.IsNullOrWhiteSpace(outcomesPath) ? OutcomeTrackingService.ResolveOutcomesPath() : outcomesPath;
             string rejPath = string.IsNullOrWhiteSpace(rejectedPath) ? RecommendationLogService.ResolveRejectedLogFilePath() : rejectedPath;
+            string rejOutPath = string.IsNullOrWhiteSpace(rejectedOutcomesPath) ? OutcomeTrackingService.ResolveRejectedOutcomesPath() : rejectedOutcomesPath;
 
             DateTime cutoffDate = (recentDays.HasValue && recentDays.Value > 0)
                 ? (asOfDate ?? DateTime.Today).Date.AddDays(-recentDays.Value)
@@ -295,7 +311,92 @@ namespace GateHelper.StockAdvisor.Services
 
             // 4. 상단 요약은 현재 기간·시장 필터와 동일한 조건으로 OutcomeTrackingService.SummarizeOutcomes() 재사용
             result.Summaries = OutcomeTrackingService.SummarizeOutcomes(outPath, recentDays, marketFilter, asOfDate);
+            // 5. [Muse AB] 탈락·차단 사후 성과(rejected_outcomes.jsonl)는 매수 추천 요약과 완전 분리해 별도 집계
+            result.RejectedSummaries = SummarizeRejectedOutcomes(rejOutPath, recentDays, marketFilter, asOfDate);
             result.SkippedMalformedLines = malformed;
+            return result;
+        }
+
+        /// <summary>
+        /// [Muse AB] rejected_outcomes.jsonl을 읽기 전용으로 파싱해 decision·primary_guard·horizon별 요약(고유 종목·신호일 포함)을 반환합니다.
+        /// (매수 추천 요약과 절대 섞지 않음, unverifiable_window_expired 및 held_skip 제외)
+        /// </summary>
+        public static List<RejectedOutcomeSummary> SummarizeRejectedOutcomes(
+            string rejectedOutcomesPath,
+            int? recentDays = null,
+            string marketFilter = null,
+            DateTime? asOfDate = null)
+        {
+            var result = new List<RejectedOutcomeSummary>();
+            if (string.IsNullOrWhiteSpace(rejectedOutcomesPath) || !File.Exists(rejectedOutcomesPath)) return result;
+
+            DateTime cutoffDate = (recentDays.HasValue && recentDays.Value > 0)
+                ? (asOfDate ?? DateTime.Today).Date.AddDays(-recentDays.Value)
+                : DateTime.MinValue;
+
+            var rows = new List<(string Decision, string PrimaryGuard, int Horizon, string Ticker, string SignalDay, decimal NetRet)>();
+            var lines = SafeReadLines(rejectedOutcomesPath, out _);
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var obj = ParseRaw(line);
+                if (obj == null) continue;
+                try
+                {
+                    if (string.Equals(obj["status"]?.ToString(), "unverifiable_window_expired", StringComparison.OrdinalIgnoreCase)) continue;
+                    string decision = obj["decision"]?.ToString()?.Trim();
+                    if (!string.Equals(decision, "near_miss", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(decision, "guard_blocked", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    string ts = obj["ts"]?.ToString()?.Trim();
+                    string ticker = obj["ticker"]?.ToString()?.Trim();
+                    if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
+
+                    DateTime sigDate = ParseSignalDate(ts);
+                    string market = (obj["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
+                    if (cutoffDate != DateTime.MinValue && sigDate != DateTime.MinValue && sigDate.Date < cutoffDate) continue;
+                    if (!string.IsNullOrWhiteSpace(marketFilter) &&
+                        !string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) &&
+                        !string.Equals(market, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var hTok = obj["horizon_days"];
+                    var retTok = obj["net_return_pct"];
+                    if (hTok == null || hTok.Type != JTokenType.Integer) continue;
+                    if (retTok == null || (retTok.Type != JTokenType.Float && retTok.Type != JTokenType.Integer)) continue;
+
+                    int horizon = hTok.Value<int>();
+                    decimal netRet = retTok.Value<decimal>();
+                    string primaryGuard = obj["primary_guard"]?.ToString()?.Trim();
+                    if (string.IsNullOrWhiteSpace(primaryGuard)) primaryGuard = "none";
+
+                    string sigDay = sigDate != DateTime.MinValue ? sigDate.ToString("yyyy-MM-dd") : ts.Substring(0, Math.Min(10, ts.Length));
+                    rows.Add((decision.ToLowerInvariant(), primaryGuard.ToLowerInvariant(), horizon, ticker.ToUpperInvariant(), sigDay, netRet));
+                }
+                catch { }
+            }
+
+            foreach (var grp in rows.GroupBy(r => new { r.Decision, r.PrimaryGuard, r.Horizon })
+                                    .OrderBy(g => g.Key.Decision)
+                                    .ThenBy(g => g.Key.PrimaryGuard)
+                                    .ThenBy(g => g.Key.Horizon))
+            {
+                var rets = grp.Select(x => x.NetRet).OrderBy(x => x).ToList();
+                int n = rets.Count;
+                decimal median = (n % 2 == 1) ? rets[n / 2] : Math.Round((rets[n / 2 - 1] + rets[n / 2]) / 2m, 2);
+
+                result.Add(new RejectedOutcomeSummary
+                {
+                    Decision = grp.Key.Decision,
+                    PrimaryGuard = grp.Key.PrimaryGuard,
+                    HorizonDays = grp.Key.Horizon,
+                    SampleCount = n,
+                    UniqueTickers = grp.Select(x => x.Ticker).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    UniqueSignalDays = grp.Select(x => x.SignalDay).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    AvgNetReturnPct = Math.Round(rets.Average(), 2),
+                    MedianNetReturnPct = median
+                });
+            }
+
             return result;
         }
 

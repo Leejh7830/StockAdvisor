@@ -127,7 +127,7 @@ namespace GateHelper.StockAdvisor
         /// 보유 종목에 추가매수 결과를 반영합니다. (단위 테스트 및 UI 공용 단일 진입점)
         /// - 수량 합산, 가중평균 평단 갱신, 예약매수 체크 해제/경보 초기화, 예수금 차감(선택), 복기 항목 생성(선택)
         /// </summary>
-        public static (bool Applied, int NewQuantity, decimal NewAvgPrice, decimal AddedAmount, TradeJournalEntry JournalEntry)
+        public static (bool Applied, int NewQuantity, decimal NewAvgPrice, decimal AddedAmount, decimal ActualCashDeducted, decimal CashShortfall, TradeJournalEntry JournalEntry)
             ApplyAdditionalBuy(
                 StockHoldingItem item,
                 PortfolioData portfolio,
@@ -140,7 +140,7 @@ namespace GateHelper.StockAdvisor
         {
             if (item == null || addedQty <= 0 || addedPrice <= 0m)
             {
-                return (false, item?.Quantity ?? 0, item?.BuyPrice ?? 0m, 0m, null);
+                return (false, item?.Quantity ?? 0, item?.BuyPrice ?? 0m, 0m, 0m, 0m, null);
             }
 
             int oldQty = item.Quantity;
@@ -157,8 +157,13 @@ namespace GateHelper.StockAdvisor
                 item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
             }
 
+            decimal actualCashDeducted = 0m;
+            decimal cashShortfall = 0m;
             if (deductDepositCash && portfolio != null)
             {
+                decimal available = Math.Max(0m, portfolio.DepositCash);
+                actualCashDeducted = Math.Min(available, calc.AddedAmount);
+                cashShortfall = Math.Max(0m, calc.AddedAmount - available);
                 portfolio.DepositCash = Math.Max(0m, portfolio.DepositCash - calc.AddedAmount);
             }
 
@@ -182,7 +187,7 @@ namespace GateHelper.StockAdvisor
                 };
             }
 
-            return (true, calc.NewQuantity, calc.NewAvgPrice, calc.AddedAmount, journalEntry);
+            return (true, calc.NewQuantity, calc.NewAvgPrice, calc.AddedAmount, actualCashDeducted, cashShortfall, journalEntry);
         }
 
         private void InitializeUi()

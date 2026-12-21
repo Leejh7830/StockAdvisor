@@ -965,9 +965,13 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 _ = RefreshMarketThermometerAsync();
 
-                string cashNote = dlg.DeductFromDepositCash
-                    ? $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.AddedAmount, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})"
-                    : "";
+                string cashNote = string.Empty;
+                if (dlg.DeductFromDepositCash)
+                {
+                    cashNote = applied.CashShortfall > 0m
+                        ? $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.ActualCashDeducted, _activeMarket)} 차감 (부족분 {MarketFormatHelper.FormatPrice(applied.CashShortfall, _activeMarket)} → 잔고 0 보정, 예수금 확인 필요)"
+                        : $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.ActualCashDeducted, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})";
+                }
                 string journalNote = applied.JournalEntry != null ? "\n• 매매복기에 추가매수 이력이 기록되었습니다." : "";
                 ToastNotification.Show(
                     $"[{item.StockName}] +{dlg.AddedQuantity:N0}주 ({MarketFormatHelper.FormatPrice(dlg.AddedPrice, _activeMarket)}) 반영 완료\n합산 {applied.NewQuantity:N0}주 · 새 평단 {MarketFormatHelper.FormatPrice(applied.NewAvgPrice, _activeMarket)} (예약매수 체크 해제){cashNote}{journalNote}",

@@ -1020,9 +1020,14 @@ namespace GateHelper.StockAdvisor
                 if (item.IsExitQtyShortage)
                 {
                     int uncovered = Math.Max(0, item.HtsHoldingQty - item.EffectiveHtsExitQty);
-                    AppendGuideText($"• [⚠️ 수량 확인 필요 — 청산 설정 수량 부족]: HTS 보유수량({item.HtsHoldingQty:N0}주) 대비 청산 설정 수량({item.EffectiveHtsExitQty:N0}주)이 부족해 {uncovered:N0}주가 손절·익절 무방비 상태입니다.\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
+                    string ratioNote = item.HtsExitQtyIsPercent ? $" [비율 {item.HtsExitQtyPercent:F0}% 내림(Floor) 환산 기준]" : string.Empty;
+                    AppendGuideText($"• [⚠️ 수량 확인 필요 — 청산 설정 수량 부족]: HTS 보유수량({item.HtsHoldingQty:N0}주) 대비 청산 설정 수량({item.EffectiveHtsExitQty:N0}주{ratioNote})이 부족해 {uncovered:N0}주가 손절·익절 무방비 상태입니다.\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
                 }
                 AppendGuideText("\n", Color.White, FontStyle.Regular);
+            }
+            else if (item.MatchedHoldingItem != null && !item.IsHeldInPortfolio && item.HasHtsHoldingQty)
+            {
+                AppendGuideText($"• [ℹ️ 관심종목 보유 전환 확인]: 프로그램에는 관심종목(0주)으로 등록되어 있으나 HTS에는 {item.HtsHoldingQty:N0}주 보유 중입니다. 우클릭 [매수 완료(보유 전환)] 반영 여부를 확인하세요.\n\n", Color.FromArgb(145, 210, 255), FontStyle.Bold);
             }
 
             // 본문 안내
