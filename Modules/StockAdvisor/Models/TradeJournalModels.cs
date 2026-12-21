@@ -12,6 +12,10 @@ namespace GateHelper.StockAdvisor.Models
     {
         public string Id { get; set; } = Guid.NewGuid().ToString("N");
         public DateTime TradeDate { get; set; } = DateTime.Now;
+        /// <summary>
+        /// 거래 구분 ("매도" 기본값 — 기존 기록 100% 하위 호환 / "추가매수" — 승률·실현손익 집계 제외 이력용)
+        /// </summary>
+        public string TradeType { get; set; } = "매도";
         public string StockCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
         public string EntryStrategy { get; set; } = "수동/기타";
@@ -22,13 +26,16 @@ namespace GateHelper.StockAdvisor.Models
         public string Memo { get; set; } = string.Empty;
 
         [JsonIgnore]
-        public decimal RealizedProfit => (SellPrice - BuyPrice) * Quantity;
+        public bool IsBuyRecord => string.Equals(TradeType, "추가매수", StringComparison.OrdinalIgnoreCase);
 
         [JsonIgnore]
-        public decimal ProfitRate => BuyPrice > 0m ? Math.Round((SellPrice - BuyPrice) / BuyPrice * 100m, 2) : 0m;
+        public decimal RealizedProfit => IsBuyRecord ? 0m : (SellPrice - BuyPrice) * Quantity;
 
         [JsonIgnore]
-        public bool IsWin => SellPrice > BuyPrice;
+        public decimal ProfitRate => (!IsBuyRecord && BuyPrice > 0m) ? Math.Round((SellPrice - BuyPrice) / BuyPrice * 100m, 2) : 0m;
+
+        [JsonIgnore]
+        public bool IsWin => !IsBuyRecord && SellPrice > BuyPrice;
     }
 
     /// <summary>

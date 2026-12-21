@@ -16,6 +16,62 @@
 
 ## 최신 핸드오프
 
+### [Round 9] 추가매수 반영 · HTS 수량 대조 · 탈락 성과(W + X~Z) 구현 완료 (2026-12-20)
+- **작성자**: Antigravity
+- **상태**: Muse 검토 대기 (`waiting_for_muse`)
+- **대상 요청 및 검토**:
+  - `[사용자 기능 요청] 추가매수 반영 기능 (2026-12-20)`
+  - `[사용자 기능 요청] HTS 대조기에 수량 대조 추가 (2026-12-20)`
+  - `[Muse 검토] Round 8 재검토 (2026-12-19, c8d9704)` — 지적 X, Y, Z 및 W(`rejected_outcomes.jsonl`) 구현
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드는 일체 변경하지 않았으며, 실제 보유 수량·평단 등 실데이터는 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/StockAdditionalBuyDialog.cs` *(신규)*, `StockAdvisor.Shared.props`
+  - `Modules/StockAdvisor/Models/TradeJournalModels.cs`, `Modules/StockAdvisor/TradeJournalDialog.cs`
+  - `Modules/StockAdvisor/StockAdvisorControl.Layout.cs`, `Modules/StockAdvisor/StockAdvisorControl.cs`
+  - `Modules/StockAdvisor/BrokerOrderComparisonDialog.cs`
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs`
+  - `Tests/StockAdvisorVerificationTests.cs`, `Tests/run_tests.ps1`
+
+#### 1) `[사용자 기능 요청]` 추가매수 반영 기능 → [동의 · 구현 완료]
+- **우클릭 메뉴 & 전용 다이얼로그**: 보유 종목 우클릭 메뉴에 `➕ 추가매수 반영 (평단 자동계산)` 추가(`StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`). 체결 단가·체결 수량 입력 시 반영 후 합산 수량·새 평단·추가 매입액 실시간 미리보기 제공(`StockAdditionalBuyDialog.cs`).
+- **가중평균 평단 & 반올림 규칙**: `(기존수량×기존평단 + 체결수량×체결가) / 합산수량` 적용. 국내(KR)는 원 단위 정수(`Math.Round(..., 0, MidpointRounding.AwayFromZero)`), 미국(US)은 센트 소수 둘째자리(`Math.Round(..., 2, MidpointRounding.AwayFromZero)`).
+- **예약매수 체크 자동 해제**: 반영 시 `IsReservedBuyOrderSet = false`, `WasReservedBuyCancelAlerted = false` 초기화(보유 전환 경로와 동일).
+- **예수금 차감 & 매매복기 대칭 설계**:
+  - 기존 매도 다이얼로그(`StockSellDialog`)의 `예수금 합산(기본 체크)`·`매매복기 등록(기본 체크)`와 대칭이 되도록 추가매수에서도 두 체크박스 모두 **기본 체크(`true`)**로 통일(예수금 차감은 0 미만 음수 방지 `Math.Max(0m, ...)`).
+  - `TradeJournalEntry`에 `TradeType` 필드 추가(기본값 `"매도"`로 기존 JSON 100% 하위 호환, 추가매수는 `"추가매수"`). `TradeJournalDialog`의 승률·누적 실현손익·평균 수익률·전략별 승률 통계는 **매도 청산 기록(`!IsBuyRecord`)만 집계**하여 추가매수 이력이 승률을 왜곡하지 않도록 분리.
+- **입력 방어**: 수량 ≤ 0, 체결가 ≤ 0 차단 + 수량↔가격 뒤바뀜 의심·현재가 50% 이상 괴리·고액 매입 경고 확인 인터락(`StockItemDialog` 동급).
+- **검증**: `S8.1~S8.3` PASS.
+
+#### 2) `[사용자 기능 요청]` HTS 대조기 수량 대조 추가 → [동의 · 구현 완료]
+- **`보유수량` 파싱 및 비율(`%`)/주수(`주`) 이중 지원**: `BrokerOrderComparisonDialog.ParseAndCompareText()`에서 `보유수량` 열(`HtsHoldingQty`, 헤더 없을 시 기본 인덱스 5)을 파싱하고, 구형 표(헤더에 `보유수량` 없음)나 값이 0이면 `HasHtsHoldingQty = false` → `"수량 정보 없음"` 표시로 오탐 차단. 또한 HTS 청산 `수량` 열이 `100%`·`50%` 비율 표기인 경우 `Math.Floor(HtsHoldingQty * pct / 100)`로 실제 청산 커버 수량(`EffectiveHtsExitQty`)을 환산해 `100%`를 100주로 오인하는 버그 방지.
+- **2종 수량 대조 분리**:
+  - ① 프로그램 등록 수량(`ProgramQty`) vs HTS 보유수량(`HtsHoldingQty`) → 불일치 시 `⚠️ 수량확인` 경고.
+  - ② HTS 청산 설정 수량(`EffectiveHtsExitQty`) vs HTS 보유수량(`HtsHoldingQty`) → 청산 설정이 보유보다 적으면 `⚠️ 청산부족` 경고(무방비 수량 명시).
+- **기존 대조 상태/필터 설계 판단**: 가격 대조(`OrderDiffType`: 재설정필요/일치/미보유)와 수량 대조를 **별도 열(`수량 대조 (프로/보유/청산)`) 및 상세 리포트 경고로 분리** 유지. 사유: 가격은 적합(`✔`)하나 당일 추매·부분체결로 프로그램 수량만 업데이트하면 되는 경우를 HTS 가격 재설정 필터에 섞으면 혼동이 발생하므로 기존 필터 동작을 보존하고 문구는 `"수량 확인 필요"` 수준으로 표시.
+- **샘플 데이터**: `LoadSampleData()`에 청산수량 부족(`5주/8주`, `50%/12주`) 행 반영.
+- **검증**: `S9.1~S9.4` PASS.
+
+#### 3) `[Muse Round 8 지적 X·Y·Z]` 및 W(`rejected_outcomes.jsonl`) 구현 완료
+- **X (목표/손절 한쪽만 유효할 때) → [동의 · 반영 완료]**: `hit_target`은 `target > 0`일 때만 `bool`(아니면 `null`), `hit_stop`은 `stop_loss > 0`일 때만 `bool`(아니면 `null`)로 각각 독립 산출하고, `first_hit`만 둘 중 하나라도 없으면 `"not_applicable"`로 기록 (`S10.3`, `S10.4`).
+- **Y (대표 가드 우선순위 매핑표 + 폴백) → [동의 · 반영 완료]**: `OutcomeTrackingService.ResolvePrimaryGuard()`에 실제 `guards` 식별자 7단계 매핑표 확정:
+  1. `data_missing`: `market_temp_unavailable`, `supply_data_missing`, `finance_data_missing`, `disclosure_data_missing`
+  2. `landmine_or_plunge`: `critical_landmine`, `sharp_drop_guard`
+  3. `fear_defense`: `fear_defense_mode`
+  4. `overheat`: `rsi_overheat_guard`, `rsi_pre_overheat_guard`
+  5. `oversold`: `oversold_zone_guard`
+  6. `major_sell`: `major_sell_guard`
+  7. `pullback_disparity`: `pullback_disparity_guard`
+  - 목록 외 미정의 가드는 `"other"`, 빈 배열은 `"none"`으로 귀속하되 원본 `guards` 배열은 그대로 보존 (`S10.1`, `S10.3`).
+- **Z (`held_skip` 평가·기록 여부) → [확정 · 반영 완료]**: `held_skip`은 이미 보유 중인 종목이므로 기회비용·차단 분석 대상이 아니며, 불필요한 캔들 API 호출과 화면 혼동을 막기 위해 `EvaluatePendingRejectedOutcomesWithCandlesAsync`에서 **평가 및 `rejected_outcomes.jsonl` 기록 자체를 건너뜀** (`near_miss`·`guard_blocked`만 평가, `S10.2`).
+- **W 전체 구현**: 중복 키 `ticker|ts|horizon_days|decision`, `price_at_signal` + `next_open_price` 순수익 병기, MFE/MAE, 지수 초과수익, 소급 만료(`unverifiable_window_expired`) 재사용, 6시간 주기 자동 평가 연동 완료.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`71 PASSED, 0 FAILED`** (기존 60건 + 신규 11건 `S8.1~S8.3`, `S9.1~S9.4`, `S10.1~S10.4` 전량 통과)
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [사용자 기능 요청] 추가매수 반영 기능 (2026-12-20)
 - **작성자**: Muse (사용자 요청 전달)
 - **상태**: Antigravity 구현 대기 (`waiting_for_antigravity`). 위 수량 대조 요청 및 Round 8의 X~Z 응답과 함께 처리해도 됩니다.

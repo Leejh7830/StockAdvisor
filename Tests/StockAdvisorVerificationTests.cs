@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using GateHelper.StockAdvisor;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
 
@@ -708,6 +709,132 @@ class StockAdvisorVerificationTests
                         if (File.Exists(tempScRec)) File.Delete(tempScRec);
                         if (File.Exists(tempScOut)) File.Delete(tempScOut);
                         if (File.Exists(tempScRej)) File.Delete(tempScRej);
+                    }
+
+                    // ============================================================
+                    // [Suite 8] 추가매수 반영 (가중평단·예약해제·예수금·복기·입력방어)
+                    // ============================================================
+                    var krAvg = StockAdditionalBuyDialog.CalculateWeightedAverage(10, 10000m, 5, 13000m, MarketRegion.KR);
+                    var usAvg = StockAdditionalBuyDialog.CalculateWeightedAverage(3, 100.25m, 2, 110.50m, MarketRegion.US);
+                    AssertTrue(krAvg.NewQuantity == 15 && krAvg.NewAvgPrice == 11000m && krAvg.AddedAmount == 65000m &&
+                               usAvg.NewQuantity == 5 && usAvg.NewAvgPrice == 104.35m && usAvg.AddedAmount == 221.00m,
+                        "S8.1 Weighted average calculation accurate for KR (integer) and US (2-decimal)");
+
+                    var addItem = CreateHealthyBuyCandidate();
+                    addItem.Quantity = 10;
+                    addItem.BuyPrice = 10000m;
+                    addItem.IsReservedBuyOrderSet = true;
+                    addItem.WasReservedBuyCancelAlerted = true;
+                    var addPortfolio = new PortfolioData { DepositCash = 200000m };
+                    var addRes = StockAdditionalBuyDialog.ApplyAdditionalBuy(
+                        addItem, addPortfolio, 5, 13000m, deductDepositCash: true, registerJournal: true, memo: "눌림 추매", market: MarketRegion.KR);
+                    AssertTrue(addRes.Applied && addItem.Quantity == 15 && addItem.BuyPrice == 11000m &&
+                               !addItem.IsReservedBuyOrderSet && !addItem.WasReservedBuyCancelAlerted &&
+                               addPortfolio.DepositCash == 135000m &&
+                               addRes.JournalEntry != null && addRes.JournalEntry.IsBuyRecord &&
+                               addRes.JournalEntry.RealizedProfit == 0m && !addRes.JournalEntry.IsWin,
+                        "S8.2 ApplyAdditionalBuy updates qty/avg, clears reserved-buy flags, deducts cash, creates buy journal entry");
+
+                    var vZeroQty = StockAdditionalBuyDialog.ValidateInput(0, 10000m, 10000m, MarketRegion.KR);
+                    var vZeroPrice = StockAdditionalBuyDialog.ValidateInput(5, 0m, 10000m, MarketRegion.KR);
+                    var vSwap = StockAdditionalBuyDialog.ValidateInput(10000, 10m, 10000m, MarketRegion.KR);
+                    var vOk = StockAdditionalBuyDialog.ValidateInput(5, 10200m, 10000m, MarketRegion.KR);
+                    AssertTrue(!vZeroQty.IsValid && !vZeroPrice.IsValid && vSwap.IsValid && vSwap.NeedsConfirmation && vOk.IsValid && !vOk.NeedsConfirmation,
+                        "S8.3 Additional-buy input validation blocks <=0 and flags swap/outlier suspect");
+
+                    // ============================================================
+                    // [Suite 9] HTS 대조기 수량 대조 (일치·등록불일치·청산부족·구형표)
+                    // ============================================================
+                    var cmpPortfolio = new PortfolioData
+                    {
+                        Items = new List<StockHoldingItem>
+                        {
+                            new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 10, BuyPrice = 70000m, TargetStopPrice = 65000m, RecommendedTargetPrice = 80000m },
+                            new StockHoldingItem { StockCode = "010140", StockName = "삼성중공업", Quantity = 5, BuyPrice = 10000m, TargetStopPrice = 9000m, RecommendedTargetPrice = 12000m },
+                            new StockHoldingItem { StockCode = "257720", StockName = "실리콘투", Quantity = 12, BuyPrice = 24000m, TargetStopPrice = 22000m, RecommendedTargetPrice = 30000m }
+                        }
+                    };
+                    string htsTable =
+                        "실행\t삭제\t종목코드\t종목명\t가능수량\t보유수량\t매입평균가\t현재가\t평가손익금액\t평가손익률\t처리상태\t수량\t손실제한\t이익목표\r\n" +
+                        "1\t\t'005930\t삼성전자\t10\t10\t70000\t71000\t0\t0\t감시중\t100%\t65000\t80000\r\n" +
+                        "1\t\t'010140\t삼성중공업\t8\t8\t10000\t10500\t0\t0\t감시중\t5주\t9000\t12000\r\n" +
+                        "1\t\t'257720\t실리콘투\t12\t12\t24000\t24500\t0\t0\t감시중\t50%\t22000\t30000\r\n";
+                    var cmpRows = BrokerOrderComparisonDialog.ParseAndCompareText(htsTable, cmpPortfolio);
+                    var rMatch = cmpRows.FirstOrDefault(r => r.StockCode == "005930");
+                    var rBothWarn = cmpRows.FirstOrDefault(r => r.StockCode == "010140");
+                    var rPctShort = cmpRows.FirstOrDefault(r => r.StockCode == "257720");
+                    AssertTrue(rMatch != null && rMatch.HasHtsHoldingQty && !rMatch.HasAnyQtyWarning && rMatch.EffectiveHtsExitQty == 10,
+                        "S9.1 HTS qty exact match (10/10/100%) -> no qty warning");
+                    AssertTrue(rBothWarn != null && rBothWarn.IsProgramQtyMismatch && rBothWarn.IsExitQtyShortage && rBothWarn.EffectiveHtsExitQty == 5,
+                        "S9.2 HTS program qty mismatch (5 vs 8) & exit qty shortage (5주 vs 8) both flagged");
+                    AssertTrue(rPctShort != null && !rPctShort.IsProgramQtyMismatch && rPctShort.IsExitQtyShortage && rPctShort.EffectiveHtsExitQty == 6,
+                        "S9.3 HTS percent exit qty shortage (50% of 12 = 6 < 12) flagged");
+
+                    string oldTableNoHoldingCol =
+                        "실행\t삭제\t종목코드\t종목명\t매입평균가\t현재가\t처리상태\t수량\t손실제한\t이익목표\r\n" +
+                        "1\t\t'005930\t삼성전자\t70000\t71000\t감시중\t100%\t65000\t80000\r\n";
+                    var oldRows = BrokerOrderComparisonDialog.ParseAndCompareText(oldTableNoHoldingCol, cmpPortfolio);
+                    AssertTrue(oldRows.Count == 1 && !oldRows[0].HasHtsHoldingQty && !oldRows[0].HasAnyQtyWarning && oldRows[0].QtyCompareText == "수량 정보 없음",
+                        "S9.4 Old HTS table without 보유수량 column -> '수량 정보 없음', no false mismatch");
+
+                    // ============================================================
+                    // [Suite 10] 탈락 성과(W) + Muse X, Y, Z 검증
+                    // ============================================================
+                    AssertTrue(
+                        OutcomeTrackingService.ResolvePrimaryGuard(new[] { "pullback_disparity_guard", "critical_landmine", "fear_defense_mode" }) == "landmine_or_plunge" &&
+                        OutcomeTrackingService.ResolvePrimaryGuard(new[] { "rsi_overheat_guard", "market_temp_unavailable" }) == "data_missing" &&
+                        OutcomeTrackingService.ResolvePrimaryGuard(new[] { "unknown_future_guard" }) == "other" &&
+                        OutcomeTrackingService.ResolvePrimaryGuard(new string[0]) == "none",
+                        "S10.1 Muse Y: ResolvePrimaryGuard maps priority tiers accurately and falls back unknown to 'other'");
+
+                    string tempRejW = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rejw_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    string tempRejOutW = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rejoutw_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    try
+                    {
+                        OutcomeTrackingService.RejectedSignalsPathOverride = tempRejW;
+                        OutcomeTrackingService.RejectedOutcomesPathOverride = tempRejOutW;
+
+                        File.WriteAllLines(tempRejW, new[]
+                        {
+                            // 1) held_skip -> Muse Z: 아예 평가/기록 제외
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""name"":""보유스킵"",""market"":""KR"",""decision"":""held_skip"",""price_at_signal"":100000,""target"":110000,""stop_loss"":95000,""guards"":[],""strategy_version"":""v2test""}",
+                            // 2) guard_blocked with ONLY target > 0 (stop_loss = 0) -> Muse X: hit_target=bool, hit_stop=null, first_hit=not_applicable
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""name"":""가드차단"",""market"":""KR"",""decision"":""guard_blocked"",""price_at_signal"":100000,""target"":104000,""stop_loss"":0,""guards"":[""pullback_disparity_guard"",""rsi_overheat_guard""],""strategy_version"":""v2test""}",
+                            // 3) near_miss with NO target/stop -> hit_target=null, hit_stop=null, first_hit=not_applicable
+                            @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""name"":""기준근접"",""market"":""KR"",""decision"":""near_miss"",""price_at_signal"":100000,""target"":0,""stop_loss"":0,""guards"":[],""strategy_version"":""v2test""}"
+                        });
+
+                        int rejEval1 = OutcomeTrackingService.EvaluatePendingRejectedOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        int rejEval2 = OutcomeTrackingService.EvaluatePendingRejectedOutcomesWithCandlesAsync(
+                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+
+                        var rejOutRows = File.ReadAllLines(tempRejOutW).Select(ParseJsonRawDates).ToList();
+                        bool noHeldSkip = rejOutRows.All(r => r["decision"]?.ToString() != "held_skip");
+                        var gb5 = rejOutRows.FirstOrDefault(r => r["decision"]?.ToString() == "guard_blocked" && r["horizon_days"]?.Value<int>() == 5);
+                        var nm5 = rejOutRows.FirstOrDefault(r => r["decision"]?.ToString() == "near_miss" && r["horizon_days"]?.Value<int>() == 5);
+
+                        AssertTrue(rejEval1 == 4 && rejEval2 == 0 && noHeldSkip,
+                            "S10.2 Muse Z & W1: held_skip excluded, near_miss & guard_blocked evaluated (4 rows) with zero duplicates on re-run");
+                        AssertTrue(gb5 != null && gb5["hit_target"]?.Type == JTokenType.Boolean &&
+                                   gb5["hit_stop"]?.Type == JTokenType.Null &&
+                                   gb5["first_hit"]?.ToString() == "not_applicable" &&
+                                   gb5["primary_guard"]?.ToString() == "overheat" &&
+                                   (gb5["guards"] as JArray)?.Count == 2,
+                            "S10.3 Muse X & Y: Single-sided target computes hit_target independently, hit_stop=null, first_hit=not_applicable, primary_guard=overheat with raw guards preserved");
+                        AssertTrue(nm5 != null && nm5["hit_target"]?.Type == JTokenType.Null &&
+                                   nm5["hit_stop"]?.Type == JTokenType.Null &&
+                                   nm5["first_hit"]?.ToString() == "not_applicable" &&
+                                   nm5["primary_guard"]?.ToString() == "none" &&
+                                   nm5["next_open_net_return_pct"] != null,
+                            "S10.4 Muse X & W2: Missing both target/stop -> both null, first_hit=not_applicable, next_open_net_return_pct present");
+                    }
+                    finally
+                    {
+                        OutcomeTrackingService.RejectedSignalsPathOverride = null;
+                        OutcomeTrackingService.RejectedOutcomesPathOverride = null;
+                        if (File.Exists(tempRejW)) File.Delete(tempRejW);
+                        if (File.Exists(tempRejOutW)) File.Delete(tempRejOutW);
                     }
                 }
                 finally

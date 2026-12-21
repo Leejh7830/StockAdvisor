@@ -428,6 +428,10 @@ namespace GateHelper.StockAdvisor
             mnuBuyComplete.Font = new Font("Malgun Gothic", 9f, FontStyle.Bold);
             mnuBuyComplete.ForeColor = Color.FromArgb(0, 170, 110);
             mnuBuyComplete.Click += (s, e) => ConvertSelectedWatchlistToHolding();
+            var mnuAdditionalBuy = new ToolStripMenuItem("➕ 추가매수 반영 (평단 자동계산)");
+            mnuAdditionalBuy.Font = new Font("Malgun Gothic", 9f, FontStyle.Bold);
+            mnuAdditionalBuy.ForeColor = Color.FromArgb(0, 155, 210);
+            mnuAdditionalBuy.Click += (s, e) => ApplyAdditionalBuyToSelectedStock();
             var mnuSell = new ToolStripMenuItem("💰 종목 판매 (청산 · 매매복기)");
             mnuSell.Font = new Font("Malgun Gothic", 9f, FontStyle.Bold);
             mnuSell.Click += (s, e) => SellSelectedStock();
@@ -445,6 +449,7 @@ namespace GateHelper.StockAdvisor
             ctx.Items.Add(mnuAdd);
             ctx.Items.Add(new ToolStripSeparator());
             ctx.Items.Add(mnuBuyComplete);
+            ctx.Items.Add(mnuAdditionalBuy);
             ctx.Items.Add(mnuSell);
             ctx.Items.Add(mnuEdit);
             ctx.Items.Add(mnuDelete);
@@ -498,6 +503,7 @@ namespace GateHelper.StockAdvisor
                 bool isHolding = hasSelection && _lvStocks.SelectedItems[0].Tag is StockHoldingItem holdChk && !holdChk.IsWatchlist && holdChk.Quantity > 0;
                 bool isWatchlist = hasSelection && _lvStocks.SelectedItems[0].Tag is StockHoldingItem watchChk && watchChk.IsWatchlist;
                 mnuBuyComplete.Enabled = isWatchlist;
+                mnuAdditionalBuy.Enabled = isHolding;
                 mnuSell.Enabled = isHolding;
                 mnuEdit.Enabled = hasSelection;
                 mnuDelete.Enabled = hasSelection;

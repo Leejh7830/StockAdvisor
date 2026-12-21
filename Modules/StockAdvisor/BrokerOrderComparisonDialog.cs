@@ -31,6 +31,11 @@ namespace GateHelper.StockAdvisor
             public string StockCode { get; set; } = string.Empty;
             public string StockName { get; set; } = string.Empty;
             public int HtsQty { get; set; } = 0;
+            public int HtsHoldingQty { get; set; } = 0;
+            public bool HasHtsHoldingQty { get; set; } = false;
+            public bool HtsExitQtyIsPercent { get; set; } = false;
+            public decimal HtsExitQtyPercent { get; set; } = 0m;
+            public string HtsExitQtyRaw { get; set; } = string.Empty;
             public decimal HtsBuyPrice { get; set; } = 0m;
             public decimal HtsCurrentPrice { get; set; } = 0m;
             public decimal HtsStopLossPrice { get; set; } = 0m;  // HTS 손실제한
@@ -59,6 +64,50 @@ namespace GateHelper.StockAdvisor
             public decimal? AiTargetVsBuyPct => (EffectiveBuyPrice > 0 && AiTargetPrice > 0) ? Math.Round((AiTargetPrice - EffectiveBuyPrice) / EffectiveBuyPrice * 100m, 1) : (decimal?)null;
             public decimal? HtsStopVsBuyPct => (EffectiveBuyPrice > 0 && HtsStopLossPrice > 0) ? Math.Round((HtsStopLossPrice - EffectiveBuyPrice) / EffectiveBuyPrice * 100m, 1) : (decimal?)null;
             public decimal? HtsTargetVsBuyPct => (EffectiveBuyPrice > 0 && HtsTargetPrice > 0) ? Math.Round((HtsTargetPrice - EffectiveBuyPrice) / EffectiveBuyPrice * 100m, 1) : (decimal?)null;
+
+            // 수량 대조 (① 프로그램 등록 수량 vs HTS 보유수량 / ② HTS 청산 설정 수량 vs HTS 보유수량)
+            public int ProgramQty => MatchedHoldingItem != null ? MatchedHoldingItem.Quantity : 0;
+            public int EffectiveHtsExitQty => HtsExitQtyIsPercent
+                ? (HasHtsHoldingQty ? (int)Math.Floor(HtsHoldingQty * HtsExitQtyPercent / 100m) : 0)
+                : HtsQty;
+            public bool IsProgramQtyMismatch => IsHeldInPortfolio && HasHtsHoldingQty && ProgramQty != HtsHoldingQty;
+            public bool IsExitQtyShortage => HasHtsHoldingQty && HtsHoldingQty > 0 &&
+                                             (HtsStopLossPrice > 0m || HtsTargetPrice > 0m) &&
+                                             EffectiveHtsExitQty < HtsHoldingQty;
+            public bool HasAnyQtyWarning => IsProgramQtyMismatch || IsExitQtyShortage;
+
+            public string QtyCompareText
+            {
+                get
+                {
+                    if (!HasHtsHoldingQty) return "수량 정보 없음";
+                    string exitDisp = HtsExitQtyIsPercent
+                        ? $"{EffectiveHtsExitQty}주({HtsExitQtyPercent:F0}%)"
+                        : $"{EffectiveHtsExitQty}주";
+                    string triple = IsHeldInPortfolio
+                        ? $"{ProgramQty}/{HtsHoldingQty}/{exitDisp}"
+                        : $"-/{HtsHoldingQty}/{exitDisp}";
+
+                    if (IsProgramQtyMismatch && IsExitQtyShortage)
+                        return $"⚠️ 수량확인({triple})";
+                    if (IsExitQtyShortage)
+                        return $"⚠️ 청산부족({triple})";
+                    if (IsProgramQtyMismatch)
+                        return $"⚠️ 수량확인({triple})";
+                    return $"✔ {triple}";
+                }
+            }
+
+            public Color QtyCompareColor
+            {
+                get
+                {
+                    if (!HasHtsHoldingQty) return Color.FromArgb(145, 155, 175);
+                    if (IsExitQtyShortage) return Color.FromArgb(255, 120, 95);
+                    if (IsProgramQtyMismatch) return Color.FromArgb(255, 200, 85);
+                    return Color.FromArgb(120, 230, 170);
+                }
+            }
 
             public string DiffStatusBadgeText
             {
@@ -437,7 +486,8 @@ namespace GateHelper.StockAdvisor
             _lvOrders.Columns.Add("대조 상태", 115, HorizontalAlignment.Center);
             _lvOrders.Columns.Add("종목명", 110, HorizontalAlignment.Left);
             _lvOrders.Columns.Add("종목코드", 75, HorizontalAlignment.Center);
-            _lvOrders.Columns.Add("보유 구분", 95, HorizontalAlignment.Center);
+            _lvOrders.Columns.Add("보유 구분", 80, HorizontalAlignment.Center);
+            _lvOrders.Columns.Add("수량 대조 (프로/보유/청산)", 165, HorizontalAlignment.Center);
             _lvOrders.Columns.Add("현재가", 85, HorizontalAlignment.Right);
             _lvOrders.Columns.Add("[AI] 권고 손절가", 105, HorizontalAlignment.Right);
             _lvOrders.Columns.Add("[AI] 권고 1차목표가", 115, HorizontalAlignment.Right);
@@ -481,16 +531,27 @@ namespace GateHelper.StockAdvisor
 
         public void ParseAndCompareClipboardData(string rawText)
         {
-            if (string.IsNullOrWhiteSpace(rawText)) return;
+            var parsed = ParseAndCompareText(rawText, _portfolio);
+            _allComparedItems.Clear();
+            _allComparedItems.AddRange(parsed);
+            UpdateSummaryAndListView();
+        }
+
+        /// <summary>
+        /// 클립보드 표 텍스트를 파싱하고 포트폴리오(가격 + 수량)와 대조합니다. (단위 테스트 및 UI 공용)
+        /// </summary>
+        public static List<ComparedOrderItem> ParseAndCompareText(string rawText, PortfolioData portfolio)
+        {
+            var result = new List<ComparedOrderItem>();
+            if (string.IsNullOrWhiteSpace(rawText)) return result;
 
             string[] lines = rawText.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.RemoveEmptyEntries);
-            if (lines.Length == 0) return;
-
-            _allComparedItems.Clear();
+            if (lines.Length == 0) return result;
 
             // 헤더 인덱스 매핑 (헤더 행이 존재할 경우 자동 탐색, 없으면 기본 포맷 인덱스 사용)
             int colCode = 2;
             int colName = 3;
+            int colHoldingQty = 5;
             int colBuyPrice = 6;
             int colCurrentPrice = 7;
             int colStatus = 10;
@@ -510,14 +571,20 @@ namespace GateHelper.StockAdvisor
                 if (parts.Length < 6) continue;
 
                 // 헤더 라인 감지
-                if (line.Contains("종목코드") || line.Contains("손실제한") || line.Contains("이익목표") || line.Contains("합계"))
+                if (line.Contains("종목코드") || line.Contains("손실제한") || line.Contains("이익목표") || line.Contains("합계") || line.Contains("합꼐"))
                 {
+                    // 헤더가 있는 표에서 보유수량 열이 실제로 없는 구형 포맷일 경우 오판 방지
+                    if (line.Contains("종목코드") && !line.Contains("보유수량"))
+                    {
+                        colHoldingQty = -1;
+                    }
                     // 동적 헤더 인덱스 매핑
                     for (int i = 0; i < parts.Length; i++)
                     {
                         string header = parts[i].Replace(" ", "");
                         if (header.Contains("종목코드")) colCode = i;
                         else if (header.Contains("종목명")) colName = i;
+                        else if (header.Contains("보유수량") || header == "보유") colHoldingQty = i;
                         else if (header.Contains("매입평균가") || header.Contains("평단")) colBuyPrice = i;
                         else if (header.Contains("현재가")) colCurrentPrice = i;
                         else if (header.Contains("처리상태") || header.Contains("상태")) colStatus = i;
@@ -553,9 +620,16 @@ namespace GateHelper.StockAdvisor
                 if (string.IsNullOrEmpty(cleanCode)) continue;
 
                 string name = (colName < parts.Length) ? parts[colName] : cleanCode;
+                int holdingQty = (colHoldingQty >= 0 && colHoldingQty < parts.Length) ? (int)ParsePrice(parts[colHoldingQty]) : 0;
+                bool hasHoldingQty = (colHoldingQty >= 0 && colHoldingQty < parts.Length && holdingQty > 0);
                 decimal buyPrice = (colBuyPrice < parts.Length) ? ParsePrice(parts[colBuyPrice]) : 0m;
                 decimal currentPrice = (colCurrentPrice < parts.Length) ? ParsePrice(parts[colCurrentPrice]) : 0m;
-                int qty = (colQty < parts.Length) ? (int)ParsePrice(parts[colQty]) : 0;
+
+                string rawExitQty = (colQty >= 0 && colQty < parts.Length) ? parts[colQty] : string.Empty;
+                bool exitIsPercent = rawExitQty.Contains("%");
+                decimal exitPercent = exitIsPercent ? ParsePrice(rawExitQty) : 0m;
+                int qty = exitIsPercent ? 0 : (int)ParsePrice(rawExitQty.Replace("주", ""));
+
                 decimal stopLoss = (colStopLoss < parts.Length) ? ParsePrice(parts[colStopLoss]) : 0m;
                 decimal targetPrice = (colTarget < parts.Length) ? ParsePrice(parts[colTarget]) : 0m;
                 string status = (colStatus < parts.Length) ? parts[colStatus] : "감시중";
@@ -567,6 +641,11 @@ namespace GateHelper.StockAdvisor
                     StockCode = cleanCode,
                     StockName = name,
                     HtsQty = qty,
+                    HtsHoldingQty = holdingQty,
+                    HasHtsHoldingQty = hasHoldingQty,
+                    HtsExitQtyIsPercent = exitIsPercent,
+                    HtsExitQtyPercent = exitPercent,
+                    HtsExitQtyRaw = rawExitQty,
                     HtsBuyPrice = buyPrice,
                     HtsCurrentPrice = currentPrice,
                     HtsStopLossPrice = stopLoss,
@@ -577,17 +656,17 @@ namespace GateHelper.StockAdvisor
                 };
 
                 // SandBox 포트폴리오와 대조
-                MatchWithAiPortfolio(item);
+                MatchWithAiPortfolio(item, portfolio);
 
-                _allComparedItems.Add(item);
+                result.Add(item);
             }
 
-            UpdateSummaryAndListView();
+            return result;
         }
 
-        private void MatchWithAiPortfolio(ComparedOrderItem item)
+        private static void MatchWithAiPortfolio(ComparedOrderItem item, PortfolioData portfolio)
         {
-            if (_portfolio == null || _portfolio.Items == null)
+            if (portfolio == null || portfolio.Items == null)
             {
                 item.IsHeldInPortfolio = false;
                 item.DiffType = OrderDiffType.NotHeld;
@@ -596,7 +675,7 @@ namespace GateHelper.StockAdvisor
 
             // 코드(앞자리 0 제거 정규화) 또는 이름으로 매칭
             string normItemCode = (item.StockCode ?? string.Empty).Trim().TrimStart('0');
-            var held = _portfolio.Items.FirstOrDefault(x =>
+            var held = portfolio.Items.FirstOrDefault(x =>
                 (!string.IsNullOrEmpty(normItemCode) && (x.StockCode ?? string.Empty).Trim().TrimStart('0').Equals(normItemCode, StringComparison.OrdinalIgnoreCase)) ||
                 (x.StockName ?? string.Empty).Equals(item.StockName, StringComparison.OrdinalIgnoreCase));
 
@@ -791,6 +870,11 @@ namespace GateHelper.StockAdvisor
                 var subHeld = lvi.SubItems.Add(item.IsHeldInPortfolio ? "보유중" : "미보유");
                 subHeld.ForeColor = item.IsHeldInPortfolio ? Color.FromArgb(0, 230, 255) : Color.FromArgb(150, 160, 180);
 
+                // 4-1. 수량 대조 (프로그램 등록 / HTS 보유 / HTS 청산설정)
+                var subQty = lvi.SubItems.Add(item.QtyCompareText);
+                subQty.ForeColor = item.QtyCompareColor;
+                if (item.HasAnyQtyWarning) subQty.Font = ListBoldFont;
+
                 // 5. 현재가
                 decimal curPrice = item.HtsCurrentPrice > 0 ? item.HtsCurrentPrice : (item.MatchedHoldingItem?.CurrentPrice ?? 0m);
                 var subCur = lvi.SubItems.Add(curPrice > 0 ? $"{MarketFormatHelper.Fmt(curPrice)}" : "-");
@@ -926,6 +1010,21 @@ namespace GateHelper.StockAdvisor
             Color titleColor = item.DiffBadgeColor;
             AppendGuideText($"【 {item.StockName} ({item.StockCode}) 청산 설정 대조 리포트 】  상태: {item.DiffStatusBadgeText}\n", titleColor, FontStyle.Bold);
 
+            // 수량 대조 안내 (경고 발생 시 상세 리포트에 명확히 표시)
+            if (item.HasAnyQtyWarning)
+            {
+                if (item.IsProgramQtyMismatch)
+                {
+                    AppendGuideText($"• [⚠️ 수량 확인 필요 — 등록 수량 불일치]: 프로그램 등록 수량({item.ProgramQty:N0}주)과 HTS 보유수량({item.HtsHoldingQty:N0}주)이 다릅니다. 부분 체결·추가매수 반영 누락 여부를 확인하세요.\n", Color.FromArgb(255, 200, 85), FontStyle.Bold);
+                }
+                if (item.IsExitQtyShortage)
+                {
+                    int uncovered = Math.Max(0, item.HtsHoldingQty - item.EffectiveHtsExitQty);
+                    AppendGuideText($"• [⚠️ 수량 확인 필요 — 청산 설정 수량 부족]: HTS 보유수량({item.HtsHoldingQty:N0}주) 대비 청산 설정 수량({item.EffectiveHtsExitQty:N0}주)이 부족해 {uncovered:N0}주가 손절·익절 무방비 상태입니다.\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
+                }
+                AppendGuideText("\n", Color.White, FontStyle.Regular);
+            }
+
             // 본문 안내
             AppendGuideText($"{item.ActionGuide}\n\n", Color.FromArgb(220, 235, 255), FontStyle.Regular);
 
@@ -993,11 +1092,11 @@ namespace GateHelper.StockAdvisor
                 "1\t\t'000270\t기아\t0000000001\t0000000001\t0134035.00\t0000092700\t-0000000000000041335\t-00030.83\t감시중\t100%\t85 200\t114 300\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/09/23\t직접설정\r\n" +
                 "1\t\t'001740\tSK네트웍스\t0000000008\t0000000008\t0009341.25\t0000005270\t-0000000000000032570\t-00043.58\t감시중\t100%\t4 995\t5 940\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/11/13\t직접설정\r\n" +
                 "1\t\t'005930\t삼성전자\t0000000001\t0000000001\t0230010.00\t0000192300\t-0000000000000037710\t-00016.39\t감시중\t100%\t173 800\t244 500\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/11/12\t직접설정\r\n" +
-                "1\t\t'010140\t삼성중공업\t0000000008\t0000000008\t0027229.75\t0000016140\t-0000000000000088718\t-00040.72\t감시중\t100%\t14 650\t17 810\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/07/14\t직접설정\r\n" +
+                "1\t\t'010140\t삼성중공업\t0000000008\t0000000008\t0027229.75\t0000016140\t-0000000000000088718\t-00040.72\t감시중\t5주\t14 650\t17 810\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/07/14\t직접설정\r\n" +
                 "1\t\t'033780\tKT&G\t0000000001\t0000000001\t0174000.00\t0000180500\t00000000000000006500\t000003.73\t감시중\t100%\t165 300\t197 300\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/11/13\t직접설정\r\n" +
                 "1\t\t'035420\tNAVER\t0000000001\t0000000001\t0195500.00\t0000171700\t-0000000000000023800\t-00012.17\t감시중\t100%\t161 000\t194 300\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/09/23\t직접설정\r\n" +
                 "1\t\t'047810\t한국항공우주\t0000000001\t0000000001\t0124900.00\t0000104000\t-0000000000000020900\t-00016.73\t감시중\t1주\t92 100\t114 500\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/09/02\t직접설정\r\n" +
-                "1\t\t257720\t실리콘투\t0000000012\t0000000012\t0024466.67\t0000023700\t-0000000000000009200\t-00003.13\t감시중\t100%\t22 850\t33 600\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/11/12\t직접설정\r\n" +
+                "1\t\t257720\t실리콘투\t0000000012\t0000000012\t0024466.67\t0000023700\t-0000000000000009200\t-00003.13\t감시중\t50%\t22 850\t33 600\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/11/12\t직접설정\r\n" +
                 "1\t\t271560\t오리온\t0000000001\t0000000001\t0122500.00\t0000114200\t-0000000000000008300\t-00006.77\t감시중\t100%\t104 500\t120 500\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/09/07\t직접설정\r\n" +
                 "0\t\t367380\tACE 미국나스닥100\t0000000049\t0000000049\t0033441.63\t0000027690\t-0000000000000281830\t-00017.19\t미설정\t0%\t0\t0\t미설정\t미설정\t현재가\t2026/12/31\t수동\t2026/01/01\t미설정\r\n" +
                 "1\t\t396500\tTIGER 반도체TOP10\t0000000002\t0000000002\t0050817.00\t0000024970\t-0000000000000051694\t-00050.86\t감시중\t100%\t23 000\t33 050\t미설정\t미설정\t현재가\t2026/12/31\t자동\t2026/10/02\t직접설정\r\n" +

@@ -65,10 +65,32 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// 테스트용 경로 오버라이드 (null이면 프로젝트 루트 recommendations.jsonl / outcomes.jsonl 사용)
+        /// 테스트용 경로 오버라이드 (null이면 프로젝트 루트 recommendations.jsonl / outcomes.jsonl / rejected_signals.jsonl / rejected_outcomes.jsonl 사용)
         /// </summary>
         public static string RecommendationsPathOverride { get; set; } = null;
         public static string OutcomesPathOverride { get; set; } = null;
+        public static string RejectedSignalsPathOverride { get; set; } = null;
+        public static string RejectedOutcomesPathOverride { get; set; } = null;
+
+        public static string ResolveRejectedSignalsPath()
+        {
+            if (!string.IsNullOrWhiteSpace(RejectedSignalsPathOverride))
+            {
+                return RejectedSignalsPathOverride;
+            }
+            return RecommendationLogService.ResolveRejectedLogFilePath();
+        }
+
+        public static string ResolveRejectedOutcomesPath()
+        {
+            if (!string.IsNullOrWhiteSpace(RejectedOutcomesPathOverride))
+            {
+                return RejectedOutcomesPathOverride;
+            }
+            string rejPath = ResolveRejectedSignalsPath();
+            string dir = Path.GetDirectoryName(rejPath) ?? AppDomain.CurrentDomain.BaseDirectory;
+            return Path.Combine(dir, "rejected_outcomes.jsonl");
+        }
 
         public static string ResolveOutcomesPath()
         {
@@ -121,6 +143,7 @@ namespace GateHelper.StockAdvisor.Services
             try
             {
                 await EvaluatePendingOutcomesWithCandlesAsync(DateTimeOffset.Now, null, null).ConfigureAwait(false);
+                await EvaluatePendingRejectedOutcomesWithCandlesAsync(DateTimeOffset.Now, null, null).ConfigureAwait(false);
             }
             catch (Exception ex)
             {
@@ -655,6 +678,392 @@ namespace GateHelper.StockAdvisor.Services
         public static string BuildOutcomeKey(string ticker, string ts, int horizonDays)
         {
             return $"{ticker.Trim().ToUpperInvariant()}|{ts.Trim()}|{horizonDays}";
+        }
+
+        public static string BuildRejectedOutcomeKey(string ticker, string ts, int horizonDays, string decision)
+        {
+            return $"{ticker.Trim().ToUpperInvariant()}|{ts.Trim()}|{horizonDays}|{(decision ?? string.Empty).Trim().ToLowerInvariant()}";
+        }
+
+        /// <summary>
+        /// [Muse Y] rejected_signals.jsonl의 실제 guards 식별자를 7단계 차단 우선순위 대표 범주로 매핑합니다.
+        /// 목록에 없는 신규/미정의 가드는 'other'로 귀속하되, 원본 guards 배열은 별도 필드에 그대로 보존합니다.
+        /// </summary>
+        public static string ResolvePrimaryGuard(IEnumerable<string> guards)
+        {
+            if (guards == null) return "none";
+            var list = guards.Where(g => !string.IsNullOrWhiteSpace(g))
+                             .Select(g => g.Trim().ToLowerInvariant())
+                             .ToList();
+            if (list.Count == 0) return "none";
+
+            // 1. 데이터/체온 미수신
+            if (list.Any(g => g == "market_temp_unavailable" || g == "supply_data_missing" || g == "finance_data_missing" || g == "disclosure_data_missing"))
+                return "data_missing";
+            // 2. 치명 지뢰 / 당일 급락
+            if (list.Any(g => g == "critical_landmine" || g == "sharp_drop_guard"))
+                return "landmine_or_plunge";
+            // 3. 공포장 방어 모드
+            if (list.Any(g => g == "fear_defense_mode"))
+                return "fear_defense";
+            // 4. RSI 과열 / 예비 과열
+            if (list.Any(g => g == "rsi_overheat_guard" || g == "rsi_pre_overheat_guard"))
+                return "overheat";
+            // 5. 과매도 구간
+            if (list.Any(g => g == "oversold_zone_guard"))
+                return "oversold";
+            // 6. 메이저 쌍끌이 매도
+            if (list.Any(g => g == "major_sell_guard"))
+                return "major_sell";
+            // 7. 눌림목 타점 이격
+            if (list.Any(g => g == "pullback_disparity_guard"))
+                return "pullback_disparity";
+
+            return "other";
+        }
+
+        /// <summary>
+        /// [W + Muse X~Z] rejected_signals.jsonl의 near_miss·guard_blocked 탈락 신호를
+        /// 거래일 기준 5일·20일 사후 평가하여 rejected_outcomes.jsonl에 기록합니다.
+        /// - held_skip은 평가·기록 자체를 건너뜁니다(Muse Z: 이미 보유 중인 종목은 기회비용/차단 대상이 아니므로 API 비용·혼동 방지).
+        /// - target/stop_loss 한쪽만 유효한 경우 hit_target·hit_stop을 각각 독립 null 처리하고 first_hit만 not_applicable 처리합니다(Muse X).
+        /// </summary>
+        public static async Task<int> EvaluatePendingRejectedOutcomesWithCandlesAsync(
+            DateTimeOffset? asOfNow = null,
+            Func<string, Task<List<DailyCandle>>> candleSeriesResolver = null,
+            Func<string, Task<List<DailyCandle>>> benchmarkSeriesResolver = null)
+        {
+            DateTimeOffset now = asOfNow ?? DateTimeOffset.Now;
+            string rejPath = ResolveRejectedSignalsPath();
+            string outPath = ResolveRejectedOutcomesPath();
+            if (!File.Exists(rejPath)) return 0;
+
+            var existingKeys = LoadExistingRejectedOutcomeKeys(outPath);
+            var recLines = File.ReadAllLines(rejPath, Encoding.UTF8);
+
+            var cResolver = candleSeriesResolver ?? DefaultCandleSeriesResolverAsync;
+            var bResolver = benchmarkSeriesResolver ?? DefaultBenchmarkSeriesResolverAsync;
+
+            var candleCache = new Dictionary<string, List<DailyCandle>>(StringComparer.OrdinalIgnoreCase);
+            var benchCache = new Dictionary<string, List<DailyCandle>>(StringComparer.OrdinalIgnoreCase);
+            var newLines = new List<string>();
+
+            foreach (string rawLine in recLines)
+            {
+                if (string.IsNullOrWhiteSpace(rawLine)) continue;
+                JObject rec = ParseJsonRawDates(rawLine);
+                if (rec == null) continue;
+
+                string decision = rec["decision"]?.ToString()?.Trim();
+                // [Muse Z] held_skip은 평가·기록 자체를 제외 (near_miss / guard_blocked만 평가)
+                if (!string.Equals(decision, "near_miss", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(decision, "guard_blocked", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string ts = rec["ts"]?.ToString()?.Trim();
+                string ticker = rec["ticker"]?.ToString()?.Trim();
+                if (string.IsNullOrWhiteSpace(ts) || string.IsNullOrWhiteSpace(ticker)) continue;
+                if (!DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset signalTs)) continue;
+
+                decimal entryPrice = TryGetDecimal(rec["price_at_signal"]);
+                if (entryPrice <= 0m) continue;
+
+                string name = rec["name"]?.ToString() ?? string.Empty;
+                string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
+                string action = rec["action"]?.ToString() ?? string.Empty;
+                string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
+                string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
+                string benchSymbol = rec["benchmark_symbol"]?.ToString() ?? (string.Equals(market, "US", StringComparison.OrdinalIgnoreCase) ? ".INX" : "KOSPI");
+                decimal? benchAtSignal = rec["benchmark_at_signal"]?.Type == JTokenType.Float || rec["benchmark_at_signal"]?.Type == JTokenType.Integer
+                    ? rec["benchmark_at_signal"].Value<decimal>()
+                    : (decimal?)null;
+                decimal targetPrice = TryGetDecimal(rec["target"]);
+                decimal stopPrice = TryGetDecimal(rec["stop_loss"]);
+
+                var rawGuards = new List<string>();
+                if (rec["guards"] is JArray gArr)
+                {
+                    foreach (var g in gArr)
+                    {
+                        string gs = g?.ToString()?.Trim();
+                        if (!string.IsNullOrWhiteSpace(gs)) rawGuards.Add(gs);
+                    }
+                }
+                string primaryGuard = ResolvePrimaryGuard(rawGuards);
+
+                bool anyPending = false;
+                foreach (int h in DefaultHorizons)
+                {
+                    if (!existingKeys.Contains(BuildRejectedOutcomeKey(ticker, ts, h, decision)))
+                    {
+                        anyPending = true;
+                        break;
+                    }
+                }
+                if (!anyPending) continue;
+
+                if (!candleCache.TryGetValue(ticker, out var candlesAsc))
+                {
+                    var rawCandles = await cResolver(ticker).ConfigureAwait(false);
+                    candlesAsc = (rawCandles ?? new List<DailyCandle>())
+                        .Where(c => c != null && c.Date != DateTime.MinValue && c.Close > 0m)
+                        .GroupBy(c => c.Date.Date)
+                        .Select(g => g.First())
+                        .OrderBy(c => c.Date.Date)
+                        .ToList();
+                    candleCache[ticker] = candlesAsc;
+                }
+
+                var postCandles = candlesAsc
+                    .Where(c => c.Date.Date > signalTs.Date && c.Date.Date <= now.Date)
+                    .ToList();
+
+                bool markExpired = false;
+                if (postCandles.Count == 0)
+                {
+                    if ((now.Date - signalTs.Date).TotalDays > 90.0) markExpired = true;
+                    else continue;
+                }
+                else
+                {
+                    double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
+                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
+                    bool hitFetchCap = candlesAsc.Count >= 60;
+                    if (isMissingSignalDateHistory && (hitFetchCap || firstCandleGapDays > 14.0))
+                    {
+                        markExpired = true;
+                    }
+                }
+
+                if (markExpired)
+                {
+                    foreach (int h in DefaultHorizons)
+                    {
+                        string expKey = BuildRejectedOutcomeKey(ticker, ts, h, decision);
+                        if (existingKeys.Contains(expKey)) continue;
+                        var expiredObj = new
+                        {
+                            schema_version = 2,
+                            signal_id = signalId,
+                            ts = ts,
+                            evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                            ticker = ticker,
+                            name = name,
+                            market = market,
+                            decision = decision,
+                            primary_guard = primaryGuard,
+                            guards = rawGuards,
+                            strategy_version = strategyVersion,
+                            horizon_days = h,
+                            horizon_unit = "trading_days",
+                            status = "unverifiable_window_expired"
+                        };
+                        newLines.Add(JsonConvert.SerializeObject(expiredObj, Formatting.None));
+                        existingKeys.Add(expKey);
+                    }
+                    continue;
+                }
+
+                if (!benchCache.TryGetValue(benchSymbol, out var benchAsc))
+                {
+                    var rawBench = await bResolver(benchSymbol).ConfigureAwait(false);
+                    benchAsc = (rawBench ?? new List<DailyCandle>())
+                        .Where(c => c != null && c.Date != DateTime.MinValue && c.Close > 0m)
+                        .GroupBy(c => c.Date.Date)
+                        .Select(g => g.First())
+                        .OrderBy(c => c.Date.Date)
+                        .ToList();
+                    benchCache[benchSymbol] = benchAsc;
+                }
+
+                decimal? resolvedBenchEntry = benchAtSignal;
+                if ((!resolvedBenchEntry.HasValue || resolvedBenchEntry.Value <= 0m) && benchAsc.Count > 0)
+                {
+                    var bEntry = benchAsc.LastOrDefault(b => b.Date.Date <= signalTs.Date);
+                    if (bEntry != null && bEntry.Close > 0m) resolvedBenchEntry = bEntry.Close;
+                }
+
+                foreach (int horizon in DefaultHorizons)
+                {
+                    string key = BuildRejectedOutcomeKey(ticker, ts, horizon, decision);
+                    if (existingKeys.Contains(key)) continue;
+
+                    if (postCandles.Count < horizon)
+                    {
+                        bool isStalePartial = (now.Date - signalTs.Date).TotalDays > 90.0 &&
+                                              (now.Date - postCandles[postCandles.Count - 1].Date.Date).TotalDays > 30.0;
+                        if (isStalePartial)
+                        {
+                            var expiredObj = new
+                            {
+                                schema_version = 2,
+                                signal_id = signalId,
+                                ts = ts,
+                                evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                                ticker = ticker,
+                                name = name,
+                                market = market,
+                                decision = decision,
+                                primary_guard = primaryGuard,
+                                guards = rawGuards,
+                                strategy_version = strategyVersion,
+                                horizon_days = horizon,
+                                horizon_unit = "trading_days",
+                                status = "unverifiable_window_expired"
+                            };
+                            newLines.Add(JsonConvert.SerializeObject(expiredObj, Formatting.None));
+                            existingKeys.Add(key);
+                        }
+                        continue;
+                    }
+
+                    var window = postCandles.Take(horizon).ToList();
+                    var firstCandle = window[0];
+                    var exitCandle = window[horizon - 1];
+
+                    var ret = ComputeReturns(entryPrice, exitCandle.Close, market);
+                    decimal nextOpenPrice = firstCandle.Open > 0m ? firstCandle.Open : firstCandle.Close;
+                    var nextOpenRet = ComputeReturns(nextOpenPrice, exitCandle.Close, market);
+
+                    decimal maxHigh = window.Max(c => c.High > 0m ? c.High : c.Close);
+                    decimal minLow = window.Min(c => c.Low > 0m ? c.Low : c.Close);
+                    decimal mfePct = Math.Round((maxHigh - entryPrice) / entryPrice * 100m, 2);
+                    decimal maePct = Math.Round((minLow - entryPrice) / entryPrice * 100m, 2);
+
+                    // [Muse X] target/stop 한쪽만 유효하면 각각 독립 산출, first_hit만 둘 다 유효할 때 계산(그 외 not_applicable)
+                    bool hasTarget = targetPrice > 0m;
+                    bool hasStop = stopPrice > 0m;
+                    bool rawHitTarget = false;
+                    bool rawHitStop = false;
+                    string firstHit = (hasTarget && hasStop) ? "none" : "not_applicable";
+
+                    foreach (var c in window)
+                    {
+                        decimal hi = c.High > 0m ? c.High : c.Close;
+                        decimal lo = c.Low > 0m ? c.Low : c.Close;
+                        bool tHitDay = hasTarget && hi >= targetPrice;
+                        bool sHitDay = hasStop && lo <= stopPrice;
+                        if (tHitDay) rawHitTarget = true;
+                        if (sHitDay) rawHitStop = true;
+
+                        if (hasTarget && hasStop && firstHit == "none")
+                        {
+                            if (tHitDay && sHitDay) firstHit = "both_same_day";
+                            else if (sHitDay) firstHit = "stop_first";
+                            else if (tHitDay) firstHit = "target_first";
+                        }
+                    }
+
+                    bool? hitTargetOut = hasTarget ? (bool?)rawHitTarget : null;
+                    bool? hitStopOut = hasStop ? (bool?)rawHitStop : null;
+
+                    decimal? benchReturnPct = null;
+                    decimal? excessReturnPct = null;
+                    if (resolvedBenchEntry.HasValue && resolvedBenchEntry.Value > 0m && benchAsc.Count > 0)
+                    {
+                        var bExit = benchAsc.LastOrDefault(b => b.Date.Date <= exitCandle.Date.Date);
+                        if (bExit != null && bExit.Close > 0m)
+                        {
+                            benchReturnPct = Math.Round((bExit.Close - resolvedBenchEntry.Value) / resolvedBenchEntry.Value * 100m, 2);
+                            excessReturnPct = Math.Round(ret.NetReturnPct - benchReturnPct.Value, 2);
+                        }
+                    }
+
+                    var outcomeObj = new
+                    {
+                        schema_version = 2,
+                        signal_id = signalId,
+                        ts = ts,
+                        evaluated_at = now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+                        ticker = ticker,
+                        name = name,
+                        market = market,
+                        decision = decision,
+                        primary_guard = primaryGuard,
+                        guards = rawGuards,
+                        action = action,
+                        strategy_version = strategyVersion,
+                        horizon_days = horizon,
+                        horizon_unit = "trading_days",
+                        status = "evaluated",
+                        price_at_signal = entryPrice,
+                        next_open_price = nextOpenPrice,
+                        price_at_horizon = exitCandle.Close,
+                        price_date = exitCandle.Date.ToString("yyyy-MM-dd"),
+                        gross_return_pct = ret.GrossReturnPct,
+                        net_return_pct = ret.NetReturnPct,
+                        next_open_net_return_pct = nextOpenRet.NetReturnPct,
+                        mfe_pct = mfePct,
+                        mae_pct = maePct,
+                        benchmark_symbol = benchSymbol,
+                        benchmark_return_pct = benchReturnPct,
+                        excess_return_pct = excessReturnPct,
+                        cost_breakdown = new
+                        {
+                            fee_tax_pct = ret.FeeTaxPct,
+                            slippage_pct = ret.SlippagePct,
+                            total_cost_pct = ret.TotalCostPct
+                        },
+                        hit_target = hitTargetOut,
+                        hit_stop = hitStopOut,
+                        first_hit = firstHit
+                    };
+
+                    newLines.Add(JsonConvert.SerializeObject(outcomeObj, Formatting.None));
+                    existingKeys.Add(key);
+                }
+            }
+
+            if (newLines.Count > 0)
+            {
+                lock (_fileLock)
+                {
+                    string dir = Path.GetDirectoryName(outPath);
+                    if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    {
+                        Directory.CreateDirectory(dir);
+                    }
+                    File.AppendAllLines(outPath, newLines, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                }
+            }
+
+            return newLines.Count;
+        }
+
+        private static HashSet<string> LoadExistingRejectedOutcomeKeys(string outPath)
+        {
+            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (!File.Exists(outPath)) return keys;
+
+            string[] lines;
+            try { lines = File.ReadAllLines(outPath, Encoding.UTF8); }
+            catch { return keys; }
+
+            foreach (string line in lines)
+            {
+                if (string.IsNullOrWhiteSpace(line)) continue;
+                var obj = ParseJsonRawDates(line);
+                if (obj == null) continue;
+                try
+                {
+                    string ticker = obj["ticker"]?.ToString();
+                    string ts = obj["ts"]?.ToString();
+                    string decision = obj["decision"]?.ToString();
+                    var hTok = obj["horizon_days"];
+                    if (hTok == null || hTok.Type != JTokenType.Integer) continue;
+                    int horizon = hTok.Value<int>();
+                    if (!string.IsNullOrWhiteSpace(ticker) && !string.IsNullOrWhiteSpace(ts) &&
+                        !string.IsNullOrWhiteSpace(decision) && horizon > 0)
+                    {
+                        keys.Add(BuildRejectedOutcomeKey(ticker, ts, horizon, decision));
+                    }
+                }
+                catch { }
+            }
+
+            return keys;
         }
 
         private static decimal TryGetDecimal(JToken token)

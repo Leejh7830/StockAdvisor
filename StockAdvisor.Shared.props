@@ -29,6 +29,9 @@
     <Compile Include="Modules\StockAdvisor\StockSellDialog.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Modules\StockAdvisor\StockAdditionalBuyDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Modules\StockAdvisor\SmartPortfolioImportDialog.cs">
       <SubType>Form</SubType>
     </Compile>

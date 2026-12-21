@@ -233,19 +233,22 @@ namespace GateHelper.StockAdvisor
                 : _entries.Where(x => string.Equals(x.EntryStrategy, filter, StringComparison.OrdinalIgnoreCase))
                           .OrderByDescending(x => x.TradeDate).ToList();
 
-            // 전체 통계 계산
-            int totalCount = _entries.Count;
-            int winCount = _entries.Count(x => x.IsWin);
+            // 전체 통계 계산 (실현 손익·승률 통계는 매도 청산 기록만 집계, 추가매수 이력은 제외)
+            var closedTrades = _entries.Where(x => !x.IsBuyRecord).ToList();
+            int addBuyCount = _entries.Count - closedTrades.Count;
+            int totalCount = closedTrades.Count;
+            int winCount = closedTrades.Count(x => x.IsWin);
             decimal winRate = totalCount > 0 ? Math.Round((decimal)winCount / totalCount * 100m, 1) : 0m;
-            decimal totalProfit = _entries.Sum(x => x.RealizedProfit);
-            decimal avgRate = totalCount > 0 ? Math.Round(_entries.Average(x => x.ProfitRate), 2) : 0m;
+            decimal totalProfit = closedTrades.Sum(x => x.RealizedProfit);
+            decimal avgRate = totalCount > 0 ? Math.Round(closedTrades.Average(x => x.ProfitRate), 2) : 0m;
 
             MarketRegion m = MarketFormatHelper.ActiveMarket;
-            _lblStatsMain.Text = $"누적 매매: {totalCount}건 ({winCount}승 {totalCount - winCount}패)  |  전체 승률: {winRate:F1}%  |  누적 실현손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, m)}  |  평균 수익률: {avgRate:+0.00;-0.00;0.00}%";
+            string addBuyNote = addBuyCount > 0 ? $"  |  추가매수 이력: {addBuyCount}건" : "";
+            _lblStatsMain.Text = $"누적 청산: {totalCount}건 ({winCount}승 {totalCount - winCount}패)  |  전체 승률: {winRate:F1}%  |  누적 실현손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, m)}  |  평균 수익률: {avgRate:+0.00;-0.00;0.00}%{addBuyNote}";
             _lblStatsMain.ForeColor = totalProfit >= 0 ? Color.FromArgb(0, 230, 118) : Color.FromArgb(255, 110, 120);
 
-            // 전략별 승률 요약
-            var stratGroups = _entries
+            // 전략별 승률 요약 (청산 완료 건만 집계)
+            var stratGroups = closedTrades
                 .GroupBy(x => string.IsNullOrWhiteSpace(x.EntryStrategy) ? "수동/기타" : x.EntryStrategy)
                 .OrderByDescending(g => g.Count())
                 .Select(g =>
@@ -270,16 +273,23 @@ namespace GateHelper.StockAdvisor
                 lvi.SubItems.Add(item.StockName);
                 lvi.SubItems.Add(item.StockCode);
                 lvi.SubItems.Add(item.EntryStrategy);
-                lvi.SubItems.Add(item.ExitReason);
+                var subReason = lvi.SubItems.Add(item.IsBuyRecord ? "추가매수" : item.ExitReason);
+                if (item.IsBuyRecord)
+                {
+                    subReason.ForeColor = Color.FromArgb(0, 220, 255);
+                    subReason.Font = BoldFont;
+                }
                 lvi.SubItems.Add($"{item.Quantity:N0}");
                 lvi.SubItems.Add(MarketFormatHelper.FormatPriceValue(item.BuyPrice, m));
-                lvi.SubItems.Add(MarketFormatHelper.FormatPriceValue(item.SellPrice, m));
+                lvi.SubItems.Add(item.IsBuyRecord ? "-" : MarketFormatHelper.FormatPriceValue(item.SellPrice, m));
 
-                var subProfit = lvi.SubItems.Add(MarketFormatHelper.FormatSignedAmount(item.RealizedProfit, m));
-                var subRate = lvi.SubItems.Add($"{item.ProfitRate:+0.00;-0.00;0.00}%");
-                Color pnlColor = item.RealizedProfit > 0
-                    ? Color.FromArgb(255, 100, 110)
-                    : (item.RealizedProfit < 0 ? Color.FromArgb(95, 175, 255) : Color.LightGray);
+                var subProfit = lvi.SubItems.Add(item.IsBuyRecord ? "-" : MarketFormatHelper.FormatSignedAmount(item.RealizedProfit, m));
+                var subRate = lvi.SubItems.Add(item.IsBuyRecord ? "-" : $"{item.ProfitRate:+0.00;-0.00;0.00}%");
+                Color pnlColor = item.IsBuyRecord
+                    ? Color.FromArgb(140, 195, 225)
+                    : (item.RealizedProfit > 0
+                        ? Color.FromArgb(255, 100, 110)
+                        : (item.RealizedProfit < 0 ? Color.FromArgb(95, 175, 255) : Color.LightGray));
                 subProfit.ForeColor = pnlColor;
                 subRate.ForeColor = pnlColor;
                 subProfit.Font = BoldFont;

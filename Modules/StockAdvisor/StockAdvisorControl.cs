@@ -924,6 +924,59 @@ namespace GateHelper.StockAdvisor
             ToastNotification.Show(msg, "종목 투자 모드 변경", ToastIcon.Info);
         }
 
+        private void ApplyAdditionalBuyToSelectedStock()
+        {
+            if (_lvStocks.SelectedItems.Count == 0)
+            {
+                ToastNotification.Show("추가매수를 반영할 보유 종목을 먼저 선택해주세요.", "선택 필요", ToastIcon.Warning);
+                return;
+            }
+            var item = _lvStocks.SelectedItems[0].Tag as StockHoldingItem;
+            if (item == null || item.IsWatchlist || item.Quantity <= 0)
+            {
+                ToastNotification.Show("보유 중인 종목만 추가매수 반영이 가능합니다.", "추가매수 불가", ToastIcon.Warning);
+                return;
+            }
+
+            using (var dlg = new StockAdditionalBuyDialog(item))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                var applied = StockAdditionalBuyDialog.ApplyAdditionalBuy(
+                    item,
+                    _portfolio,
+                    dlg.AddedQuantity,
+                    dlg.AddedPrice,
+                    dlg.DeductFromDepositCash,
+                    dlg.RegisterToTradeJournal,
+                    dlg.Memo,
+                    _activeMarket);
+
+                if (!applied.Applied) return;
+
+                if (applied.JournalEntry != null)
+                {
+                    var entries = TradeJournalStorage.LoadEntries(_activeMarket);
+                    entries.Insert(0, applied.JournalEntry);
+                    TradeJournalStorage.SaveEntries(entries, _activeMarket);
+                }
+
+                SavePortfolio();
+                UpdateUi();
+                _ = RefreshMarketThermometerAsync();
+
+                string cashNote = dlg.DeductFromDepositCash
+                    ? $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.AddedAmount, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})"
+                    : "";
+                string journalNote = applied.JournalEntry != null ? "\n• 매매복기에 추가매수 이력이 기록되었습니다." : "";
+                ToastNotification.Show(
+                    $"[{item.StockName}] +{dlg.AddedQuantity:N0}주 ({MarketFormatHelper.FormatPrice(dlg.AddedPrice, _activeMarket)}) 반영 완료\n합산 {applied.NewQuantity:N0}주 · 새 평단 {MarketFormatHelper.FormatPrice(applied.NewAvgPrice, _activeMarket)} (예약매수 체크 해제){cashNote}{journalNote}",
+                    "➕ 추가매수 반영 완료",
+                    ToastIcon.Success,
+                    autoCloseMs: 4000);
+            }
+        }
+
         private void SellSelectedStock()
         {
             if (_lvStocks.SelectedItems.Count == 0)
