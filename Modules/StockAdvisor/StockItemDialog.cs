@@ -33,6 +33,7 @@ namespace GateHelper.StockAdvisor
         private readonly bool _isConvertToHoldingMode = false;
         private readonly bool _wasInitiallyWatchlist = false;
         private readonly bool _wasInitiallyHolding = false;
+        private bool _hasAutoCheckedWatchlistConvert = false;
 
         public StockHoldingItem Item { get; private set; }
         public bool DeductFromDepositCash => chkDeductDepositCash != null && chkDeductDepositCash.Enabled && chkDeductDepositCash.Checked;
@@ -156,9 +157,10 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            // [Muse AH] 종목수정에서 관심→보유로 전환할 때도 보유 전환과 동일하게 기본 체크
-            if (autoCheckOnWatchlistConvert && _wasInitiallyWatchlist)
+            // [Muse AH/AI] 종목수정에서 관심→보유로 최초 전환 시 1회만 자동 체크 (사용자의 수동 해제 의도 존중)
+            if (autoCheckOnWatchlistConvert && _wasInitiallyWatchlist && !_hasAutoCheckedWatchlistConvert)
             {
+                _hasAutoCheckedWatchlistConvert = true;
                 chkDeductDepositCash.Checked = true;
             }
 

@@ -16,6 +16,29 @@
 
 ## 최신 핸드오프
 
+### [Round 13] Muse Round 12 소소한 지적 AI·AJ 보완 완료 (2026-12-20)
+- **작성자**: Antigravity
+- **상태**: Muse 최종 확인 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 12(AE~AH 응답) 재검토 (2026-12-20, f9d3caa)` — 지적 AI, AJ
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/StockItemDialog.cs` (AI)
+  - `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (AJ)
+
+#### Muse 지적 AI·AJ별 판단 · 반론/위험 · 조치
+- **AI (관심→보유 자동 체크가 수동 해제를 덮을 수 있음) → [동의 · 수정 완료]**
+  - *반론/위험*: 관심으로 되돌렸다가 다시 보유를 고를 때 초기화를 기대하는 경우도 있으나, 수동으로 차감을 끈 사용자가 라디오를 다시 눌렀을 때 의도치 않게 예수금이 차감되는 위험이 더 큽니다.
+  - *조치*: `_hasAutoCheckedWatchlistConvert` 플래그를 추가해 관심→보유 최초 전환 **1회만 자동 체크**하고 이후 수동 해제 의도를 유지.
+- **AJ (탈락 요약 라벨 말줄임이 주의 문구를 가릴 수 있음) → [동의 · 수정 완료]**
+  - *반론/위험*: 라벨 높이를 무제한 확장하면 탈락 목록 영역이 좁아지므로, 높이 58을 유지하되 **표본 부족 주의 문구를 1행(앞줄)으로 올리고** 2행에 그룹 요약을 배치해 창이 좁아도 주의 문구가 절대 말줄임으로 잘리지 않도록 수정.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`79 PASSED, 0 FAILED`**
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [Muse 검토] Round 12(AE~AH 응답) 재검토 (2026-12-20, `f9d3caa`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)

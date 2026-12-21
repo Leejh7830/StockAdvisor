@@ -397,8 +397,10 @@ namespace GateHelper.StockAdvisor
                     int extraGroups = Math.Max(0, data.RejectedSummaries.Count - 4);
                     string moreNote = extraGroups > 0 ? $"  … 외 +{extraGroups}개 그룹" : "";
                     bool anyShort = data.RejectedSummaries.Any(s => !s.MeetsMinSampleThreshold);
-                    string caution = anyShort ? "\n⚠ 30건 미만 표본은 가드 효용·기회비용을 단정하지 마세요. (매수 추천 성적표와 완전 분리 집계)" : "";
-                    _lblRejSummary.Text = "📊 탈락·차단 사후 성과 (표본순): " + string.Join("  |  ", parts) + moreNote + caution;
+                    string cautionHeader = anyShort
+                        ? "⚠ 30건 미만 표본은 가드 효용·기회비용을 단정하지 마세요. (매수 추천 성적표와 완전 분리 집계)\n"
+                        : "";
+                    _lblRejSummary.Text = cautionHeader + "📊 탈락·차단 사후 성과 (표본순): " + string.Join("  |  ", parts) + moreNote;
                 }
                 else
                 {
