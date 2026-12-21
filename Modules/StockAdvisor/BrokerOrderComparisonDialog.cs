@@ -94,6 +94,8 @@ namespace GateHelper.StockAdvisor
                         return $"⚠️ 청산부족({triple})";
                     if (IsProgramQtyMismatch)
                         return $"⚠️ 수량확인({triple})";
+                    if (!IsHeldInPortfolio)
+                        return $"미반영({triple})";
                     return $"✔ {triple}";
                 }
             }
@@ -105,6 +107,7 @@ namespace GateHelper.StockAdvisor
                     if (!HasHtsHoldingQty) return Color.FromArgb(145, 155, 175);
                     if (IsExitQtyShortage) return Color.FromArgb(255, 120, 95);
                     if (IsProgramQtyMismatch) return Color.FromArgb(255, 200, 85);
+                    if (!IsHeldInPortfolio) return Color.FromArgb(150, 175, 205);
                     return Color.FromArgb(120, 230, 170);
                 }
             }
@@ -1025,7 +1028,7 @@ namespace GateHelper.StockAdvisor
                 }
                 AppendGuideText("\n", Color.White, FontStyle.Regular);
             }
-            else if (item.MatchedHoldingItem != null && !item.IsHeldInPortfolio && item.HasHtsHoldingQty)
+            if (item.MatchedHoldingItem != null && !item.IsHeldInPortfolio && item.HasHtsHoldingQty)
             {
                 AppendGuideText($"• [ℹ️ 관심종목 보유 전환 확인]: 프로그램에는 관심종목(0주)으로 등록되어 있으나 HTS에는 {item.HtsHoldingQty:N0}주 보유 중입니다. 우클릭 [매수 완료(보유 전환)] 반영 여부를 확인하세요.\n\n", Color.FromArgb(145, 210, 255), FontStyle.Bold);
             }

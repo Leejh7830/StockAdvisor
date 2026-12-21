@@ -219,9 +219,10 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.FromArgb(245, 200, 110),
                 BackColor = Color.FromArgb(30, 26, 20),
                 Dock = DockStyle.Top,
-                Height = 46,
+                Height = 58,
                 TextAlign = ContentAlignment.MiddleLeft,
                 Padding = new Padding(10, 4, 10, 4),
+                AutoEllipsis = true,
                 UseMnemonic = false
             };
 
@@ -393,9 +394,11 @@ namespace GateHelper.StockAdvisor
                         string warn = s.MeetsMinSampleThreshold ? "" : "⚠표본부족";
                         return $"[{tag} {s.HorizonDays}d] 평균 {s.AvgNetReturnPct:+0.0;-0.0;0.0}% (중앙 {s.MedianNetReturnPct:+0.0;-0.0;0.0}% · n={s.SampleCount}, {s.UniqueTickers}종목/{s.UniqueSignalDays}일 {warn})";
                     });
+                    int extraGroups = Math.Max(0, data.RejectedSummaries.Count - 4);
+                    string moreNote = extraGroups > 0 ? $"  … 외 +{extraGroups}개 그룹" : "";
                     bool anyShort = data.RejectedSummaries.Any(s => !s.MeetsMinSampleThreshold);
                     string caution = anyShort ? "\n⚠ 30건 미만 표본은 가드 효용·기회비용을 단정하지 마세요. (매수 추천 성적표와 완전 분리 집계)" : "";
-                    _lblRejSummary.Text = "📊 탈락·차단 사후 성과: " + string.Join("  |  ", parts) + caution;
+                    _lblRejSummary.Text = "📊 탈락·차단 사후 성과 (표본순): " + string.Join("  |  ", parts) + moreNote + caution;
                 }
                 else
                 {

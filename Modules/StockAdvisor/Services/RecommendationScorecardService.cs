@@ -365,6 +365,7 @@ namespace GateHelper.StockAdvisor.Services
                     if (retTok == null || (retTok.Type != JTokenType.Float && retTok.Type != JTokenType.Integer)) continue;
 
                     int horizon = hTok.Value<int>();
+                    if (horizon <= 0) continue;
                     decimal netRet = retTok.Value<decimal>();
                     string primaryGuard = obj["primary_guard"]?.ToString()?.Trim();
                     if (string.IsNullOrWhiteSpace(primaryGuard)) primaryGuard = "none";
@@ -376,7 +377,8 @@ namespace GateHelper.StockAdvisor.Services
             }
 
             foreach (var grp in rows.GroupBy(r => new { r.Decision, r.PrimaryGuard, r.Horizon })
-                                    .OrderBy(g => g.Key.Decision)
+                                    .OrderByDescending(g => g.Count())
+                                    .ThenBy(g => g.Key.Decision)
                                     .ThenBy(g => g.Key.PrimaryGuard)
                                     .ThenBy(g => g.Key.Horizon))
             {

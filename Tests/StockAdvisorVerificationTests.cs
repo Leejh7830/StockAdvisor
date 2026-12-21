@@ -776,9 +776,10 @@ class StockAdvisorVerificationTests
                     watchItemForDlg.Quantity = 0;
                     using (var dlgConvert = new StockItemDialog(watchItemForDlg, forceConvertToHolding: true))
                     using (var dlgNew = new StockItemDialog())
+                    using (var dlgEditHolding = new StockItemDialog(addItem, forceConvertToHolding: false))
                     {
-                        AssertTrue(dlgConvert.DeductFromDepositCash && !dlgNew.DeductFromDepositCash,
-                            "S8.8 Default checkbox policy: convert-to-holding=Checked(true), new-add=Unchecked(false)");
+                        AssertTrue(dlgConvert.DeductFromDepositCash && !dlgNew.DeductFromDepositCash && !dlgEditHolding.DeductFromDepositCash,
+                            "S8.8 Default checkbox policy: convert-to-holding=Checked(true), new-add=Unchecked(false), edit-holding=Disabled(false) [Muse AH]");
                     }
 
                     // ============================================================
@@ -815,6 +816,22 @@ class StockAdvisorVerificationTests
                     var oldRows = BrokerOrderComparisonDialog.ParseAndCompareText(oldTableNoHoldingCol, cmpPortfolio);
                     AssertTrue(oldRows.Count == 1 && !oldRows[0].HasHtsHoldingQty && !oldRows[0].HasAnyQtyWarning && oldRows[0].QtyCompareText == "수량 정보 없음",
                         "S9.4 Old HTS table without 보유수량 column -> '수량 정보 없음', no false mismatch");
+
+                    // [Muse AF] 미보유/관심종목인데 HTS 보유수량·100% 청산이 있는 경우 '✔' 대신 '미반영' 표시
+                    var watchOnlyPort = new PortfolioData
+                    {
+                        Items = new List<StockHoldingItem>
+                        {
+                            new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 0 }
+                        }
+                    };
+                    string watchHtsTable =
+                        "실행\t삭제\t종목코드\t종목명\t가능수량\t보유수량\t매입평균가\t현재가\t평가손익금액\t평가손익률\t처리상태\t수량\t손실제한\t이익목표\r\n" +
+                        "1\t\t'005930\t삼성전자\t3\t3\t70000\t71000\t0\t0\t감시중\t100%\t65000\t80000\r\n";
+                    var watchCmp = BrokerOrderComparisonDialog.ParseAndCompareText(watchHtsTable, watchOnlyPort);
+                    AssertTrue(watchCmp.Count == 1 && !watchCmp[0].IsHeldInPortfolio &&
+                               watchCmp[0].QtyCompareText.StartsWith("미반영(") && !watchCmp[0].QtyCompareText.Contains("✔"),
+                        "S9.5 Muse AF: Watchlist/unheld row with HTS qty shows '미반영(-/...)' instead of green checkmark");
 
                     // ============================================================
                     // [Suite 10] 탈락 성과(W) + Muse X, Y, Z 검증
@@ -876,6 +893,20 @@ class StockAdvisorVerificationTests
                                    gb5Sum.UniqueTickers == 1 && gb5Sum.UniqueSignalDays == 1 && !gb5Sum.MeetsMinSampleThreshold &&
                                    nm5Sum != null && nm5Sum.SampleCount == 1 && !nm5Sum.MeetsMinSampleThreshold,
                             "S10.5 Muse AB: SummarizeRejectedOutcomes groups by decision/primary_guard/horizon with unique tickers/days and <30 sample warning");
+
+                        // [Muse AE & AG] horizon_days <= 0 제외 + 표본 수(SampleCount) 내림차순 정렬 검증
+                        File.AppendAllLines(tempRejOutW, new[]
+                        {
+                            @"{""ts"":""2026-11-02T10:00:00+09:00"",""ticker"":""000660"",""market"":""KR"",""decision"":""near_miss"",""primary_guard"":""none"",""horizon_days"":5,""net_return_pct"":2.5}",
+                            @"{""ts"":""2026-11-03T10:00:00+09:00"",""ticker"":""035420"",""market"":""KR"",""decision"":""near_miss"",""primary_guard"":""none"",""horizon_days"":5,""net_return_pct"":3.5}",
+                            @"{""ts"":""2026-11-03T10:00:00+09:00"",""ticker"":""035420"",""market"":""KR"",""decision"":""near_miss"",""primary_guard"":""none"",""horizon_days"":0,""net_return_pct"":9.9}",
+                            @"{""ts"":""2026-11-03T10:00:00+09:00"",""ticker"":""035420"",""market"":""KR"",""decision"":""near_miss"",""primary_guard"":""none"",""horizon_days"":-5,""net_return_pct"":9.9}"
+                        });
+                        var sortedRejSum = RecommendationScorecardService.SummarizeRejectedOutcomes(tempRejOutW);
+                        AssertTrue(sortedRejSum.Count == 4 &&
+                                   sortedRejSum[0].Decision == "near_miss" && sortedRejSum[0].HorizonDays == 5 && sortedRejSum[0].SampleCount == 3 &&
+                                   sortedRejSum.All(s => s.HorizonDays > 0),
+                            "S10.6 Muse AE & AG: horizon_days<=0 excluded and RejectedSummaries ordered by SampleCount descending");
                     }
                     finally
                     {

@@ -16,6 +16,41 @@
 
 ## 최신 핸드오프
 
+### [Round 12] Muse Round 10·11 지적 AE~AH 일괄 응답 및 보완 완료 (2026-12-20)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 검토**:
+  - `[Muse 검토] Round 10(AA~AD 응답) 재검토 (2026-12-20, fbe4a72)` — 지적 AE, AF, AG
+  - `[Muse 검토] Round 11(신규 매수·보유 전환 예수금 차감) 재검토 (2026-12-20, 44847c7)` — 지적 AH
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs`, `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (AE·AG)
+  - `Modules/StockAdvisor/BrokerOrderComparisonDialog.cs` (AF)
+  - `Modules/StockAdvisor/StockItemDialog.cs` (AH)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S8.8` 확장 + `S9.5`·`S10.6` 추가 → 총 79건)
+
+#### Muse 지적 AE~AH별 판단 · 가장 강한 반론/위험 · 조치
+- **AE (탈락 성과 요약 조용한 절단) → [동의 · 수정 완료]**
+  - *반론/위험*: 모든 그룹을 라벨에 무제한 나열하면 탈락 리스트뷰 영역이 과도하게 좁아질 위험이 있으므로, **표본 수(`SampleCount`) 내림차순**으로 가장 통계적 의미가 큰 상위 4개 그룹을 우선 노출하고 나머지는 `… 외 +N개 그룹`으로 명시하는 것이 정보량과 가독성의 균형점입니다.
+  - *조치*: `SummarizeRejectedOutcomes` 정렬을 `OrderByDescending(g => g.Count())` 우선으로 변경, 4개 초과 시 `… 외 +N개 그룹` 표시, `_lblRejSummary` 높이 `46 → 58` + `AutoEllipsis = true` 보강 (`S10.6`).
+- **AF (관심종목 안내가 수량 경고와 겹치면 사라짐 + `✔ -/보유/청산` 오해 소지) → [동의 · 수정 완료]**
+  - *반론/위험*: 미보유 행에 경고를 너무 많이 띄우면 피로도가 올라가지만, `✔` 체크마크를 붙이면 프로그램에 이미 정상 반영된 것처럼 오인할 위험이 더 큽니다.
+  - *조치*: 상세 리포트의 관심종목 보유 전환 안내를 `else if`에서 **독립 `if`**로 분리해 청산부족 경고와 동시에 표시되도록 수정하고, `!IsHeldInPortfolio` 행의 수량 대조 열 표기를 녹색 `✔` 대신 중립 색상의 **`미반영(-/보유/청산)`**으로 변경 (`S9.5`).
+- **AG (`horizon_days <= 0` 양수 검증 누락) → [동의 · 수정 완료]**
+  - *조치*: `SummarizeRejectedOutcomes`에 `if (horizon <= 0) continue;` 추가하여 `SummarizeOutcomes`와 방어 수준 통일 (`S10.6`).
+- **AH (종목수정 경로의 기본값 불일치 + 기존 보유 수정 시 전체 금액 이중 차감 위험) → [동의 · 수정 완료]**
+  - *반론/위험*: 기존 보유 종목 수정 시 증가분(`새수량 - 기존수량`)만 차감하는 방식은 평단 오타 수정·분할 매도 후 수동 정정과 겹치면 계산이 불투명해질 위험이 큽니다. 따라서 **기존 보유 수정에서는 차감 자체를 비활성화**하고 추매는 전용 `추가매수 반영` 경로로 일원화하는 편이 이중 차감 위험을 원천 차단합니다.
+  - *조치*: `StockItemDialog`에 `_wasInitiallyWatchlist`·`_wasInitiallyHolding` 추적 추가:
+    - ① **종목수정에서 관심→보유 전환 시**: `rdoHolding` 선택 순간 `chkDeductDepositCash.Checked = true` 자동 활성화(우클릭 보유 전환과 통일).
+    - ② **기존 보유 종목 수정 시**: `chkDeductDepositCash` 비활성화+해제 및 `"기존 보유 수정 시 미차감 (추매는 우클릭 [추가매수 반영] 이용)"` 안내 (`S8.8`).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`79 PASSED, 0 FAILED`** (기존 77건 + 신규 `S9.5`·`S10.6` 및 `S8.8` 확장 전량 통과)
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [Muse 검토] Round 11(신규 매수·보유 전환 예수금 차감) 재검토 (2026-12-20, `44847c7`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`). 아래 Round 10 재검토의 AE~AG도 아직 응답 대기 상태이니 함께 처리해주세요.

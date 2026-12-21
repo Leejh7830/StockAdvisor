@@ -31,6 +31,8 @@ namespace GateHelper.StockAdvisor
         private string _verifiedReutersCode = string.Empty;
         private MarketRegion _dialogMarket = MarketRegion.KR;
         private readonly bool _isConvertToHoldingMode = false;
+        private readonly bool _wasInitiallyWatchlist = false;
+        private readonly bool _wasInitiallyHolding = false;
 
         public StockHoldingItem Item { get; private set; }
         public bool DeductFromDepositCash => chkDeductDepositCash != null && chkDeductDepositCash.Enabled && chkDeductDepositCash.Checked;
@@ -58,6 +60,8 @@ namespace GateHelper.StockAdvisor
         public StockItemDialog(StockHoldingItem existingItem = null, bool forceConvertToHolding = false)
         {
             _isConvertToHoldingMode = forceConvertToHolding;
+            _wasInitiallyWatchlist = existingItem != null && existingItem.IsWatchlist;
+            _wasInitiallyHolding = existingItem != null && !existingItem.IsWatchlist && existingItem.Quantity > 0;
             _dialogMarket = existingItem != null
                 ? MarketFormatHelper.DetectMarket(existingItem.StockCode)
                 : MarketFormatHelper.ActiveMarket;
@@ -130,16 +134,32 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void UpdateDeductDepositCashUi()
+        private void UpdateDeductDepositCashUi(bool autoCheckOnWatchlistConvert = false)
         {
             if (chkDeductDepositCash == null) return;
             bool isHolding = rdoHolding != null && rdoHolding.Checked;
+
+            // [Muse AH] 기존 보유 종목 수정 시 전체 매수금액 이중 차감 원천 방지 (추매는 전용 '추가매수 반영' 사용)
+            if (_wasInitiallyHolding)
+            {
+                chkDeductDepositCash.Enabled = false;
+                chkDeductDepositCash.Checked = false;
+                chkDeductDepositCash.Text = "기존 보유 수정 시 미차감 (추매는 우클릭 [추가매수 반영] 이용)";
+                return;
+            }
+
             chkDeductDepositCash.Enabled = isHolding;
             if (!isHolding)
             {
                 chkDeductDepositCash.Checked = false;
                 chkDeductDepositCash.Text = "예수금에서 매수금액 차감 (보유 종목 선택 시 활성화)";
                 return;
+            }
+
+            // [Muse AH] 종목수정에서 관심→보유로 전환할 때도 보유 전환과 동일하게 기본 체크
+            if (autoCheckOnWatchlistConvert && _wasInitiallyWatchlist)
+            {
+                chkDeductDepositCash.Checked = true;
             }
 
             decimal estAmount = numQuantity.Value * numBuyPrice.Value;
@@ -452,7 +472,7 @@ namespace GateHelper.StockAdvisor
                     ? "증권앱에 지정가 예약매수 주문 걸어둠 (관심종목)"
                     : "증권앱에 손절/익절 자동청산 주문 걸어둠 (보유종목)";
             }
-            rdoHolding.CheckedChanged += (s, e) => { UpdateBrokerOrderText(); UpdateDeductDepositCashUi(); };
+            rdoHolding.CheckedChanged += (s, e) => { UpdateBrokerOrderText(); UpdateDeductDepositCashUi(autoCheckOnWatchlistConvert: rdoHolding.Checked); };
             rdoWatchlist.CheckedChanged += (s, e) => { UpdateBrokerOrderText(); UpdateDeductDepositCashUi(); };
             numQuantity.ValueChanged += (s, e) => UpdateDeductDepositCashUi();
             numBuyPrice.ValueChanged += (s, e) => UpdateDeductDepositCashUi();
