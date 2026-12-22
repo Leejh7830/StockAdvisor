@@ -716,7 +716,7 @@ namespace GateHelper.StockAdvisor
                         if (res != null && res.IsSuccess)
                         {
                             bool isFear = res.Temperature < 34.5m;
-                            _lblMarketThermometer.Text = isFear ? $"{res.BadgeText} · 방어" : res.BadgeText;
+                            _lblMarketThermometer.Text = isFear ? $"체온 {res.Temperature:F1}℃ [공포방어]" : res.BadgeText;
                             _lblMarketThermometer.ForeColor = res.BadgeForeColor;
                             _lblMarketThermometer.BackColor = res.BadgeBackColor;
 

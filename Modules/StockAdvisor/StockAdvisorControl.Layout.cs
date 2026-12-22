@@ -66,7 +66,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.FromArgb(28, 36, 50),
                 BorderStyle = BorderStyle.None,
                 Size = new Size(108, 34),
-                Location = new Point(168, 2),
+                Location = new Point(166, 2),
                 Cursor = Cursors.Hand
             };
             _lblTrafficLight.MouseEnter += (s, e) => _lblTrafficLight.BackColor = Color.FromArgb(42, 54, 74);
@@ -85,7 +85,7 @@ namespace GateHelper.StockAdvisor
             var ttTraffic = new ToolTip();
             ttTraffic.SetToolTip(_lblTrafficLight, "클릭 시 실시간 뉴스 창이 열리며, 창 상단에서 시장뉴스 ON/OFF를 전환할 수 있습니다.");
 
-            // 시장 체온계 뱃지 (코스피/S&P500 20일선 이격도 기반 실시간 과열/공포 측정기)
+            // 시장 체온계 뱃지 (코스피/S&P500 20일선 이격도 기반 실시간 과열/공포 측정기 — 공포방어 문구 120px 실측 기준 128px 확보)
             _lblMarketThermometer = new Label
             {
                 Text = "체온 36.5℃ [정상]",
@@ -94,8 +94,8 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.FromArgb(70, 230, 150),
                 BackColor = Color.FromArgb(22, 40, 36),
                 BorderStyle = BorderStyle.None,
-                Size = new Size(110, 34),
-                Location = new Point(280, 2),
+                Size = new Size(128, 34),
+                Location = new Point(278, 2),
                 Cursor = Cursors.Hand
             };
             _lblMarketThermometer.MouseEnter += (s, e) => _lblMarketThermometer.BackColor = Color.FromArgb(32, 54, 48);
@@ -111,17 +111,17 @@ namespace GateHelper.StockAdvisor
             var ttThermo = new ToolTip();
             ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피/S&P500 체온계 · 글로벌 공포탐욕)가 열립니다.");
 
-            // 상단 부가기능 ON/OFF 토글 (실적발표 / 자금흐름 — 기본 OFF, OFF 시 HTTP·리소스 0)
+            // 상단 부가기능 ON/OFF 토글 (실적발표 / 자금흐름 — 기본 OFF, 실측 54px 기준 68px 확보, OFF 시 HTTP·리소스 0)
             _btnToggleEarnings = CreateNeonButton("실적 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
             _btnToggleEarnings.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
-            _btnToggleEarnings.Size = new Size(74, 34);
-            _btnToggleEarnings.Location = new Point(394, 2);
+            _btnToggleEarnings.Size = new Size(68, 34);
+            _btnToggleEarnings.Location = new Point(410, 2);
             _btnToggleEarnings.Click += (s, e) => SetEarningsRadarEnabled(!_enableEarningsRadar);
 
             _btnToggleMoneyFlow = CreateNeonButton("자금 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
             _btnToggleMoneyFlow.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
-            _btnToggleMoneyFlow.Size = new Size(74, 34);
-            _btnToggleMoneyFlow.Location = new Point(472, 2);
+            _btnToggleMoneyFlow.Size = new Size(68, 34);
+            _btnToggleMoneyFlow.Location = new Point(482, 2);
             _btnToggleMoneyFlow.Click += (s, e) => SetMoneyFlowLeaderEnabled(!_enableMoneyFlowLeader);
 
             var ttAuxToggle = new ToolTip();

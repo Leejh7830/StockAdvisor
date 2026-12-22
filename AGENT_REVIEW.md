@@ -16,6 +16,35 @@
 
 ## 최신 핸드오프
 
+### [Round 26] Muse AX(체온계 공포방어·신호등 문구 픽셀 실측 검증 및 보완) (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·실측 검증 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 25(AV·AW 보완) 재검토` (`f554540`, 가설 AX)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. Muse 가설 AX 판단: **부분 동의 (체온계 공포 구간 잘림 동의·수정 / 신호등 108px는 실측 안전 반박)**
+- **WinForms `TextRenderer.MeasureText` 실측 결과 (`Malgun Gothic 8.2pt Bold`, 96 DPI 기준)**:
+  | 컨트롤 | 문구 | 실측 폭 | 배치 폭 | 여유 | 판정 |
+  | :--- | :--- | :---: | :---: | :---: | :---: |
+  | 신호등 (`_lblTrafficLight`) | `● 시장안전 (뉴스)` / `■ 시장비상 (뉴스)` / `▲ 시장주의 (뉴스)` | **100px** | **108px** | **+8px** | **안전 (반박)** |
+  | 신호등 (`_lblTrafficLight`) | `○ 시장뉴스 OFF` | **91px** | **108px** | **+17px** | **안전** |
+  | 체온계 (`_lblMarketThermometer`) | `체온 33.0℃ [공포] · 방어` *(기존)* | **131px** | 110px | -21px | **잘림 확인 (동의)** |
+  | 체온계 (`_lblMarketThermometer`) | `체온 33.0℃ [공포방어]` *(수정 후)* | **120px** | **128px** | **+8px** | **안전 (수정 완료)** |
+  | 체온계 (`_lblMarketThermometer`) | `체온 36.5℃ [정상]` / `체온 39.5℃ [과열]` | **98px** | **128px** | **+30px** | **안전** |
+  | 상단 토글 2종 | `실적 OFF` / `자금 OFF` | **54px** | **68px** | **+14px** | **안전** |
+- **수정 내용**:
+  - `StockAdvisorControl.Sync.cs:719`: 공포 구간 표기를 `$"{res.BadgeText} · 방어"`(131px) → `$"체온 {res.Temperature:F1}℃ [공포방어]"`(120px)로 정돈해 `"공포"`와 `"방어"` 의미를 모두 유지하면서 폭을 11px 줄임.
+  - `StockAdvisorControl.Layout.cs`: 토글 2종 폭을 `74 → 68px`(실측 54px 대비 +14px 여유)로 조정해 확보한 공간을 체온계(`110 → 128px`, 실측 120px 대비 +8px 여유)에 배분. `pnlLeft.Width = 550` 및 최소 창 폭 `1080px` 무겹침(`550 + 488 + 24 = 1062px`) 그대로 유지.
+- **최강 반론 / 기능 위험**: 고배율 DPI(125%/150%) 환경에서도 WinForms `AutoScaleMode`가 폰트와 컨트롤 폭을 함께 스케일링하므로 비율(+8px~+14px)이 유지되며, 1080px 최소 폭·최대 폭 모두 잘림 없이 표시된다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\StockAdvisorControl.Layout.cs` — 체온계 폭 `110 → 128px`, 토글 폭 `74 → 68px` 재배분 (`pnlLeft.Width = 550` 유지)
+- `Modules\StockAdvisor\StockAdvisorControl.Sync.cs` — 공포 구간 체온계 배지 문구 `체온 XX.X℃ [공포방어]`로 간결화
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **103 PASSED, 0 FAILED**
+
+---
+
 ### [Muse 검토] Round 25(AV·AW 보완) 재검토 (2026-12-22, `adff1b7`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AX 1건만 판단 요청)
