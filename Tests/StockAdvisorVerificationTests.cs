@@ -634,20 +634,22 @@ class StockAdvisorVerificationTests
                         AssertTrue(vCount == 1 && File.ReadAllLines(tempOutStale).Length == 3,
                             "S6.15 Muse V: Broken horizon_days in outcomes & string price_at_signal in recs isolated per line (no dup 5d, 20d evaluated)");
 
-                        // [Muse AK] 과거 이미 쌓인 동일 종목·동일 거래일 중복 outcomes는 원본 삭제 없이 SummarizeOutcomes에서 최초 1건만 집계
+                        // [Muse AK & AL] 과거 이미 쌓인 동일 종목·동일 거래일 중복 outcomes는 원본 삭제 없이 SummarizeOutcomes에서 최초 1건만 집계
+                        // + PC 로컬 시간대(-05:00)와 시장 시간대(+09:00) 혼재 및 0패딩 유무("005930" vs "5930")도 동일 정규화로 집계
                         File.WriteAllLines(tempOutStale, new[]
                         {
-                            @"{""ts"":""2026-12-21T09:10:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":4.00}",
-                            @"{""ts"":""2026-12-21T10:20:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":1.00}",
-                            @"{""ts"":""2026-12-21T14:30:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":-2.00}"
+                            @"{""ts"":""2026-12-20T19:10:00-05:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":4.00}",
+                            @"{""ts"":""2026-12-21T10:20:00+09:00"",""ticker"":""5930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":1.00}",
+                            @"{""ts"":""2026-12-21T14:30:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":-2.00}",
+                            @"{""ts"":""2026-12-21T19:30:00-05:00"",""ticker"":""5930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":2.00}"
                         });
                         var akSums = OutcomeTrackingService.SummarizeOutcomes(tempOutStale);
                         var ak5 = akSums.FirstOrDefault(s => s.StrategyVersion == "vAK" && s.HorizonDays == 5);
                         var akReady = RecommendationScorecardService.EvaluateSampleReadiness(akSums);
-                        AssertTrue(ak5 != null && ak5.SampleCount == 1 && ak5.RawSampleCount == 3 && ak5.DuplicateExcludedCount == 2 &&
-                                   ak5.AvgNetReturnPct == 4.00m && ak5.UniqueTickers == 1 && ak5.UniqueSignalDays == 1 &&
-                                   akReady.UniqueTickers5d == 1 && akReady.UniqueSignalDays5d == 1,
-                            "S6.16 Muse AK: SummarizeOutcomes deduplicates same-day repeats (keeps earliest ts 4.00%, tracks DuplicateExcludedCount=2) & readiness exposes unique counts");
+                        AssertTrue(ak5 != null && ak5.SampleCount == 2 && ak5.RawSampleCount == 4 && ak5.DuplicateExcludedCount == 2 &&
+                                   ak5.AvgNetReturnPct == 3.00m && ak5.UniqueTickers == 1 && ak5.UniqueSignalDays == 2 &&
+                                   akReady.UniqueTickers5d == 1 && akReady.UniqueSignalDays5d == 2,
+                            "S6.16 Muse AK/AL: Same-day dedup & UniqueTickers/UniqueSignalDays share exact market-date + zero-trimmed ticker normalization");
                     }
                     finally
                     {

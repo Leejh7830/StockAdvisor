@@ -16,6 +16,27 @@
 
 ## 최신 핸드오프
 
+### [Round 15] Muse Round 14 소소한 지적 AL(고유 종목·신호일 정규화 통일) 보완 완료 (2026-12-21)
+- **작성자**: Antigravity
+- **상태**: Muse 최종 확인 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 14(AK 응답) 재검토 (2026-12-21, 67ae4a9)` — 지적 AL
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`SummarizeOutcomes`의 `UniqueTickers`·`UniqueSignalDays`를 dedup과 동일한 정규화 티커·시장 거래일 기준으로 통일)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S6.16`에 `-05:00`/`+09:00` 시간대 혼재 및 `005930`/`5930` 정규화 검증 추가)
+
+#### Muse 지적 AL 판단 · 반론/위험 · 조치
+- **AL (고유 신호일·고유 종목 계산의 정규화 기준이 dedup 키와 다름) → [동의 · 수정 완료]**
+  - *반론/위험*: 표시 전용 수치라 표본 충족 판정(`SampleCount >= 30`) 자체에는 영향이 없지만, 해외 시간대(`-05:00`)에서 한국장(`+09:00`)을 운용하는 실제 환경에서는 `ts` 앞 10자(PC 로컬 날짜)와 시장 거래일이 하루 어긋날 수 있고, dedup 키와 이미 계산한 `(NormTicker, MarketDay)`를 재사용하면 코드도 더 간결해져 통일하는 편이 명백히 유리합니다.
+  - *조치*: `SummarizeOutcomes`에서 dedup에 사용한 `Market:NormTicker`와 `MarketDay`를 그대로 `UniqueTickers`·`UniqueSignalDays` 산출에 재사용 (`S6.16` PASS).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`83 PASSED, 0 FAILED`**
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [Muse 검토] Round 14(AK 응답) 재검토 (2026-12-21, `67ae4a9`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`) — 아래 AL 1건만 남았습니다. AK 본체는 종결입니다.

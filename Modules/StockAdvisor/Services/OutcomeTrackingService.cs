@@ -616,8 +616,8 @@ namespace GateHelper.StockAdvisor.Services
                 // [Muse AK] 과거 이미 누적된 동일 종목·동일 시장 거래일 중복 기록은 원본 파일을 지우지 않고
                 // 집계 시점에만 (시장, 정규화 티커, 시장 거래일)당 최초 1건(ts 오름차순)을 대표 표본으로 채택
                 int rawCount = g.Count();
-                var dedupRows = g
-                    .GroupBy(r =>
+                var dedupEntries = g
+                    .Select(r =>
                     {
                         string mkt = (r["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
                         string tk = (r["ticker"]?.ToString() ?? string.Empty).Trim().TrimStart('0').ToUpperInvariant();
@@ -629,17 +629,18 @@ namespace GateHelper.StockAdvisor.Services
                         {
                             day = StockVerdictHelper.ToMarketDateString(dto, mktRegion);
                         }
-                        return $"{mkt}|{tk}|{day}";
-                    }, StringComparer.OrdinalIgnoreCase)
-                    .Select(dg => dg.OrderBy(r => r["ts"]?.ToString() ?? string.Empty, StringComparer.Ordinal).First())
+                        return new { Row = r, Market = mkt, NormTicker = tk, MarketDay = day, Ts = tsStr };
+                    })
+                    .GroupBy(x => $"{x.Market}|{x.NormTicker}|{x.MarketDay}", StringComparer.OrdinalIgnoreCase)
+                    .Select(dg => dg.OrderBy(x => x.Ts, StringComparer.Ordinal).First())
                     .ToList();
 
-                var nets = dedupRows.Select(r => r["net_return_pct"]?.Value<decimal>() ?? 0m).OrderBy(x => x).ToList();
+                var nets = dedupEntries.Select(x => x.Row["net_return_pct"]?.Value<decimal>() ?? 0m).OrderBy(x => x).ToList();
                 if (nets.Count == 0) continue;
 
-                var excessList = dedupRows
-                    .Where(r => r["excess_return_pct"]?.Type == JTokenType.Float || r["excess_return_pct"]?.Type == JTokenType.Integer)
-                    .Select(r => r["excess_return_pct"].Value<decimal>())
+                var excessList = dedupEntries
+                    .Where(x => x.Row["excess_return_pct"]?.Type == JTokenType.Float || x.Row["excess_return_pct"]?.Type == JTokenType.Integer)
+                    .Select(x => x.Row["excess_return_pct"].Value<decimal>())
                     .ToList();
 
                 int mid = nets.Count / 2;
@@ -652,12 +653,9 @@ namespace GateHelper.StockAdvisor.Services
                     HorizonDays = g.Key.Horizon,
                     SampleCount = nets.Count,
                     RawSampleCount = rawCount,
-                    UniqueTickers = dedupRows.Select(r => (r["ticker"]?.ToString() ?? string.Empty).Trim().ToUpperInvariant()).Distinct().Count(),
-                    UniqueSignalDays = dedupRows.Select(r =>
-                    {
-                        string t = r["ts"]?.ToString() ?? string.Empty;
-                        return t.Length >= 10 ? t.Substring(0, 10) : t;
-                    }).Distinct().Count(),
+                    // [Muse AL] dedup 키와 동일한 정규화 티커(앞자리 0 제거)·시장 거래일 기준으로 고유 종목·신호일 산출
+                    UniqueTickers = dedupEntries.Select(x => $"{x.Market}:{x.NormTicker}").Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+                    UniqueSignalDays = dedupEntries.Select(x => x.MarketDay).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
                     WinRatePct = Math.Round((decimal)nets.Count(x => x > 0m) / nets.Count * 100m, 1),
                     AvgNetReturnPct = Math.Round(nets.Average(), 2),
                     MedianNetReturnPct = median,
