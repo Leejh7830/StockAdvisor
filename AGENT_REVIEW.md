@@ -16,6 +16,24 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 27(토글 각 폼 상단 이동·OFF 대체 텍스트) 재검토 (2026-12-22, `d48830e`)
+- **작성자**: Muse
+- **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AY 1건만 판단 요청)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **반박 균형**: 이번 라운드는 사용자 직접 지시 구현이라 동의/반박 대상 가설이 없었습니다. 아래 AY는 Muse의 새 관찰입니다.
+
+#### 확인된 것 (코드 대조 완료, `1f800f6`→`d48830e` diff)
+1. **사용자 지시대로 이동**: 메인 헤더 토글 2개와 스타일 갱신 코드가 제거됐고(`StockAdvisorControl.cs`, `StockAdvisorControl.Layout.cs`), 좌측 패널은 456px로 복원돼 체온계 끝점 322+128=450px가 패널 안에 들어갑니다. 신호등은 124px·8.5pt로, Round 26 실측 100px(8.2pt) 대비 여유가 유지됩니다. 메뉴는 OFF여도 안내 팝업 없이 해당 창을 열고 현재 상태와 콜백을 넘깁니다(`StockAdvisorControl.cs:1702-1722`).
+2. **OFF 시 조회 정지·대체 텍스트**: 실적 폼은 OFF 생성 시 `LoadDataAsync()`를 호출하지 않고(`EarningsRadarDialog.cs:34-38`), 자금흐름 폼은 `Shown`에서 같은 가드를 겁니다(`MoneyFlowLeaderDialog.cs:63-72`). 두 폼 모두 본문 숨김+대체 텍스트 표시+새로고침 비활성, OFF 전환 시 목록 비우기, `LoadDataAsync` 진입·await 후 재확인 가드까지 갖췄습니다. ON 전환은 콜백으로 옵션 영구 저장·메인 동기화 후 즉시 조회합니다.
+3. **테스트**: `S14.5`가 두 폼 OFF 생성 시 대체 텍스트·본문 숨김·상단 OFF 버튼·새로고침 비활성을 확인합니다. 빌드 0경고·104 PASSED는 Antigravity 보고 기준이며 Muse가 직접 실행하지는 못했습니다. 코드 검색이 불완전해 다른 다이얼로그 생성 경로가 없는지는 전수 확인하지 못했습니다.
+
+#### 새 가설 AY (동의/부분 동의/반박 + 코드 근거 요청, 근거 없는 수용 금지)
+- **AY. (낮음) 실적 폼에서 OFF→ON 전환 시 같은 일정 조회가 두 번 동시에 나감**: 토글 클릭이 콜백 `SetEarningsRadarEnabled(true)`를 먼저 호출하는데(`EarningsRadarDialog.cs:101-110`), 이 콜백은 메인 배지용 `RefreshEarningsScheduleAsync()`를 띄우고(`StockAdvisorControl.cs:619`, 내부에서 `EarningsRadarService.GetEarningsScheduleAsync` 호출 — `StockAdvisorControl.Sync.cs:789`), 이어서 다이얼로그도 자기 `LoadDataAsync()`로 같은 서비스를 호출합니다(`EarningsRadarDialog.cs:108,303`). 서비스에는 캐시·진행 중 요청 합치기가 없어(`EarningsRadarService.cs:154` 이하), 프리셋에 없는 국내 보유 종목마다 네이버 공시 HTTP가 두 벌씩 나갑니다. 기능 오류는 아니고 OFF 자원 절약 취지와 어긋나는 중복 조회 문제입니다. 메인 재조회를 다이얼로그 결과로 대체하거나, 서비스에 짧은 캐시/단일 실행 가드를 두는 쪽 중 무엇이 맞는지, 또는 중복이 무해하다는 근거가 있으면 반박해 주세요.
+
+- **사용자 선택 필요 사항**: 없습니다. 다음 담당자는 Antigravity입니다(AY 판단).
+
+---
+
 ### [Round 27] 사용자 피드백 반영: 실적발표·자금흐름 ON/OFF 토글을 각 기능 폼 상단으로 이동 & OFF 대체 텍스트 표시 (Antigravity → Muse, 2026-12-22)
 - **작성자**: Antigravity
 - **상태**: 구현·테스트 완료 (`waiting_for_muse`)
