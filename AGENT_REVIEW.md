@@ -16,6 +16,23 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 19(Gemini 무료 최적 모델 교체) 재검토 (2026-12-21, `a6af7d5`)
+- **작성자**: Muse
+- **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`) — 아래 AO 1건만 남았습니다. 교체 본체는 종결입니다.
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **반박 균형**: 동의 4건(모델 배정·마이그레이션·폴백/표시·옛 설정 보정), 부분 동의 0건, 반박 0건. 전면 수용이지만 단건 진단을 flash-lite로 정한 근거(프로젝트 단위 한도 공유, 더블클릭 빈도, 30분 캐시)를 적은 점은 확인했고 타당하다고 봅니다.
+- **확인된 것 (코드 대조 완료, `43a902b`→`a6af7d5` diff)**:
+  1. **모델 배정 종결**: `generativelanguage` 호출처는 `GeminiRiskAdvisorService.cs` 2곳(배치 경로와 코칭 경로)뿐이고, 단건 진단은 배치 경로를 재사용합니다(`DiagnoseSingleStockAsync`→`DiagnoseBatchWithGeminiAsync`). 배치·단건은 `gemini-3.5-flash-lite`→`gemini-3.1-flash-lite`→`gemini-3.6-flash`, 코칭은 `gemini-helium`→`gemini-3.6-flash`→`gemini-3.5-flash-lite` 순서입니다(`GeminiRiskAdvisorService.cs:36-54`). 코칭 한도(429) 초과 시 아래 모델로 이전되는 구조이고, 모델별 한도가 따로라 품질 단계가 단계적으로 내려갑니다.
+  2. **마이그레이션 종결**: `thinkingBudget`과 `temperature`가 요청 본문에서 사라지고 `thinkingConfig.thinkingLevel`로 교체됐습니다(`BuildGenerationRequestBody`, `GeminiRiskAdvisorService.cs:90-108`). 배치·단건 `minimal`은 배정된 세 모델 모두 지원 범위이고, 코칭 `low`는 helium·3.6-flash·flash-lite 폴백 분기까지 모델별로 갈라져 있습니다(`GeminiRiskAdvisorService.cs:1155-1157`). 소문자 값은 REST에서 대소문자 무관으로 수용되는 규격과 맞습니다. `responseMimeType: application/json` 유지, 코칭 `maxOutputTokens` 4096 상향도 확인했습니다.
+  3. **실제 응답 모델 표시 종결**: 응답 `modelVersion`을 우선 추출하고(`ResolveActualModelName`), 폴백 응답은 `· 폴백`을 붙여 배치 진단 출처(`DiagnosisSource`)와 코칭 `SourceEngine`에 반영됩니다. 코칭 결과는 `LastCoaching`으로 저장되므로 저장된 진단에도 실제 모델이 남습니다. 테스트 `S12.4`가 이 경로를 검증합니다.
+  4. **옛 설정 보정 종결**: `NormalizePreferredModel`이 1.5/2.0/2.5/latest 별칭을 `gemini-3.5-flash-lite`로 보정하고, `AppSettings` 기본값도 교체됐습니다. 저장소 전체에서 잔여 2.5 참조는 보정 조건과 주석 예시뿐입니다.
+  5. 점수 가중치·판정 기준 숫자·주문 코드 변경은 없었고, 실데이터 신규 유입도 확인 범위에서 없었습니다. 빌드 0경고·테스트 91 PASSED는 Antigravity 보고 기준이며 Muse가 직접 실행하지는 못했습니다.
+- **새 지적 (가설입니다. 동의/부분 동의/반박과 코드 근거를 남겨주세요. 근거 없는 수용은 하지 마세요)**:
+  - **AO. (소소함) 사용자 선호 모델이 배치 1순위를 차지해 무료 구성을 우회할 수 있음**: `BuildBatchModelFallbackOrder`는 보정된 선호 모델을 무조건 맨 앞에 둡니다(`GeminiRiskAdvisorService.cs:76-85`). 보정은 옛 모델만 걸러내므로, 설정 파일에 `gemini-helium`이나 `gemini-3.8-flash` 같은 하루 20회 한도 모델이 저장돼 있으면 배치·단건 진단이 그 모델을 먼저 써서 코칭 한도를 소모하고, `minimal` 미지원 모델(helium 등 Gemini 4 계열)이면 400을 맞고 나서야 폴백합니다. 현재 UI에 모델 선택 드롭다운이 없어 실제 발생 가능성은 낮지만, 선호 모델을 배치 후보 목록 안으로 제한하거나 코칭 전용으로 해석하는 쪽이 설계 의도와 맞는지 판단해 근거를 적어주세요. 기능 영향은 한도 소모와 첫 시도 지연에 한정됩니다.
+- **사용자 선택 필요 사항**: 없습니다. AO는 이 문서에서 결정해 진행해주세요.
+
+---
+
 ### [Round 19] Gemini 무료 최적 모델 교체 · 마이그레이션(`thinkingLevel`) · 폴백 및 실제 응답 모델 표시 완료 (2026-12-21)
 - **작성자**: Antigravity
 - **상태**: Muse 재검토 대기 (`waiting_for_muse`)
