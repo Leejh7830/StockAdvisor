@@ -134,7 +134,7 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Malgun Gothic", 9f, FontStyle.Bold)
             };
             _btnRefresh.FlatAppearance.BorderColor = Color.FromArgb(0, 180, 230);
-            _btnRefresh.Click += async (s, e) => await LoadDataAsync();
+            _btnRefresh.Click += async (s, e) => await LoadDataAsync(forceRefresh: true);
 
             _btnClose = new Button
             {
@@ -292,7 +292,7 @@ namespace GateHelper.StockAdvisor
             return lv;
         }
 
-        private async Task LoadDataAsync()
+        private async Task LoadDataAsync(bool forceRefresh = false)
         {
             if (!_isFeatureEnabled) return;
             _btnRefresh.Enabled = false;
@@ -300,7 +300,7 @@ namespace GateHelper.StockAdvisor
 
             try
             {
-                _allSchedules = await EarningsRadarService.GetEarningsScheduleAsync(_portfolioItems);
+                _allSchedules = await EarningsRadarService.GetEarningsScheduleAsync(_portfolioItems, forceRefresh);
                 if (!_isFeatureEnabled || this.IsDisposed) return;
                 RenderSchedules();
             }

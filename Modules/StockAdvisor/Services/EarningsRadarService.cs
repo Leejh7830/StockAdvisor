@@ -148,14 +148,70 @@ namespace GateHelper.StockAdvisor.Services
             return null;
         }
 
+        private static readonly object _scheduleCacheLock = new object();
+        private static readonly TimeSpan ScheduleCacheTtl = TimeSpan.FromSeconds(30);
+        private static string _lastScheduleCacheKey = string.Empty;
+        private static DateTime _lastScheduleFetchedUtc = DateTime.MinValue;
+        private static List<EarningsScheduleItem> _cachedSchedules = null;
+        private static Task<List<EarningsScheduleItem>> _inFlightScheduleTask = null;
+        private static string _inFlightScheduleKey = string.Empty;
+
+        private static string BuildScheduleCacheKey(bool isUs, List<StockHoldingItem> portfolio)
+        {
+            string mkt = isUs ? "US" : "KR";
+            if (portfolio == null || portfolio.Count == 0) return mkt + ":";
+            var codes = portfolio
+                .Where(h => h != null && !string.IsNullOrWhiteSpace(h.StockCode))
+                .Select(h => (h.StockCode ?? string.Empty).Trim().TrimStart('0').ToUpperInvariant())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderBy(c => c, StringComparer.OrdinalIgnoreCase);
+            return mkt + ":" + string.Join(",", codes);
+        }
+
         /// <summary>
-        /// 전체 실적 발표 스케줄(포트폴리오 보유 종목 + 주요 대형주) 조회
+        /// 전체 실적 발표 스케줄(포트폴리오 보유 종목 + 주요 대형주) 조회.
+        /// [Muse AY] 30초 RAM 캐시 + Single-Flight 합치기로 OFF→ON 전환 시 메인·다이얼로그 동시 중복 HTTP 호출을 원천 차단한다.
         /// </summary>
-        public static async Task<List<EarningsScheduleItem>> GetEarningsScheduleAsync(List<StockHoldingItem> portfolio)
+        public static async Task<List<EarningsScheduleItem>> GetEarningsScheduleAsync(List<StockHoldingItem> portfolio, bool forceRefresh = false)
+        {
+            bool isUs = MarketFormatHelper.ActiveMarket == MarketRegion.US;
+            string cacheKey = BuildScheduleCacheKey(isUs, portfolio);
+            Task<List<EarningsScheduleItem>> sharedTask;
+
+            lock (_scheduleCacheLock)
+            {
+                if (!forceRefresh &&
+                    _cachedSchedules != null &&
+                    string.Equals(_lastScheduleCacheKey, cacheKey, StringComparison.OrdinalIgnoreCase) &&
+                    (DateTime.UtcNow - _lastScheduleFetchedUtc) < ScheduleCacheTtl)
+                {
+                    return new List<EarningsScheduleItem>(_cachedSchedules);
+                }
+
+                if (!forceRefresh &&
+                    _inFlightScheduleTask != null &&
+                    !_inFlightScheduleTask.IsCompleted &&
+                    string.Equals(_inFlightScheduleKey, cacheKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    sharedTask = _inFlightScheduleTask;
+                }
+                else
+                {
+                    var snapshot = portfolio != null ? new List<StockHoldingItem>(portfolio) : new List<StockHoldingItem>();
+                    sharedTask = FetchEarningsScheduleCoreAsync(snapshot, isUs, cacheKey);
+                    _inFlightScheduleTask = sharedTask;
+                    _inFlightScheduleKey = cacheKey;
+                }
+            }
+
+            var res = await sharedTask.ConfigureAwait(false);
+            return res != null ? new List<EarningsScheduleItem>(res) : new List<EarningsScheduleItem>();
+        }
+
+        private static async Task<List<EarningsScheduleItem>> FetchEarningsScheduleCoreAsync(List<StockHoldingItem> portfolio, bool isUs, string cacheKey)
         {
             var resultList = new List<EarningsScheduleItem>();
             int currentYear = DateTime.Today.Year;
-            bool isUs = MarketFormatHelper.ActiveMarket == MarketRegion.US;
 
             // 1. 주요 대형주 프리셋 장착 (KR / US 분기)
             var codeMap = new Dictionary<string, EarningsScheduleItem>(StringComparer.OrdinalIgnoreCase);
@@ -214,10 +270,19 @@ namespace GateHelper.StockAdvisor.Services
             }
 
             // D-Day 순 (오늘 및 미래 임박 -> 지난 발표)
-            return resultList
+            var ordered = resultList
                 .OrderBy(x => x.DaysRemaining < 0 ? 1 : 0) // 미래/오늘 우선
                 .ThenBy(x => Math.Abs(x.DaysRemaining))
                 .ToList();
+
+            lock (_scheduleCacheLock)
+            {
+                _cachedSchedules = ordered;
+                _lastScheduleCacheKey = cacheKey;
+                _lastScheduleFetchedUtc = DateTime.UtcNow;
+            }
+
+            return ordered;
         }
 
         private static async Task<EarningsScheduleItem> ResolveDynamicEarningsDateAsync(string stockCode, string stockName)

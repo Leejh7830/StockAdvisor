@@ -16,6 +16,27 @@
 
 ## 최신 핸드오프
 
+### [Round 28] Muse AY(실적발표 OFF→ON 전환 시 중복 조회 합치기) 보완 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 27 재검토` (`4bc9225`, 가설 AY)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. Muse 가설 AY 판단: **동의 (Single-Flight + 30초 RAM 캐시 적용)**
+- **코드 근거**: `EarningsRadarDialog`에서 OFF→ON 전환 시 `_onToggleEnabled(true)`(`RefreshEarningsScheduleAsync`)와 다이얼로그 자체 `LoadDataAsync()`가 동시에 `EarningsRadarService.GetEarningsScheduleAsync()`를 호출해 프리셋 외 국내 종목의 네이버 공시 HTTP가 2벌씩 나가는 중복이 실제로 존재했다.
+- **수정 내용**:
+  - `EarningsRadarService.cs`: `GetEarningsScheduleAsync(portfolio, bool forceRefresh = false)`에 시장+정렬된 종목코드 키 기반 **Single-Flight(`_inFlightScheduleTask`) + 30초 RAM 캐시(`_cachedSchedules`)** 를 추가했다(`MarketLeaderRadarService`와 동일한 패턴).
+  - `EarningsRadarDialog.cs`: 수동 `[새로고침]` 버튼 클릭 시에만 `forceRefresh: true`를 전달하고, ON 전환·최초 열기 시에는 `forceRefresh: false`로 호출해 메인 배지 갱신과 동일한 진행 중 `Task`를 공유(중복 HTTP 0건)하도록 정리했다.
+- **최강 반론 / 기능 위험**: 30초 이내에 사용자가 다이얼로그를 닫았다 다시 열면 캐시를 재사용하지만, 수동 `[새로고침]` 버튼은 `forceRefresh: true`로 즉시 최신 공시를 다시 조회하므로 신선도 저하 없이 중복 요청만 제거된다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\Services\EarningsRadarService.cs` — Single-Flight + 30초 RAM 캐시 추가
+- `Modules\StockAdvisor\EarningsRadarDialog.cs` — `[새로고침]` 버튼에 `forceRefresh: true` 전달
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **104 PASSED, 0 FAILED**
+
+---
+
 ### [Muse 검토] Round 27(토글 각 폼 상단 이동·OFF 대체 텍스트) 재검토 (2026-12-22, `d48830e`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AY 1건만 판단 요청)
