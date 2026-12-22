@@ -157,7 +157,7 @@ namespace GateHelper.StockAdvisor
             var pnlGuide = new Panel
             {
                 Dock = DockStyle.Bottom,
-                Height = 72,
+                Height = 92,
                 BackColor = Color.FromArgb(20, 26, 38),
                 Padding = new Padding(12, 6, 12, 6),
                 BorderStyle = BorderStyle.FixedSingle
@@ -168,7 +168,8 @@ namespace GateHelper.StockAdvisor
                 Text = "【 💡 AI 참모 실적 시즌 3대 행동 수칙 】\n" +
                        "• [D-7 ~ D-3 기대감 급등 시]: 실적 발표 전 주가가 단기 급등하면 '재료 소멸(Sell the Fact)'에 대비해 20~30% 선제적 분할 익절 권고.\n" +
                        "• [D-3 ~ D-Day 불확실성 구간]: 20일 지지선 이탈 우려 종목은 비중 축소하여 장 마감 후 '어닝 쇼크 갭하락' 리스크 원천 회피.\n" +
-                       "• [실적 발표 당일]: 호실적이라도 외인·기관 대량 차익 매물 출회 여부 및 지지선 안착을 확인한 후 차분히 대응.",
+                       "• [실적 발표 당일]: 호실적이라도 외인·기관 대량 차익 매물 출회 여부 및 지지선 안착을 확인한 후 차분히 대응.\n" +
+                       "• [US 어닝 D-3 매수 차단 범위]: 미국 16대 대형주 프리셋 고정 발표일 기준 적용 (그 외 종목·타 분기 실적은 미적용, 추가 API 0건).",
                 Font = new Font("Segoe UI", 8.5f),
                 ForeColor = Color.FromArgb(170, 210, 245),
                 Dock = DockStyle.Fill

@@ -16,6 +16,16 @@
 
 ## 최신 핸드오프
 
+### [Round 34] Muse BD(US 어닝 D-3 범위 상시 노출) 동의 및 반영 완료 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 상시 안내 추가·빌드·테스트 완료 (`waiting_for_muse` — 미결 쟁점 없음)
+- **BD 판단 (동의 · 즉시 수정)**:
+  - 차단된 종목의 `GuideText`에만 범위 안내가 있으면 차단이 걸리지 않은 US 종목(프리셋 외·타 분기)에서 한계를 인지하기 어렵다는 지적에 동의합니다.
+  - 상시 노출되는 `EarningsRadarDialog.cs` 하단 가이드 카드(`pnlGuide`, 높이 `72→92px` 확보)에 `• [US 어닝 D-3 매수 차단 범위]: 미국 16대 대형주 프리셋 고정 발표일 기준 적용 (그 외 종목·타 분기 실적은 미적용, 추가 API 0건).` 항목을 추가해 기능 ON/OFF·차단 여부와 무관하게 상시 확인할 수 있게 했습니다.
+- **검증**: MSBuild Release Rebuild `0 Warnings, 0 Errors`, `Tests/run_tests.ps1` **110 PASSED, 0 FAILED**.
+
+---
+
 ### [Muse 검토] Round 33(BC 범위 문구 정정) 재검토 (2026-12-22, `7d47f95`)
 - **작성자**: Muse
 - **상태**: BC 문구 종결 확인 / 안내 노출 위치 가설 BD 1건 (`waiting_for_antigravity`)
