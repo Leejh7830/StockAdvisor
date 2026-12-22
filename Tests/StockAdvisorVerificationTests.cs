@@ -1453,6 +1453,25 @@ class StockAdvisorVerificationTests
                             rtbText.Contains("실적발표 기능 OFF 상태") && !rtbText.Contains("D-1"),
                             "S14.4 MarketCloseReportDialog suppresses stale EarningsDaysRemaining when EnableEarningsRadar=false");
                     }
+
+                    using (var earnDlgOff = new EarningsRadarDialog(new List<StockHoldingItem>(), isFeatureEnabled: false))
+                    using (var flowDlgOff = new MoneyFlowLeaderDialog(new HashSet<string>(), (c, n, p) => { }, null, isFeatureEnabled: false))
+                    {
+                        var getState = typeof(System.Windows.Forms.Control).GetMethod("GetState", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        Func<System.Windows.Forms.Control, bool> isVisSet = c => c != null && (bool)getState.Invoke(c, new object[] { 2 });
+                        var earnPh = typeof(EarningsRadarDialog).GetField("_lblOffPlaceholder", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(earnDlgOff) as System.Windows.Forms.Label;
+                        var earnTab = typeof(EarningsRadarDialog).GetField("_tabMain", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(earnDlgOff) as System.Windows.Forms.TabControl;
+                        var earnBtn = typeof(EarningsRadarDialog).GetField("_btnToggleFeature", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(earnDlgOff) as System.Windows.Forms.Button;
+                        var earnRef = typeof(EarningsRadarDialog).GetField("_btnRefresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(earnDlgOff) as System.Windows.Forms.Button;
+                        var flowPh = typeof(MoneyFlowLeaderDialog).GetField("_lblOffPlaceholder", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(flowDlgOff) as System.Windows.Forms.Label;
+                        var flowSplit = typeof(MoneyFlowLeaderDialog).GetField("_splitMain", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(flowDlgOff) as System.Windows.Forms.SplitContainer;
+                        var flowBtn = typeof(MoneyFlowLeaderDialog).GetField("_btnToggleFeature", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(flowDlgOff) as System.Windows.Forms.Button;
+                        var flowRef = typeof(MoneyFlowLeaderDialog).GetField("_btnRefresh", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(flowDlgOff) as System.Windows.Forms.Button;
+                        AssertTrue(
+                            isVisSet(earnPh) && !isVisSet(earnTab) && earnBtn?.Text == "실적발표 OFF" && earnRef != null && !earnRef.Enabled &&
+                            isVisSet(flowPh) && !isVisSet(flowSplit) && flowBtn?.Text == "자금흐름 OFF" && flowRef != null && !flowRef.Enabled,
+                            "S14.5 EarningsRadarDialog & MoneyFlowLeaderDialog show OFF placeholder, disable refresh, and display top OFF toggle when OFF");
+                    }
                 }
                 finally
                 {

@@ -13,11 +13,17 @@ namespace GateHelper.StockAdvisor
         private readonly HashSet<string> _existingCodes;
         private readonly Action<string, string, decimal> _onAddWatchlist;
         private readonly Func<string, Form, bool> _onEvaluateStock;
+        private readonly Action<bool> _onToggleEnabled;
+        private bool _isFeatureEnabled;
 
         private List<MoneyFlowGroupItem> _allGroups = new List<MoneyFlowGroupItem>();
 
         private Label _lblStatus;
         private ProgressBar _pbScan;
+        private Button _btnToggleFeature;
+        private Panel _pnlBar;
+        private SplitContainer _splitMain;
+        private Label _lblOffPlaceholder;
         private Label _lblSummaryBar;
         private CheckBox _chkShowAll;
         private ListView _lvGroups;
@@ -31,13 +37,17 @@ namespace GateHelper.StockAdvisor
         public MoneyFlowLeaderDialog(
             HashSet<string> existingCodes,
             Action<string, string, decimal> onAddWatchlist,
-            Func<string, Form, bool> onEvaluateStock = null)
+            Func<string, Form, bool> onEvaluateStock = null,
+            bool isFeatureEnabled = true,
+            Action<bool> onToggleEnabled = null)
         {
             _existingCodes = existingCodes != null
                 ? new HashSet<string>(existingCodes.Select(x => x.TrimStart('0')), StringComparer.OrdinalIgnoreCase)
                 : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             _onAddWatchlist = onAddWatchlist;
             _onEvaluateStock = onEvaluateStock;
+            _isFeatureEnabled = isFeatureEnabled;
+            _onToggleEnabled = onToggleEnabled;
 
             this.Text = "🔥 오늘의 핵심 자금 흐름 & 대장주 TOP 8 (Money Flow)";
             this.Size = new Size(1180, 680);
@@ -50,11 +60,15 @@ namespace GateHelper.StockAdvisor
             this.KeyDown += (s, e) => { if (e.KeyCode == Keys.Escape) this.Close(); };
 
             InitializeCustomUi();
+            ApplyFeatureEnabledUi();
             this.Shown += async (s, e) =>
             {
-                AutoFitGroupColumns();
-                AutoFitMemberColumns();
-                await LoadDataAsync(false);
+                if (_isFeatureEnabled)
+                {
+                    AutoFitGroupColumns();
+                    AutoFitMemberColumns();
+                    await LoadDataAsync(false);
+                }
             };
         }
 
@@ -104,13 +118,44 @@ namespace GateHelper.StockAdvisor
                 Visible = false
             };
 
+            var pnlHeaderRight = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 132,
+                BackColor = Color.Transparent,
+                Padding = new Padding(8, 12, 0, 14)
+            };
+
+            _btnToggleFeature = new Button
+            {
+                Text = "자금흐름 OFF",
+                Dock = DockStyle.Fill,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _btnToggleFeature.Click += async (s, e) =>
+            {
+                _isFeatureEnabled = !_isFeatureEnabled;
+                _onToggleEnabled?.Invoke(_isFeatureEnabled);
+                ApplyFeatureEnabledUi();
+                if (_isFeatureEnabled)
+                {
+                    AutoFitGroupColumns();
+                    AutoFitMemberColumns();
+                    await LoadDataAsync(false);
+                }
+            };
+            pnlHeaderRight.Controls.Add(_btnToggleFeature);
+
             pnlHeader.Controls.Add(_lblStatus);
             pnlHeader.Controls.Add(_pbScan);
             pnlHeader.Controls.Add(lblSub);
             pnlHeader.Controls.Add(lblTitle);
+            pnlHeader.Controls.Add(pnlHeaderRight);
 
             // 2. 슬림 요약 & 전체보기 토글 바 (복잡한 4가지 버튼 제거 → 단일 핵심 뷰)
-            var pnlBar = new Panel
+            _pnlBar = new Panel
             {
                 Dock = DockStyle.Top,
                 Height = 36,
@@ -140,17 +185,18 @@ namespace GateHelper.StockAdvisor
             };
             _chkShowAll.CheckedChanged += (s, e) => RenderGroups();
 
-            pnlBar.Controls.Add(_lblSummaryBar);
-            pnlBar.Controls.Add(_chkShowAll);
+            _pnlBar.Controls.Add(_lblSummaryBar);
+            _pnlBar.Controls.Add(_chkShowAll);
 
             // 3. 중앙 좌우 분할 (좌: 핵심 주도 섹터 TOP 8, 우: 대장주·구성종목)
-            var split = new SplitContainer
+            _splitMain = new SplitContainer
             {
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Vertical,
                 SplitterDistance = 650,
                 BackColor = Color.FromArgb(30, 36, 50)
             };
+            var split = _splitMain;
 
             // 좌측: 핵심 자금 흐름 목록
             _lvGroups = new ListView
@@ -308,10 +354,66 @@ namespace GateHelper.StockAdvisor
             pnlFooter.Controls.Add(_btnRefresh);
             pnlFooter.Controls.Add(btnClose);
 
-            this.Controls.Add(split);
-            this.Controls.Add(pnlBar);
+            _lblOffPlaceholder = new Label
+            {
+                Text = "자금흐름 대장주 기능이 현재 OFF 상태입니다.\n\n우측 상단의 [자금흐름 OFF] 버튼을 눌러 ON으로 전환하면\n실시간 핵심 자금 흐름 및 섹터·테마 대장주 스캔이 가동됩니다.\n\n(OFF 상태에서는 스캔·HTTP 요청·백그라운드 리소스를 전혀 사용하지 않습니다.)",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Malgun Gothic", 10.2f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(145, 165, 195),
+                BackColor = Color.FromArgb(16, 20, 28),
+                Visible = false
+            };
+
+            this.Controls.Add(_lblOffPlaceholder);
+            this.Controls.Add(_splitMain);
+            this.Controls.Add(_pnlBar);
             this.Controls.Add(pnlHeader);
             this.Controls.Add(pnlFooter);
+        }
+
+        private void ApplyFeatureEnabledUi()
+        {
+            if (_btnToggleFeature != null && !_btnToggleFeature.IsDisposed)
+            {
+                if (_isFeatureEnabled)
+                {
+                    _btnToggleFeature.Text = "자금흐름 ON";
+                    _btnToggleFeature.BackColor = Color.FromArgb(56, 36, 16);
+                    _btnToggleFeature.ForeColor = Color.FromArgb(255, 195, 80);
+                    _btnToggleFeature.FlatAppearance.BorderColor = Color.FromArgb(255, 165, 40);
+                }
+                else
+                {
+                    _btnToggleFeature.Text = "자금흐름 OFF";
+                    _btnToggleFeature.BackColor = Color.FromArgb(26, 30, 42);
+                    _btnToggleFeature.ForeColor = Color.FromArgb(145, 160, 185);
+                    _btnToggleFeature.FlatAppearance.BorderColor = Color.FromArgb(72, 84, 108);
+                }
+            }
+
+            if (_splitMain != null) _splitMain.Visible = _isFeatureEnabled;
+            if (_pnlBar != null) _pnlBar.Visible = _isFeatureEnabled;
+            if (_lblOffPlaceholder != null) _lblOffPlaceholder.Visible = !_isFeatureEnabled;
+            if (_btnRefresh != null) _btnRefresh.Enabled = _isFeatureEnabled;
+
+            if (!_isFeatureEnabled)
+            {
+                _allGroups.Clear();
+                _lvGroups?.Items.Clear();
+                _lvMembers?.Items.Clear();
+                if (_pbScan != null) _pbScan.Visible = false;
+                if (_lblStatus != null)
+                {
+                    _lblStatus.Text = "자금흐름 대장주 기능이 현재 OFF 상태입니다. (우측 상단 토글에서 ON 전환 가능 · HTTP 0건)";
+                    _lblStatus.ForeColor = Color.FromArgb(150, 165, 190);
+                }
+            }
+            else if (_lblStatus != null)
+            {
+                _lblStatus.Text = "실시간 핵심 자금 흐름 스캔 준비 중...";
+                _lblStatus.ForeColor = Color.FromArgb(0, 220, 255);
+            }
         }
 
         private void AutoFitGroupColumns()
@@ -369,6 +471,7 @@ namespace GateHelper.StockAdvisor
 
         private async Task LoadDataAsync(bool forceRefresh)
         {
+            if (!_isFeatureEnabled) return;
             _btnRefresh.Enabled = false;
             _pbScan.Visible = true;
             _pbScan.Value = 15;
@@ -389,7 +492,7 @@ namespace GateHelper.StockAdvisor
             try
             {
                 _allGroups = await MoneyFlowLeaderService.FetchCoreMoneyFlowAsync(forceRefresh, prog);
-                if (this.IsDisposed || this.Disposing) return;
+                if (!_isFeatureEnabled || this.IsDisposed || this.Disposing) return;
                 foreach (var grp in _allGroups)
                 {
                     foreach (var m in grp.Members)
@@ -408,13 +511,13 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
-                if (!this.IsDisposed && _lblStatus != null) _lblStatus.Text = $"수집 실패: {ex.Message}";
+                if (_isFeatureEnabled && !this.IsDisposed && _lblStatus != null) _lblStatus.Text = $"수집 실패: {ex.Message}";
             }
             finally
             {
                 if (!this.IsDisposed)
                 {
-                    if (_btnRefresh != null) _btnRefresh.Enabled = true;
+                    if (_btnRefresh != null) _btnRefresh.Enabled = _isFeatureEnabled;
                     if (_pbScan != null) _pbScan.Visible = false;
                 }
             }

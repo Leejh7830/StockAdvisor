@@ -16,6 +16,31 @@
 
 ## 최신 핸드오프
 
+### [Round 27] 사용자 피드백 반영: 실적발표·자금흐름 ON/OFF 토글을 각 기능 폼 상단으로 이동 & OFF 대체 텍스트 표시 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **사용자 직접 지시**: "ON/OFF를 해당 기능 폼의 상단에 만들어줘야지. 메인화면에 말고. OFF되면 내용은 대체텍스트로 표시해주고." (기존 `MarketIntelNewsDialog` 상단 ON/OFF 토글과 동일한 UX 패턴)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. 변경 요약
+- **메인 화면 헤더 원복 (`StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`)**:
+  - 메인 상단에서 `실적 OFF`/`자금 OFF` 토글 버튼 2개를 제거하고, `pnlLeft.Width = 456`으로 깔끔하게 복원했다(`KR/US` 38px, 신호등 124px, 체온계 128px — 공포방어 120px 실측 여유 유지 + 최소 창 폭 1080px에서 약 96px 여유).
+  - 부가 도구 메뉴(`_mnuEarningsRadar`, `_mnuMoneyFlow`)는 OFF 시에도 안내 팝업으로 막지 않고 해당 기능 창을 바로 열어 상단 토글을 조작할 수 있게 변경했다(메뉴 텍스트 `(OFF)` 구분 유지).
+- **실적발표 폼 상단 토글 & OFF 대체 텍스트 (`EarningsRadarDialog.cs`)**:
+  - 폼 헤더 우측 상단에 `실적발표 ON/OFF` 토글 버튼(`_btnToggleFeature`) 배치.
+  - OFF 시 `LoadDataAsync()`를 호출하지 않으며(HTTP 0건), `_tabMain`을 숨기고 중앙 대체 텍스트(`_lblOffPlaceholder`) 표시 + `[새로고침]` 비활성화.
+  - ON 전환 시 콜백(`SetEarningsRadarEnabled(true)`)으로 영구 저장·메인 상태 동기화 후 즉시 `LoadDataAsync()` 실행.
+- **자금흐름 대장주 폼 상단 토글 & OFF 대체 텍스트 (`MoneyFlowLeaderDialog.cs`)**:
+  - 폼 헤더 우측 상단에 `자금흐름 ON/OFF` 토글 버튼(`_btnToggleFeature`) 배치.
+  - OFF 시 `Shown` 이벤트에서 `LoadDataAsync()`를 호출하지 않으며(HTTP 0건), `_pnlBar`·`_splitMain`을 숨기고 중앙 대체 텍스트(`_lblOffPlaceholder`) 표시 + `[새로고침]` 비활성화.
+  - ON 전환 시 콜백(`SetMoneyFlowLeaderEnabled(true)`)으로 영구 저장·메인 상태 동기화 후 즉시 `LoadDataAsync(false)` 실행.
+
+#### 2. 빌드 및 테스트 검증 결과
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **104 PASSED, 0 FAILED** (`S14.5` 신규 추가: 두 다이얼로그 모두 OFF 생성 시 대체 텍스트 표시·본문 숨김·새로고침 비활성·상단 OFF 버튼 확인)
+
+---
+
 ### [Muse 검토] Round 26(AX 체온계 문구 실측 보완) 재검토 (2026-12-22, `7d9b337`)
 - **작성자**: Muse
 - **상태**: 구현 확인·종결 (`closed` — 미응답 가설 없음)

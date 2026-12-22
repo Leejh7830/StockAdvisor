@@ -12,20 +12,30 @@ namespace GateHelper.StockAdvisor
     public class EarningsRadarDialog : Form
     {
         private readonly List<StockHoldingItem> _portfolioItems;
+        private readonly Action<bool> _onToggleEnabled;
+        private bool _isFeatureEnabled;
         private List<EarningsScheduleItem> _allSchedules = new List<EarningsScheduleItem>();
 
         private Label _lblSummaryAlert;
+        private Button _btnToggleFeature;
+        private Label _lblOffPlaceholder;
         private TabControl _tabMain;
         private ListView _lvHeld;
         private ListView _lvBellwether;
         private Button _btnRefresh;
         private Button _btnClose;
 
-        public EarningsRadarDialog(List<StockHoldingItem> portfolio)
+        public EarningsRadarDialog(List<StockHoldingItem> portfolio, bool isFeatureEnabled = true, Action<bool> onToggleEnabled = null)
         {
             _portfolioItems = portfolio ?? new List<StockHoldingItem>();
+            _isFeatureEnabled = isFeatureEnabled;
+            _onToggleEnabled = onToggleEnabled;
             InitializeCustomComponent();
-            _ = LoadDataAsync();
+            ApplyFeatureEnabledUi();
+            if (_isFeatureEnabled)
+            {
+                _ = LoadDataAsync();
+            }
         }
 
         private void InitializeCustomComponent()
@@ -72,8 +82,37 @@ namespace GateHelper.StockAdvisor
                 TextAlign = ContentAlignment.MiddleLeft
             };
 
+            var pnlHeaderRight = new Panel
+            {
+                Dock = DockStyle.Right,
+                Width = 132,
+                BackColor = Color.Transparent,
+                Padding = new Padding(8, 8, 0, 8)
+            };
+
+            _btnToggleFeature = new Button
+            {
+                Text = "실적발표 OFF",
+                Dock = DockStyle.Fill,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _btnToggleFeature.Click += async (s, e) =>
+            {
+                _isFeatureEnabled = !_isFeatureEnabled;
+                _onToggleEnabled?.Invoke(_isFeatureEnabled);
+                ApplyFeatureEnabledUi();
+                if (_isFeatureEnabled)
+                {
+                    await LoadDataAsync();
+                }
+            };
+            pnlHeaderRight.Controls.Add(_btnToggleFeature);
+
             pnlHeader.Controls.Add(_lblSummaryAlert);
             pnlHeader.Controls.Add(lblTitle);
+            pnlHeader.Controls.Add(pnlHeaderRight);
 
             // 2. 하단 버튼 및 가이드 바
             var pnlFooter = new Panel
@@ -161,12 +200,66 @@ namespace GateHelper.StockAdvisor
             _tabMain.TabPages.Add(tabHeld);
             _tabMain.TabPages.Add(tabBellwether);
 
+            _lblOffPlaceholder = new Label
+            {
+                Text = "실적발표 기능이 현재 OFF 상태입니다.\n\n우측 상단의 [실적발표 OFF] 버튼을 눌러 ON으로 전환하면\n실적 발표 일정 조회 및 어닝 레이더가 다시 가동됩니다.\n\n(OFF 상태에서는 일정 조회·HTTP 요청·백그라운드 리소스를 전혀 사용하지 않습니다.)",
+                Dock = DockStyle.Fill,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Font = new Font("Malgun Gothic", 10.2f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(145, 165, 195),
+                BackColor = Color.FromArgb(14, 18, 26),
+                Visible = false
+            };
+
+            pnlMain.Controls.Add(_lblOffPlaceholder);
             pnlMain.Controls.Add(_tabMain);
             pnlMain.Controls.Add(pnlGuide);
             pnlMain.Controls.Add(pnlFooter);
             pnlMain.Controls.Add(pnlHeader);
 
             Controls.Add(pnlMain);
+        }
+
+        private void ApplyFeatureEnabledUi()
+        {
+            if (_btnToggleFeature != null && !_btnToggleFeature.IsDisposed)
+            {
+                if (_isFeatureEnabled)
+                {
+                    _btnToggleFeature.Text = "실적발표 ON";
+                    _btnToggleFeature.BackColor = Color.FromArgb(16, 56, 48);
+                    _btnToggleFeature.ForeColor = Color.FromArgb(80, 240, 180);
+                    _btnToggleFeature.FlatAppearance.BorderColor = Color.FromArgb(0, 210, 150);
+                }
+                else
+                {
+                    _btnToggleFeature.Text = "실적발표 OFF";
+                    _btnToggleFeature.BackColor = Color.FromArgb(26, 30, 42);
+                    _btnToggleFeature.ForeColor = Color.FromArgb(145, 160, 185);
+                    _btnToggleFeature.FlatAppearance.BorderColor = Color.FromArgb(72, 84, 108);
+                }
+            }
+
+            if (_tabMain != null) _tabMain.Visible = _isFeatureEnabled;
+            if (_lblOffPlaceholder != null) _lblOffPlaceholder.Visible = !_isFeatureEnabled;
+            if (_btnRefresh != null) _btnRefresh.Enabled = _isFeatureEnabled;
+
+            if (!_isFeatureEnabled)
+            {
+                _allSchedules.Clear();
+                _lvHeld?.Items.Clear();
+                _lvBellwether?.Items.Clear();
+                if (_lblSummaryAlert != null)
+                {
+                    _lblSummaryAlert.Text = "실적발표 기능이 현재 OFF 상태입니다. (우측 상단 토글에서 ON 전환 가능 · HTTP 0건)";
+                    _lblSummaryAlert.ForeColor = Color.FromArgb(150, 165, 190);
+                }
+            }
+            else if (_lblSummaryAlert != null)
+            {
+                _lblSummaryAlert.Text = "⏳ 실시간 실적 발표 캘린더 및 DART 공시 동기화 중...";
+                _lblSummaryAlert.ForeColor = Color.FromArgb(200, 225, 250);
+            }
         }
 
         private ListView CreateScheduleListView()
@@ -201,23 +294,29 @@ namespace GateHelper.StockAdvisor
 
         private async Task LoadDataAsync()
         {
+            if (!_isFeatureEnabled) return;
             _btnRefresh.Enabled = false;
             _btnRefresh.Text = "조회 중...";
 
             try
             {
                 _allSchedules = await EarningsRadarService.GetEarningsScheduleAsync(_portfolioItems);
+                if (!_isFeatureEnabled || this.IsDisposed) return;
                 RenderSchedules();
             }
             catch (Exception ex)
             {
+                if (!_isFeatureEnabled || this.IsDisposed) return;
                 _lblSummaryAlert.Text = $"[오류] 실적 캘린더 수집 실패: {ex.Message}";
                 _lblSummaryAlert.ForeColor = Color.FromArgb(255, 100, 100);
             }
             finally
             {
-                _btnRefresh.Text = "🔄 새로고침";
-                _btnRefresh.Enabled = true;
+                if (!this.IsDisposed)
+                {
+                    _btnRefresh.Text = "🔄 새로고침";
+                    _btnRefresh.Enabled = _isFeatureEnabled;
+                }
             }
         }
 
