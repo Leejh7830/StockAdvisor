@@ -164,8 +164,8 @@ namespace GateHelper.StockAdvisor
                 if (!this.Visible)
                 {
                     _kbSyncTimer?.Stop();
-                    // 실시간 가격 도달 감시, 레이더 자동 알림, 또는 텔레그램 모바일 푸시가 활성화되어 있으면 백그라운드 타이머 유지
-                    if (_portfolio == null || (!_portfolio.EnablePriceTouchAlert && !_portfolio.EnableLeaderRadarAutoAlert && !_portfolio.EnableMobilePushAlert))
+                    // 실시간 가격 도달 감시, 레이더 자동 알림, 텔레그램 모바일 푸시, 또는 시세감지 자동 정리가 활성화되어 있으면 백그라운드 타이머 유지
+                    if (_portfolio == null || (!_portfolio.EnablePriceTouchAlert && !_portfolio.EnableLeaderRadarAutoAlert && !_portfolio.EnableMobilePushAlert && !_portfolio.EnableAutoWatchlistReconcile))
                     {
                         _autoSyncTimer?.Stop();
                     }
@@ -1411,10 +1411,12 @@ namespace GateHelper.StockAdvisor
                 q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
             }
 
+            bool excludeCooldown = _portfolio.EnableAutoWatchlistReconcile;
             var unownedCodes = q.Where(x =>
                     x.IsScanned &&
                     !string.IsNullOrWhiteSpace(x.StockCode) &&
                     !existingCodes.Contains(x.StockCode.Trim().TrimStart('0')) &&
+                    (!excludeCooldown || !WatchlistAutoReconcileService.IsInCooldown(_activeMarket, x.StockCode)) &&
                     !x.HasCriticalLandmine &&
                     x.CanBuy &&
                     x.ChangeRate > StockVerdictHelper.PlungeThresholdPercent &&

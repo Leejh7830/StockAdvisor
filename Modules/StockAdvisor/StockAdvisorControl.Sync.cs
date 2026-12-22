@@ -1092,86 +1092,101 @@ namespace GateHelper.StockAdvisor
 
         /// <summary>
         /// [옵션] 시세감지 주기마다 매수추천 주도주 자동 관심등록 · 매수금지(AvoidOrReduce) 관심종목 자동 제외.
-        /// 보유종목·장기ETF·예약매수 설정 종목·조회 실패 종목은 절대 제외하지 않으며, 변경이 있을 때만 요약 토스트 1건을 발송한다.
+        /// KR·US 양 시장 모두 지원하며, 스캔 대기 중 시장 전환/포트폴리오 교체 발생 시 해당 주기를 안전 폐기하고
+        /// 리스트 변이는 반드시 UI 스레드에서 수행한다.
         /// </summary>
         private async Task RunAutoWatchlistReconcileIfEnabledAsync()
         {
-            if (_portfolio == null || !_portfolio.EnableAutoWatchlistReconcile) return;
+            var startPortfolio = _portfolio;
+            var startMarket = _activeMarket;
+            if (startPortfolio == null || !startPortfolio.EnableAutoWatchlistReconcile) return;
 
             try
             {
-                List<MarketLeaderItem> leaders = null;
-                if (_activeMarket == MarketRegion.KR)
-                {
-                    // 3분 RAM 캐시 재사용 (CheckAndDispatchLeaderRadarAlertsAsync와 중복 HTTP 0건)
-                    leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false).ConfigureAwait(false);
-                }
+                // KR·US 양 시장 모두 3분 RAM 캐시 + Single-Flight 재사용 (중복 HTTP 0건)
+                List<MarketLeaderItem> leaders = await MarketLeaderRadarService
+                    .ScanMarketLeadersAsync(forceRefresh: false, marketOverride: startMarket)
+                    .ConfigureAwait(false);
 
                 bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
                 bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
-                decimal maxPriceMan = 0m;
+                decimal maxPriceInput = 0m;
                 if (useMaxPrice)
                 {
-                    decimal.TryParse(MarketLeaderRadarDialog.SavedMaxPriceManText, out maxPriceMan);
+                    decimal.TryParse(MarketLeaderRadarDialog.SavedMaxPriceManText, out maxPriceInput);
                 }
 
-                var result = WatchlistAutoReconcileService.Reconcile(
-                    _portfolio,
-                    leaders,
-                    _activeMarket,
-                    excludeEtf,
-                    useMaxPrice,
-                    maxPriceMan);
-
-                if (result.HasChanges)
+                // [Muse AS] 스캔 대기 후 시장 전환·수동 편집 경합 방지: UI 스레드에서 동일 포트폴리오·시장 검증 후 변이 수행
+                Action applyOnUiThread = () =>
                 {
-                    SavePortfolio();
-                    // 신규 자동 등록된 매수추천 종목은 source="portfolio_auto"로 성적표에 기록
-                    RecordBuyRecommendationsSnapshot();
+                    if (this.IsDisposed) return;
+                    if (!ReferenceEquals(_portfolio, startPortfolio) || _activeMarket != startMarket || !_portfolio.EnableAutoWatchlistReconcile)
+                    {
+                        return;
+                    }
 
-                    string headline = $"🔄 시세감지 자동 정리 (+{result.AddedItems.Count} / -{result.RemovedItems.Count})";
-                    var parts = new List<string>();
-                    if (result.AddedItems.Count > 0)
-                    {
-                        parts.Add($"등록: {string.Join(", ", result.AddedItems.Take(3).Select(x => x.StockName))}{(result.AddedItems.Count > 3 ? $" 외 {result.AddedItems.Count - 3}" : "")}");
-                    }
-                    if (result.RemovedItems.Count > 0)
-                    {
-                        parts.Add($"제외: {string.Join(", ", result.RemovedItems.Take(3).Select(x => x.StockName))}{(result.RemovedItems.Count > 3 ? $" 외 {result.RemovedItems.Count - 3}" : "")}");
-                    }
-                    if (result.ProtectedReservedBuyCount > 0)
-                    {
-                        parts.Add($"예약매수 {result.ProtectedReservedBuyCount}건 보호");
-                    }
-                    string subText = string.Join(" | ", parts);
+                    var result = WatchlistAutoReconcileService.Reconcile(
+                        _portfolio,
+                        leaders,
+                        startMarket,
+                        excludeEtf,
+                        useMaxPrice,
+                        maxPriceInput);
 
-                    if (this.IsHandleCreated && !this.IsDisposed)
+                    if (result.HasChanges)
                     {
-                        var leadersSnapshot = leaders;
-                        this.BeginInvoke(new Action(() =>
+                        SavePortfolio();
+                        // 신규 자동 등록된 매수추천 종목은 스캔 단계의 실제 NewsScore·TimingBadge를 유지한 채 source="portfolio_auto"로 기록
+                        RecordBuyRecommendationsSnapshot();
+                        UpdateUi();
+                        if (leaders != null && leaders.Count > 0)
                         {
-                            UpdateUi();
-                            if (leadersSnapshot != null && leadersSnapshot.Count > 0)
-                            {
-                                UpdateBulkManageBlinkFromLeaders(leadersSnapshot);
-                            }
-                            StockToastNotification.ShowAlert(
-                                "관심종목 자동정리",
-                                string.Empty,
-                                0m,
-                                0m,
-                                0m,
-                                ToastAlertType.TargetChanged,
-                                onClickAction: () => BringHostWindowToFront(),
-                                message: headline,
-                                subText: subText);
-                        }));
+                            UpdateBulkManageBlinkFromLeaders(leaders);
+                        }
+
+                        string headline = $"🔄 시세감지 자동 정리 (+{result.AddedItems.Count} / -{result.RemovedItems.Count})";
+                        var parts = new List<string>();
+                        if (result.AddedItems.Count > 0)
+                        {
+                            parts.Add($"등록: {string.Join(", ", result.AddedItems.Take(3).Select(x => x.StockName))}{(result.AddedItems.Count > 3 ? $" 외 {result.AddedItems.Count - 3}" : "")}");
+                        }
+                        if (result.RemovedItems.Count > 0)
+                        {
+                            parts.Add($"제외: {string.Join(", ", result.RemovedItems.Take(3).Select(x => x.StockName))}{(result.RemovedItems.Count > 3 ? $" 외 {result.RemovedItems.Count - 3}" : "")}");
+                        }
+                        if (result.ProtectedReservedBuyCount > 0)
+                        {
+                            parts.Add($"예약매수 {result.ProtectedReservedBuyCount}건 보호");
+                        }
+                        string subText = string.Join(" | ", parts);
+
+                        StockToastNotification.ShowAlert(
+                            "관심종목 자동정리",
+                            string.Empty,
+                            0m,
+                            0m,
+                            0m,
+                            ToastAlertType.TargetChanged,
+                            onClickAction: () => BringHostWindowToFront(),
+                            message: headline,
+                            subText: subText);
                     }
-                }
-                else if (leaders != null && leaders.Count > 0 && this.IsHandleCreated && !this.IsDisposed)
+                    else if (leaders != null && leaders.Count > 0)
+                    {
+                        UpdateBulkManageBlinkFromLeaders(leaders);
+                    }
+                };
+
+                if (this.IsHandleCreated && !this.IsDisposed)
                 {
-                    var leadersSnapshot = leaders;
-                    this.BeginInvoke(new Action(() => UpdateBulkManageBlinkFromLeaders(leadersSnapshot)));
+                    if (this.InvokeRequired)
+                    {
+                        this.Invoke(applyOnUiThread);
+                    }
+                    else
+                    {
+                        applyOnUiThread();
+                    }
                 }
             }
             catch (Exception ex)

@@ -1268,6 +1268,86 @@ class StockAdvisorVerificationTests
                         {
                             if (File.Exists(tempRecAuto)) File.Delete(tempRecAuto);
                         }
+
+                        // S13.6 (Muse AP + AQ + AT): IsInCooldown helper, US auto-add with USD price filter, and NewsScore/TimingBadge propagation
+                        WatchlistAutoReconcileService.ResetCooldownForTesting();
+                        var pfUs = new PortfolioData { EnableAutoWatchlistReconcile = true };
+                        pfUs.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "BADUS", StockName = "BadUS", Quantity = 0,
+                            CurrentPrice = 50m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        var usLeaders = new List<MarketLeaderItem>
+                        {
+                            new MarketLeaderItem
+                            {
+                                StockCode = "NVDA", ReutersCode = "NVDA.O", StockName = "엔비디아",
+                                CurrentPrice = 140m, ChangeRate = 2.0m, IsScanned = true, CanBuy = true,
+                                Grade = PositionGrade.A, FinalScore = 8, ChartScore = 8, SupplyFinanceScore = 7,
+                                NewsScore = 9, RiskScore = 8, TimingBadge = "골든눌림목",
+                                RecommendedBuyPrice = 138m, SecondaryBuyPrice = 132m, RecommendedTargetPrice = 160m, TargetStopPrice = 128m,
+                                HasCriticalLandmine = false, IsEtf = false
+                            },
+                            new MarketLeaderItem
+                            {
+                                StockCode = "EXPENSIVE", ReutersCode = "EXP.O", StockName = "고가미국주",
+                                CurrentPrice = 350m, ChangeRate = 1.0m, IsScanned = true, CanBuy = true,
+                                Grade = PositionGrade.A, FinalScore = 8, HasCriticalLandmine = false, IsEtf = false
+                            }
+                        };
+                        var usDate = new DateTime(2026, 12, 22);
+                        var resUs = WatchlistAutoReconcileService.Reconcile(pfUs, usLeaders, MarketRegion.US, excludeEtf: true, useMaxPrice: true, maxPriceInput: 200m, marketDateOverride: usDate);
+                        var addedNvda = pfUs.Items.FirstOrDefault(x => x.StockCode == "NVDA");
+                        AssertTrue(
+                            resUs.AddedItems.Count == 1 && addedNvda != null &&
+                            addedNvda.NewsScore == 9 && addedNvda.TimingBadge == "골든눌림목" && addedNvda.SecondaryBuyPrice == 132m &&
+                            !pfUs.Items.Any(x => x.StockCode == "EXPENSIVE") &&
+                            WatchlistAutoReconcileService.IsInCooldown(MarketRegion.US, "BADUS", usDate) &&
+                            !WatchlistAutoReconcileService.IsInCooldown(MarketRegion.US, "BADUS", usDate.AddDays(1)),
+                            "S13.6 Muse AP/AQ/AT: US auto-add copies NewsScore/TimingBadge, respects USD cap, and IsInCooldown accurately gates blink");
+
+                        // S13.7 (Muse AT): OutcomeTrackingService propagates source='portfolio_auto' to outcomes.jsonl and SummarizeOutcomes supports sourceFilter
+                        string tempRecSrc = Path.Combine(Path.GetTempPath(), "sa_test_rec_src_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        string tempOutSrc = Path.Combine(Path.GetTempPath(), "sa_test_out_src_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        try
+                        {
+                            OutcomeTrackingService.RecommendationsPathOverride = tempRecSrc;
+                            OutcomeTrackingService.OutcomesPathOverride = tempOutSrc;
+                            File.WriteAllLines(tempRecSrc, new[]
+                            {
+                                JsonConvert.SerializeObject(new { schema_version = 2, signal_id = "KR:500001:2026-11-02T10:00:00+09:00", ts = "2026-11-02T10:00:00+09:00", ticker = "500001", name = "자동종목", market = "KR", source = "portfolio_auto", action = "매수추천(눌림목)", price_at_signal = 10000m, target = 11000m, stop_loss = 9500m, strategy_version = "v_src_test" }),
+                                JsonConvert.SerializeObject(new { schema_version = 2, signal_id = "KR:500002:2026-11-02T10:00:00+09:00", ts = "2026-11-02T10:00:00+09:00", ticker = "500002", name = "수동종목", market = "KR", source = "portfolio", action = "매수추천(눌림목)", price_at_signal = 10000m, target = 11000m, stop_loss = 9500m, strategy_version = "v_src_test" })
+                            });
+                            var srcCandles = new List<DailyCandle>();
+                            for (int d = 0; d < 10; d++)
+                            {
+                                srcCandles.Add(new DailyCandle { Date = new DateTime(2026, 11, 2).AddDays(d), Open = 10000m, High = 10600m, Low = 9900m, Close = 10500m });
+                            }
+                            OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                                new DateTimeOffset(2026, 11, 15, 16, 0, 0, TimeSpan.FromHours(9)),
+                                t => Task.FromResult(srcCandles),
+                                b => Task.FromResult(srcCandles)).GetAwaiter().GetResult();
+
+                            var outSrcLines = File.Exists(tempOutSrc) ? File.ReadAllLines(tempOutSrc) : new string[0];
+                            var sumAll = OutcomeTrackingService.SummarizeOutcomes(tempOutSrc);
+                            var sumAuto = OutcomeTrackingService.SummarizeOutcomes(tempOutSrc, sourceFilter: "portfolio_auto");
+                            var sumManual = OutcomeTrackingService.SummarizeOutcomes(tempOutSrc, sourceFilter: "portfolio");
+                            AssertTrue(
+                                outSrcLines.Length == 2 &&
+                                outSrcLines.Any(l => JObject.Parse(l)["source"]?.ToString() == "portfolio_auto") &&
+                                outSrcLines.Any(l => JObject.Parse(l)["source"]?.ToString() == "portfolio") &&
+                                sumAll.Count == 1 && sumAll[0].SampleCount == 2 &&
+                                sumAuto.Count == 1 && sumAuto[0].SampleCount == 1 &&
+                                sumManual.Count == 1 && sumManual[0].SampleCount == 1,
+                                "S13.7 Muse AT: OutcomeTrackingService propagates source to outcomes.jsonl & SummarizeOutcomes supports optional sourceFilter");
+                        }
+                        finally
+                        {
+                            if (File.Exists(tempRecSrc)) File.Delete(tempRecSrc);
+                            if (File.Exists(tempOutSrc)) File.Delete(tempOutSrc);
+                        }
                     }
                     finally
                     {

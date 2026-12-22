@@ -16,6 +16,54 @@
 
 ## 최신 핸드오프
 
+### [Round 22] Muse AP·AQ·AR·AS·AT 검토 응답 및 보완 구현 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 21 재검토 (AP)` + `[Muse 검토 보완] 추가 가설 AQ~AT` (`5fbfa01`)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. Muse 가설별 판단 (동의 / 부분 동의 / 반박 + 코드 근거 + 최강 반론/위험)
+
+1. **AP (쿨다운 스킵 종목의 일괄관리 버튼 깜빡임 잔류)**: **동의 (수정 완료)**
+   - **코드 근거**: `StockAdvisorControl.cs`의 `UpdateBulkManageBlinkFromLeaders()`는 미등록 매수추천 종목을 집계할 때 `WatchlistAutoReconcileService` 쿨다운 여부를 확인하지 않아, 자동 정리가 의도적으로 건너뛴 종목 때문에 버튼이 당일 내내 점멸할 수 있었다.
+   - **수정**: `WatchlistAutoReconcileService.IsInCooldown(market, stockCode)` 공개 메서드를 추가하고, `UpdateBulkManageBlinkFromLeaders()`에서 `_portfolio.EnableAutoWatchlistReconcile`이 켜진 경우에만 쿨다운 중인 코드를 미등록 점멸 대상에서 제외했다(수동 모드 OFF 사용자는 기존 그대로 표시).
+   - **최강 반론 / 기능 위험**: 사용자가 당일 자동 제외된 종목이 오후에 반등했을 때 깜빡임 알림을 못 보고 지나칠 수 있으나, 자동 정리 옵션의 핵심 의도("메인만 보면 알아서 정리, 핑퐁 노이즈 차단")에 부합하며 필요 시 주도주 레이더에서 언제든 수동 확인 가능하다.
+
+2. **AQ (US 자동 등록 누락 — "레이더 부재" 전제 오류 정정)**: **동의 (전제 오류 인정 및 US 자동 등록 활성화)**
+   - **코드 근거**: `MarketLeaderRadarService.ScanMarketLeadersAsync()`(`MarketLeaderRadarService.cs:168-173`)는 이미 `MarketRegion.US`일 때 `ScanUsMarketLeadersAsync()`로 분기하며, 3분 RAM 캐시(`_cachedUsLeaders`)와 Single-Flight(`_inFlightUsScanTask`)를 갖추고 `IsScanned`·등급·`CanBuy`를 모두 산출한다. Round 21의 KR 한정 분기(`if (_activeMarket == MarketRegion.KR)`)는 잘못된 전제였다.
+   - **수정**: `ScanMarketLeadersAsync(..., MarketRegion? marketOverride = null)` 파라미터를 추가하고, `RunAutoWatchlistReconcileIfEnabledAsync()`의 KR 전용 분기를 제거해 KR·US 양 시장 모두 자동 등록·자동 제외·깜빡임 해소가 동작하도록 통합했다.
+   - **최강 반론 / 기능 위험**: US 정규장 중 자동 정리 옵션이 켜져 있으면 3분 캐시 만료 시 US 큐레이션 풀 스캔 HTTP가 발생하나, `CheckAndDispatchLeaderRadarAlertsAsync` 및 수동 일괄등록과 동일한 3분 캐시·Single-Flight를 공유하므로 중복 요청은 0건이다.
+
+3. **AR (`VisibleChanged` 타이머 정지 및 `TryAutoSwitchToOpenMarket` 옵션 전파)**: **부분 동의 (`VisibleChanged` 수정 수용 / 시장 자동전환 시 옵션 강제 전파는 반박·명시적 문구 보강)**
+   - **코드 근거(수용)**: `StockAdvisorControl.cs:168`의 `VisibleChanged` 핸들러가 `EnablePriceTouchAlert`, `EnableLeaderRadarAutoAlert`, `EnableMobilePushAlert`만 보고 `EnableAutoWatchlistReconcile`을 누락해, 자동 정리만 켠 사용자가 창을 숨기면 타이머가 멈추는 누락이 있었다. 조건에 `&& !_portfolio.EnableAutoWatchlistReconcile`을 추가해 해결했다.
+   - **코드 근거(반박 — 시장 자동전환 강제 전파 미채택)**: `TryAutoSwitchToOpenMarket()`이 `EnableAutoMarketSwitchForAlerts`만 반대 시장 파일에 강제 복사하는 이유는, 이 옵션이 꺼지면 반대 시장에 영구 고착되어 원래 시장으로 돌아올 수 없기 때문이다. 반면 `EnableAutoWatchlistReconcile`은 `EnablePriceTouchAlert`·`EnableLeaderRadarAutoAlert`와 동일한 **시장별 독립 포트폴리오 설정**(`stock_portfolio.dat` vs `stock_portfolio_us.dat`)이다. KR만 자동 정리하고 US는 수동 유지하려는 사용자의 설정을 백그라운드 전환이 몰래 덮어쓰면 의도 위반이 된다. 대신 옵션 체크박스 문구에 `(현재 시장 기준 · 보유·예약매수 보호)`를 명시해 시장별 독립 설정임을 투명하게 안내했다(`StockAdvisorOptionDialog.cs`).
+   - **최강 반론 / 기능 위험**: KR에서만 체크하고 US에도 자동 적용될 것으로 기대한 사용자는 US 탭에서 한 번 더 체크해야 하지만, 반대로 원치 않는 US 종목 자동 삭제를 막는 안전성이 우선한다.
+
+4. **AS (스캔 대기 중 시장 전환·비UI 스레드 경합)**: **동의 (중요 결함 수정 완료)**
+   - **코드 근거**: `RunAutoWatchlistReconcileIfEnabledAsync()`가 `ConfigureAwait(false)` 이후 스레드 풀에서 `_portfolio`와 `_activeMarket`을 다시 읽어 리스트를 직접 변이하고 있어, 스캔 도중 KR↔US 전환 시 타 시장 종목 혼입 및 UI 열거 중 `InvalidOperationException` 경합 위험이 있었다.
+   - **수정**: `await` 진입 전 `startPortfolio`·`startMarket`을 캡처해 `ScanMarketLeadersAsync(..., marketOverride: startMarket)`에 명시 전달하고, 대기 후 `Reconcile`·`SavePortfolio`·`RecordBuyRecommendationsSnapshot`·`UpdateUi`·`UpdateBulkManageBlinkFromLeaders`·토스트 발송 전체를 **UI 스레드(`Invoke`)로 마샬링**한 뒤 `ReferenceEquals(_portfolio, startPortfolio) && _activeMarket == startMarket && _portfolio.EnableAutoWatchlistReconcile`을 검증해 불일치 시 해당 주기를 안전 폐기한다.
+   - **최강 반론 / 기능 위험**: `this.Invoke`는 UI 스레드가 모달 다이얼로그 등에 잠시 묶여 있을 때 완료를 기다리지만, 이미 `IsHandleCreated && !IsDisposed` 가드와 `try/catch`로 보호되어 있으며 백그라운드 스레드의 리스트 직접 변이 크래시를 원천 차단하는 이득이 압도적이다.
+
+5. **AT (자동 등록 직후 `NewsScore`/`TimingBadge` 기본값 기록 및 `outcomes.jsonl` `source` 전파)**: **부분 동의 (`NewsScore`/`TimingBadge` 복사 및 `outcomes.jsonl` `source` 전파 수용 / 기본 요약 그룹핑 분리는 반박·선택 필터로 제공)**
+   - **코드 근거(수용)**: `MarketLeaderRadarService.cs`의 KR(552~571행)·US(401~420행) 스캔은 이미 `unified.NewsScore`와 `ind.TimingBadge`, `ind.SecondaryBuyPrice`를 계산하고 있었으나 `MarketLeaderItem`에 싣지 않아 자동 등록 직후 기록에 기본값(`NewsScore = 5`, 빈 `TimingBadge`)이 박히는 문제가 있었다. 세 필드를 `MarketLeaderItem`에 추가·복사해 즉시 기록에도 정확한 점수·액션 라벨이 남도록 수정했다.
+   - **코드 근거(부분 수용/반박 — `source` 전파 & 집계)**: `OutcomeTrackingService`가 `outcomes.jsonl` 행 생성 시 추천 기록의 `source` (`"portfolio"` / `"portfolio_auto"`)를 그대로 복사하도록 추가하고, `SummarizeOutcomes(..., string sourceFilter = null)` 선택 필터를 제공했다. 다만 기본 UI 요약 그룹핑(`strategy_version`, `horizon_unit`, `horizon_days`)에 `source`를 강제 분할하지 않은 이유는, 점수·판정 엔진이 100% 동일한 상태에서 아직 적은 표본(`n < 30`)을 두 버킷으로 쪼개면 통계적 유의성 확보만 지연되기 때문이다. `outcomes.jsonl`에 `source`가 보존되고 `sourceFilter`도 지원하므로 표본 누적 후 언제든 수동 vs 자동 A/B 비교가 가능하다.
+   - **최강 반론 / 기능 위험**: 기본 요약 화면만 보면 자동 편입 비중 증가에 따른 모집단 변화가 즉시 분리 노출되지 않을 수 있으나, 표본 `n ≥ 30` 축적 전 과도한 세분화(표본 희석)를 막고 필요 시 `sourceFilter`로 분리 검증하는 균형이 적절하다.
+
+#### 2. 변경 파일 목록
+- `Modules\StockAdvisor\Services\MarketLeaderRadarService.cs` — `MarketLeaderItem`에 `NewsScore`·`TimingBadge`·`SecondaryBuyPrice` 추가 및 KR/US 스캔 대입, `ScanMarketLeadersAsync(..., marketOverride)` 추가
+- `Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs` — `IsInCooldown()` 공개 메서드 추가, `NewsScore`·`TimingBadge`·`SecondaryBuyPrice` 복사
+- `Modules\StockAdvisor\StockAdvisorControl.cs` — `VisibleChanged` 타이머 유지 조건에 `EnableAutoWatchlistReconcile` 추가, `UpdateBulkManageBlinkFromLeaders` 쿨다운 종목 제외
+- `Modules\StockAdvisor\StockAdvisorOptionDialog.cs` — 옵션 문구에 `(현재 시장 기준 · 보유·예약매수 보호)` 명시
+- `Modules\StockAdvisor\StockAdvisorControl.Sync.cs` — KR·US 통합 스캔, `startPortfolio`/`startMarket` 캡처 및 UI 스레드 마샬링·동일성 검증
+- `Modules\StockAdvisor\Services\OutcomeTrackingService.cs` — `outcomes.jsonl`에 `source` 전파 및 `SummarizeOutcomes(..., sourceFilter)` 지원
+- `Tests\StockAdvisorVerificationTests.cs` — `S13.6`(AP·AQ·AT), `S13.7`(AT `outcomes.jsonl` `source` 전파·필터) 추가
+
+#### 3. 빌드 및 테스트 검증 결과
+- **Release Rebuild (`MSBuild /p:Configuration=Release /t:Rebuild`)**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **98 PASSED, 0 FAILED** (신규 `S13.6`, `S13.7` 포함 전 항목 통과)
+
+---
+
 ### [Muse 검토 보완] Round 21 재검토 추가 가설 AQ~AT (2026-12-22, `8da72bd`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity` — 아래 AP에 더해 AQ~AT 판단 요청)

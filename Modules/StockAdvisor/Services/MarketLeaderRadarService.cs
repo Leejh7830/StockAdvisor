@@ -43,15 +43,18 @@ namespace GateHelper.StockAdvisor.Services
         public decimal Ma20DisparityRate { get; set; } = 0m; // 20일선 이격도 (%)
         public decimal SupportPrice { get; set; } = 0m;
         public decimal RecommendedBuyPrice { get; set; } = 0m;
+        public decimal SecondaryBuyPrice { get; set; } = 0m;
         public decimal RecommendedTargetPrice { get; set; } = 0m;
         public decimal TargetStopPrice { get; set; } = 0m;
         public int ChartScore { get; set; } = 0;
         public int SupplyFinanceScore { get; set; } = 0;
+        public int NewsScore { get; set; } = 5;
         public int RiskScore { get; set; } = 0;
         public int FinalScore { get; set; } = 0;
         public PositionGrade Grade { get; set; } = PositionGrade.C;
         public bool HasCriticalLandmine { get; set; } = false;
         public bool CanBuy { get; set; } = false;
+        public string TimingBadge { get; set; } = string.Empty;
         public string SupplyBadge { get; set; } = "수급대기";
         public string LandmineBadge { get; set; } = "-";
 
@@ -165,9 +168,10 @@ namespace GateHelper.StockAdvisor.Services
         /// 코스피 100 + 코스닥 50 주도주 풀을 스캔하고 기술적 지표를 병렬 분석하여 반환합니다.
         /// (Single-Flight: 진행 중 스캔이 있으면 중복 HTTP 요청 없이 기존 Task 결과를 공유, 3분 램 캐시)
         /// </summary>
-        public static async Task<List<MarketLeaderItem>> ScanMarketLeadersAsync(bool forceRefresh = false, IProgress<int> progress = null)
+        public static async Task<List<MarketLeaderItem>> ScanMarketLeadersAsync(bool forceRefresh = false, IProgress<int> progress = null, MarketRegion? marketOverride = null)
         {
-            if (MarketFormatHelper.ActiveMarket == MarketRegion.US)
+            MarketRegion targetMarket = marketOverride ?? MarketFormatHelper.ActiveMarket;
+            if (targetMarket == MarketRegion.US)
             {
                 return await ScanUsMarketLeadersAsync(forceRefresh, progress).ConfigureAwait(false);
             }
@@ -394,6 +398,9 @@ namespace GateHelper.StockAdvisor.Services
                         item.HasCriticalLandmine = intel.HasCriticalLandmine;
                         item.SupplyBadge = intel.SupplyBadge;
                         item.LandmineBadge = intel.LandmineBadge;
+                        item.NewsScore = unified.NewsScore;
+                        item.TimingBadge = ind.TimingBadge ?? string.Empty;
+                        item.SecondaryBuyPrice = ind.SecondaryBuyPrice;
 
                         if (item.Ma20 > 0 && item.CurrentPrice > 0)
                             item.Ma20DisparityRate = Math.Round((item.CurrentPrice - item.Ma20) / item.Ma20 * 100m, 1);
@@ -590,11 +597,14 @@ namespace GateHelper.StockAdvisor.Services
                                 : (ind.SupportPrice > 0m ? Math.Round(ind.SupportPrice * 0.97m, 0) : 0m);
                             item.ChartScore = unified.ChartScore;
                             item.SupplyFinanceScore = unified.SupplyFinanceScore;
+                            item.NewsScore = unified.NewsScore;
                             item.RiskScore = unified.RiskScore;
                             item.FinalScore = unified.FinalScore;
                             item.Grade = unified.Grade;
                             item.HasCriticalLandmine = intel.HasCriticalLandmine;
                             item.CanBuy = verdict.CanBuy;
+                            item.TimingBadge = ind.TimingBadge ?? string.Empty;
+                            item.SecondaryBuyPrice = ind.SecondaryBuyPrice;
                             item.SupplyBadge = intel.SupplyBadge;
                             item.LandmineBadge = intel.LandmineBadge;
 

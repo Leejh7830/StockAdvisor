@@ -155,7 +155,7 @@ namespace GateHelper.StockAdvisor
             // (3-3) 시세감지 주기 매수추천 자동 등록 · 매수금지 자동 제외 옵션 (기본 꺼짐)
             _chkAutoWatchlistReconcile = new CheckBox
             {
-                Text = "🔄 시세감지 주기마다 매수추천 자동 등록 · 매수금지 자동 제외 (보유·예약매수 보호)",
+                Text = "🔄 시세감지 주기마다 매수추천 자동 등록 · 매수금지 자동 제외 (현재 시장 기준 · 보유·예약매수 보호)",
                 Location = new Point(16, 190),
                 Size = new Size(560, 26),
                 Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),

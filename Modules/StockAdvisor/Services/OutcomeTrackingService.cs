@@ -193,6 +193,7 @@ namespace GateHelper.StockAdvisor.Services
                 string name = rec["name"]?.ToString() ?? string.Empty;
                 string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
                 string action = rec["action"]?.ToString() ?? string.Empty;
+                string source = rec["source"]?.ToString() ?? "portfolio";
                 string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
                 string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
                 decimal targetPrice = TryGetDecimal(rec["target"]);
@@ -219,6 +220,7 @@ namespace GateHelper.StockAdvisor.Services
                         ticker = ticker,
                         name = name,
                         market = market,
+                        source = source,
                         action = action,
                         strategy_version = strategyVersion,
                         horizon_days = horizon,
@@ -288,6 +290,7 @@ namespace GateHelper.StockAdvisor.Services
                 string name = rec["name"]?.ToString() ?? string.Empty;
                 string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
                 string action = rec["action"]?.ToString() ?? string.Empty;
+                string source = rec["source"]?.ToString() ?? "portfolio";
                 string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
                 string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
                 string marketSession = rec["market_session"]?.ToString() ?? "unknown";
@@ -499,6 +502,7 @@ namespace GateHelper.StockAdvisor.Services
                         ticker = ticker,
                         name = name,
                         market = market,
+                        source = source,
                         market_session = marketSession,
                         action = action,
                         strategy_version = strategyVersion,
@@ -550,7 +554,8 @@ namespace GateHelper.StockAdvisor.Services
             string outcomesPath = null,
             int? recentDays = null,
             string marketFilter = null,
-            DateTime? asOfDate = null)
+            DateTime? asOfDate = null,
+            string sourceFilter = null)
         {
             string path = string.IsNullOrWhiteSpace(outcomesPath) ? ResolveOutcomesPath() : outcomesPath;
             var results = new List<OutcomeGroupSummary>();
@@ -580,6 +585,13 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         string mkt = obj["market"]?.ToString() ?? "KR";
                         if (!string.Equals(mkt, marketFilter, StringComparison.OrdinalIgnoreCase)) continue;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(sourceFilter) &&
+                        !string.Equals(sourceFilter, "ALL", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string src = obj["source"]?.ToString() ?? "portfolio";
+                        if (!string.Equals(src, sourceFilter, StringComparison.OrdinalIgnoreCase)) continue;
                     }
 
                     if (cutoffDate != DateTime.MinValue)
@@ -795,6 +807,7 @@ namespace GateHelper.StockAdvisor.Services
                 string name = rec["name"]?.ToString() ?? string.Empty;
                 string market = rec["market"]?.ToString() ?? (MarketFormatHelper.IsUsTicker(ticker) ? "US" : "KR");
                 string action = rec["action"]?.ToString() ?? string.Empty;
+                string source = rec["source"]?.ToString() ?? "portfolio";
                 string strategyVersion = rec["strategy_version"]?.ToString() ?? "unknown";
                 string signalId = rec["signal_id"]?.ToString() ?? $"{market}:{ticker.TrimStart('0')}:{ts}";
                 string benchSymbol = rec["benchmark_symbol"]?.ToString() ?? (string.Equals(market, "US", StringComparison.OrdinalIgnoreCase) ? ".INX" : "KOSPI");

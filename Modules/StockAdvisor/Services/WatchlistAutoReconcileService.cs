@@ -36,6 +36,21 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
+        /// <summary>
+        /// 해당 종목이 오늘(거래일 기준) 자동 제외되어 당일 재자동등록 쿨다운 상태인지 여부를 반환합니다.
+        /// (일괄관리 버튼 깜빡임 판정에서 쿨다운 스킵 종목을 제외하는 데 사용)
+        /// </summary>
+        public static bool IsInCooldown(MarketRegion market, string stockCode, DateTime? marketDateOverride = null)
+        {
+            if (string.IsNullOrWhiteSpace(stockCode)) return false;
+            DateTime marketDate = marketDateOverride ?? (market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow);
+            string key = BuildCooldownKey(market, stockCode, marketDate);
+            lock (_lock)
+            {
+                return _removedTodayKeys.Contains(key);
+            }
+        }
+
         private static string NormalizeCode(string code)
         {
             string trimmed = (code ?? string.Empty).Trim();
@@ -188,11 +203,14 @@ namespace GateHelper.StockAdvisor.Services
                     SupportPrice = leader.SupportPrice,
                     TargetStopPrice = leader.TargetStopPrice,
                     RecommendedBuyPrice = leader.RecommendedBuyPrice,
+                    SecondaryBuyPrice = leader.SecondaryBuyPrice,
                     RecommendedTargetPrice = leader.RecommendedTargetPrice,
                     ChartScore = leader.ChartScore,
                     SupplyFinanceScore = leader.SupplyFinanceScore,
+                    NewsScore = leader.NewsScore,
                     RiskScore = leader.RiskScore,
                     FinalScore = leader.FinalScore,
+                    TimingBadge = leader.TimingBadge ?? string.Empty,
                     MajorSupplyBadge = leader.SupplyBadge ?? "수급대기",
                     LandmineBadge = leader.LandmineBadge ?? "클린안전",
                     HasCriticalLandmine = leader.HasCriticalLandmine,
