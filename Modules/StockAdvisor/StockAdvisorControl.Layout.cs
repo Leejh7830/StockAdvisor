@@ -23,11 +23,11 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(12, 8, 12, 8)
             };
 
-            // 좌측: 타이틀, KR/US 마켓 전환 토글, 시장 상태 신호등·체온계 및 부가기능 ON/OFF 토글
+            // 좌측: 타이틀, KR/US 마켓 전환 토글, 시장 상태 신호등·체온계 및 부가기능 ON/OFF 토글 (최소 창 폭 1080px 무겹침 설계: 550 + 488 + 24 = 1062px)
             var pnlLeft = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 648,
+                Width = 550,
                 BackColor = Color.Transparent
             };
 
@@ -42,14 +42,14 @@ namespace GateHelper.StockAdvisor
 
             _btnMarketKr = CreateNeonButton("KR", Color.FromArgb(14, 62, 86), Color.FromArgb(0, 220, 255), Color.FromArgb(0, 235, 255));
             _btnMarketKr.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            _btnMarketKr.Size = new Size(38, 34);
-            _btnMarketKr.Location = new Point(106, 2);
+            _btnMarketKr.Size = new Size(32, 34);
+            _btnMarketKr.Location = new Point(96, 2);
             _btnMarketKr.Click += (s, e) => SwitchMarket(MarketRegion.KR);
 
             _btnMarketUs = CreateNeonButton("US", Color.FromArgb(26, 32, 44), Color.FromArgb(52, 64, 84), Color.FromArgb(135, 155, 180));
             _btnMarketUs.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            _btnMarketUs.Size = new Size(38, 34);
-            _btnMarketUs.Location = new Point(146, 2);
+            _btnMarketUs.Size = new Size(32, 34);
+            _btnMarketUs.Location = new Point(130, 2);
             _btnMarketUs.Click += (s, e) => SwitchMarket(MarketRegion.US);
 
             var ttMarket = new ToolTip();
@@ -61,12 +61,12 @@ namespace GateHelper.StockAdvisor
             {
                 Text = "● 시장안전 (뉴스)",
                 TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
+                Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(70, 220, 140),
                 BackColor = Color.FromArgb(28, 36, 50),
                 BorderStyle = BorderStyle.None,
-                Size = new Size(124, 34),
-                Location = new Point(192, 2),
+                Size = new Size(108, 34),
+                Location = new Point(168, 2),
                 Cursor = Cursors.Hand
             };
             _lblTrafficLight.MouseEnter += (s, e) => _lblTrafficLight.BackColor = Color.FromArgb(42, 54, 74);
@@ -90,12 +90,12 @@ namespace GateHelper.StockAdvisor
             {
                 Text = "체온 36.5℃ [정상]",
                 TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Malgun Gothic", 8.5f, FontStyle.Bold),
+                Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(70, 230, 150),
                 BackColor = Color.FromArgb(22, 40, 36),
                 BorderStyle = BorderStyle.None,
-                Size = new Size(122, 34),
-                Location = new Point(322, 2),
+                Size = new Size(110, 34),
+                Location = new Point(280, 2),
                 Cursor = Cursors.Hand
             };
             _lblMarketThermometer.MouseEnter += (s, e) => _lblMarketThermometer.BackColor = Color.FromArgb(32, 54, 48);
@@ -112,16 +112,16 @@ namespace GateHelper.StockAdvisor
             ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피/S&P500 체온계 · 글로벌 공포탐욕)가 열립니다.");
 
             // 상단 부가기능 ON/OFF 토글 (실적발표 / 자금흐름 — 기본 OFF, OFF 시 HTTP·리소스 0)
-            _btnToggleEarnings = CreateNeonButton("실적발표 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
+            _btnToggleEarnings = CreateNeonButton("실적 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
             _btnToggleEarnings.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
-            _btnToggleEarnings.Size = new Size(94, 34);
-            _btnToggleEarnings.Location = new Point(450, 2);
+            _btnToggleEarnings.Size = new Size(74, 34);
+            _btnToggleEarnings.Location = new Point(394, 2);
             _btnToggleEarnings.Click += (s, e) => SetEarningsRadarEnabled(!_enableEarningsRadar);
 
-            _btnToggleMoneyFlow = CreateNeonButton("자금흐름 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
+            _btnToggleMoneyFlow = CreateNeonButton("자금 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
             _btnToggleMoneyFlow.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
-            _btnToggleMoneyFlow.Size = new Size(94, 34);
-            _btnToggleMoneyFlow.Location = new Point(550, 2);
+            _btnToggleMoneyFlow.Size = new Size(74, 34);
+            _btnToggleMoneyFlow.Location = new Point(472, 2);
             _btnToggleMoneyFlow.Click += (s, e) => SetMoneyFlowLeaderEnabled(!_enableMoneyFlowLeader);
 
             var ttAuxToggle = new ToolTip();

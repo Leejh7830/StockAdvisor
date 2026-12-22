@@ -330,6 +330,13 @@ namespace GateHelper.StockAdvisor
                             itm.IsReservedBuyOrderSet = true;
                             itm.IsBrokerOrderSet = false;
                         }
+                        // [Muse AW] 실적발표 OFF 상태로 로드 시 디스크의 오래된 D-day가 향후 ON 전환 직후 노출되지 않도록 초기화
+                        if (!_enableEarningsRadar)
+                        {
+                            itm.EarningsDaysRemaining = null;
+                            itm.EarningsPeriodTitle = null;
+                            itm.EarningsAnnouncementDate = null;
+                        }
                     }
                 }
                 else
@@ -594,9 +601,9 @@ namespace GateHelper.StockAdvisor
             appOpt.EnableEarningsRadar = enabled;
             Util_Option.SaveUserOptions(appOpt);
 
-            if (!enabled && _portfolio?.Items != null)
+            // [Muse AW] OFF 전환뿐 아니라 ON 복귀 시에도 기존 메모리·디스크의 오래된 D-day를 먼저 비운 뒤 최신 재조회 결과만 표시
+            if (_portfolio?.Items != null)
             {
-                // OFF 전환 시 오래된 D-day 값이 상세/마감리포트 등에 남지 않도록 즉시 초기화
                 foreach (var itm in _portfolio.Items)
                 {
                     if (itm == null) continue;
@@ -630,14 +637,14 @@ namespace GateHelper.StockAdvisor
             {
                 if (_enableEarningsRadar)
                 {
-                    _btnToggleEarnings.Text = "실적발표 ON";
+                    _btnToggleEarnings.Text = "실적 ON";
                     _btnToggleEarnings.BackColor = Color.FromArgb(16, 52, 48);
                     _btnToggleEarnings.ForeColor = Color.FromArgb(80, 240, 180);
                     _btnToggleEarnings.FlatAppearance.BorderColor = Color.FromArgb(0, 210, 150);
                 }
                 else
                 {
-                    _btnToggleEarnings.Text = "실적발표 OFF";
+                    _btnToggleEarnings.Text = "실적 OFF";
                     _btnToggleEarnings.BackColor = Color.FromArgb(22, 26, 36);
                     _btnToggleEarnings.ForeColor = Color.FromArgb(135, 150, 175);
                     _btnToggleEarnings.FlatAppearance.BorderColor = Color.FromArgb(62, 74, 96);
@@ -648,14 +655,14 @@ namespace GateHelper.StockAdvisor
             {
                 if (_enableMoneyFlowLeader)
                 {
-                    _btnToggleMoneyFlow.Text = "자금흐름 ON";
+                    _btnToggleMoneyFlow.Text = "자금 ON";
                     _btnToggleMoneyFlow.BackColor = Color.FromArgb(52, 34, 16);
                     _btnToggleMoneyFlow.ForeColor = Color.FromArgb(255, 195, 80);
                     _btnToggleMoneyFlow.FlatAppearance.BorderColor = Color.FromArgb(255, 165, 40);
                 }
                 else
                 {
-                    _btnToggleMoneyFlow.Text = "자금흐름 OFF";
+                    _btnToggleMoneyFlow.Text = "자금 OFF";
                     _btnToggleMoneyFlow.BackColor = Color.FromArgb(22, 26, 36);
                     _btnToggleMoneyFlow.ForeColor = Color.FromArgb(135, 150, 175);
                     _btnToggleMoneyFlow.FlatAppearance.BorderColor = Color.FromArgb(62, 74, 96);
@@ -1735,7 +1742,7 @@ namespace GateHelper.StockAdvisor
             if (!_enableEarningsRadar)
             {
                 MessageBox.Show(
-                    "실적발표 기능이 현재 OFF 상태입니다.\n상단의 [실적발표 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
+                    "실적발표 기능이 현재 OFF 상태입니다.\n상단의 [실적 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
                     "실적발표 비활성",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -1755,7 +1762,7 @@ namespace GateHelper.StockAdvisor
             if (!_enableMoneyFlowLeader)
             {
                 MessageBox.Show(
-                    "자금흐름 대장주 기능이 현재 OFF 상태입니다.\n상단의 [자금흐름 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
+                    "자금흐름 대장주 기능이 현재 OFF 상태입니다.\n상단의 [자금 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
                     "자금흐름 비활성",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);

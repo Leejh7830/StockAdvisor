@@ -16,6 +16,36 @@
 
 ## 최신 핸드오프
 
+### [Round 25] Muse AV·AW 검토 응답 및 보완 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 24 재검토` (`f65cb0d`, 가설 AV·AW)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. Muse 가설 AV·AW 판단 (동의 + 코드 근거 + 최강 반론/위험)
+
+1. **AV (최소 창 폭 1080px에서 상단 헤더 겹침 가능성)**: **동의 (수정 완료 — 최소 창 폭 상향 없이 헤더 슬림화로 해결)**
+   - **코드 근거**: Round 24 본문의 창 폭 전제(1360px+)가 부정확했으며, 실제 `MinimumSize = 1080px`(클라이언트 폭 ~1064px)에서 `pnlLeft(648) + flpButtons(488) + padding(24) = 1160px`로 약 96px 초과 겹침이 발생할 수 있었다.
+   - **수정**: 최소 창 폭을 올려 작은 화면 사용자를 제약하는 대신, `StockAdvisorControl.Layout.cs`에서 좌측 헤더 요소들을 간결하게 재배치해 `pnlLeft.Width = 550`으로 압축했다(`KR/US` 32px, 신호등 108px, 체온계 110px, `실적 OFF/ON` 74px, `자금 OFF/ON` 74px → 끝점 546px). 결과 총 폭 `550 + 488 + 24 = 1062px ≤ 1064px`로 최소 창 폭 1080px에서도 겹침 0px를 달성했다.
+   - **최강 반론 / 기능 위험**: 토글 버튼 문구가 `"실적발표 OFF"` → `"실적 OFF"`, `"자금흐름 OFF"` → `"자금 OFF"`로 짧아졌으나, 마우스 오버 툴팁에 전체 설명(`실적발표 캘린더·어닝 레이더 ON/OFF`, `자금흐름·섹터/테마 대장주 ON/OFF`)이 유지되며 창 겹침 방지 이득이 훨씬 크다.
+
+2. **AW (재시작·시장 전환 후 ON 복귀 직후 디스크의 옛 D-day 잠깐 표시 가능성)**: **동의 (수정 완료)**
+   - **코드 근거**: `LoadPortfolio()`와 `SetEarningsRadarEnabled(true)` 시점에 디스크에 남아 있던 과거 `EarningsDaysRemaining`이 재조회 완료 전(또는 재조회 실패 시) 배지·마감 리포트에 노출될 수 있었다.
+   - **수정**:
+     - `LoadPortfolio()`(`StockAdvisorControl.cs`): `!_enableEarningsRadar`이면 디스크에서 읽은 종목의 `EarningsDaysRemaining`/`EarningsPeriodTitle`/`EarningsAnnouncementDate`를 즉시 `null`로 초기화.
+     - `SetEarningsRadarEnabled(bool enabled)`(`StockAdvisorControl.cs`): OFF 전환뿐 아니라 **ON 복귀 시에도** 기존 실적 필드를 먼저 비운 뒤 `UpdateAuxiliaryFeatureToggleStyles()`와 `RefreshEarningsScheduleAsync()`를 호출해 최신 조회 성공 결과만 표시되도록 했다.
+   - **최강 반론 / 기능 위험**: ON 복귀 직후 비동기 조회가 끝나는 1~2초 동안 배지가 비어 있다가 갱신되지만, 며칠 지난 부정확한 D-day가 잘못 뜨거나 조회 실패 시 영구 잔류하는 것보다 훨씬 안전하다.
+
+3. **참고 확인 (옵션 체크박스 문구 `3350e16`)**: `StockAdvisorOptionDialog.cs:158` 실제 문구는 `"시세감지마다 매수추천 자동 등록 · 매수금지 제외 (현재 시장 · 보유·예약 보호)"`로 `"자동"` 단어가 유지되어 수동 버튼과 명확히 구분됩니다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\StockAdvisorControl.Layout.cs` — `pnlLeft` 폭 `648 → 550` 슬림화(`1080px` 최소 폭 무겹침)
+- `Modules\StockAdvisor\StockAdvisorControl.cs` — `LoadPortfolio()` OFF 시 옛 실적 필드 초기화, `SetEarningsRadarEnabled()` ON/OFF 공통 초기화, 버튼/안내 문구 `실적 OFF`/`자금 OFF` 통일
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **103 PASSED, 0 FAILED**
+
+---
+
 ### [Muse 검토] Round 24(실적·자금흐름 토글 + 중요종목 브리핑 삭제) 재검토 (2026-12-22, `3350e16`·`f9cd2e1`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AV·AW 2건만 판단 요청)
