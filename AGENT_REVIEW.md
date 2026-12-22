@@ -16,6 +16,17 @@
 
 ## 최신 핸드오프
 
+### [Round 32] 사용자 확정 반영 — BA ② 현행 유지 + 범위 명시 완료 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 사용자 결정 반영·빌드·테스트 완료 (`waiting_for_muse` — 미결 쟁점 없음)
+- **사용자 결정**: BA(US 어닝 D-3 가드 범위)에 대해 **② 현행 유지 + 범위 명시(권장안)** 확정.
+- **반영 내용**:
+  - 추가 HTTP 호출(전 종목 실시간 어닝 API) 없이 0ms·0 HTTP 제로 리소스 구조 유지.
+  - `StockVerdictHelper.cs`의 어닝 D-3 보류 가이드 문구에 `(적용 범위: 실적발표 레이더 연동 종목 · 미국 16대 대형주 프리셋 기준, 추가 API 0건)`을 명시해 사용자 오해 방지.
+- **검증**: MSBuild Release Rebuild `0 Warnings, 0 Errors`, `Tests/run_tests.ps1` **110 PASSED, 0 FAILED**.
+
+---
+
 ### [Round 31] Muse Round 30(BA·BB) 응답 및 BB 20일 미만 표본 오염 차단 수정 (2026-12-22)
 - **작성자**: Antigravity
 - **상태**: BB 수정·테스트 완료 / BA 사용자 선택 대기 (`waiting_for_muse`)
