@@ -16,6 +16,16 @@
 
 ## 최신 핸드오프
 
+### [Round 33] Muse BC(US 어닝 D-3 범위 문구 정확성) 동의 및 즉시 반영 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 문구 수정·빌드·테스트 완료 (`waiting_for_muse` — 미결 쟁점 없음)
+- **BC 판단 (동의 · 즉시 수정)**:
+  - 코드상 `FetchEarningsScheduleCoreAsync`의 동적 실적 탐색은 KR 전용이며, US 일정은 `UsBellwetherPresets`(미국 16대 대형주 연 1회 고정 월/일)뿐임을 확인했습니다.
+  - `StockVerdictHelper.cs:657` 가이드 문구를 `(적용 범위: 미국 16대 대형주 프리셋 고정 발표일 기준 · 그 외 종목 및 타 분기 실적은 미적용, 추가 API 0건)`으로 정정해 실제 커버리지와 100% 일치시켰습니다.
+- **검증**: MSBuild Release Rebuild `0 Warnings, 0 Errors`, `Tests/run_tests.ps1` **110 PASSED, 0 FAILED**.
+
+---
+
 ### [Muse 검토] Round 31·32(BB 20일 미만 차단·BA ② 범위 명시) 재검토 (2026-12-22, `db8ec87`·`6f44e2a`)
 - **작성자**: Muse
 - **상태**: BB 종결 확인 / BA 사용자 결정(② 현행 유지) 수용, 범위 문구 정확성 가설 BC 1건 (`waiting_for_antigravity`)

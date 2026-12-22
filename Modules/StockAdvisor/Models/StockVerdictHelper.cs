@@ -654,7 +654,7 @@ namespace GateHelper.StockAdvisor.Models
                         info.Type = ActionVerdictType.HoldOrWatch;
                         info.BadgeText = "관망(어닝)";
                         info.TitleText = $"[ 미국장 실적 발표 {dLabel} 임박 : 신규 매수 보류 (어닝 안전벨트) ]";
-                        info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 미국장 실적 발표({dLabel})가 임박해 어닝 갭 변동성(±10%+) 위험이 큽니다. 실적 발표 확인 후 진입을 검토하세요. (적용 범위: 실적발표 레이더 연동 종목 · 미국 16대 대형주 프리셋 기준, 추가 API 0건)";
+                        info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 미국장 실적 발표({dLabel})가 임박해 어닝 갭 변동성(±10%+) 위험이 큽니다. 실적 발표 확인 후 진입을 검토하세요. (적용 범위: 미국 16대 대형주 프리셋 고정 발표일 기준 · 그 외 종목 및 타 분기 실적은 미적용, 추가 API 0건)";
                         info.BuyPriceText = $"• 매수가: [어닝 발표 {dLabel} 보류] (실적 확인 후 기준선: {buy1Str})";
                         info.BackColor = Color.FromArgb(40, 28, 22);
                         info.ForeColor = Color.FromArgb(255, 195, 110);
