@@ -1566,6 +1566,28 @@ class StockAdvisorVerificationTests
                         AssertTrue(
                             buyLogged && loggedAtr == 2.45m && loggedRs == 6.25m && rejLogged && hasEarnGuard,
                             "S15.5 RecommendationLogService logs atr_pct & rs_20d_pct (8.75 - 2.50 = 6.25) and us_earnings_d3_guard");
+
+                        // S15.6 [Muse BB] 지수 또는 종목 20일 수익률이 미충족(null)이면 rs_20d_pct를 짧은 기간 값으로 오염시키지 않고 null 기록
+                        StockVerdictHelper.ApplyMarketTemperatureResult(true, 36.8m, DateTime.UtcNow, 5900m, ".INX", null);
+                        var usShortBenchItem = CreateHealthyBuyCandidate();
+                        usShortBenchItem.StockCode = "MSFT.O";
+                        usShortBenchItem.StockName = "Microsoft";
+                        usShortBenchItem.CurrentPrice = 420.0m;
+                        usShortBenchItem.RecommendedBuyPrice = 418.0m;
+                        usShortBenchItem.SupportPrice = 410.0m;
+                        usShortBenchItem.ResistancePrice = 450.0m;
+                        usShortBenchItem.RecommendedTargetPrice = 450.0m;
+                        usShortBenchItem.TargetStopPrice = 398.0m;
+                        usShortBenchItem.AtrPercent = 1.90m;
+                        usShortBenchItem.Return20DayPercent = 4.20m;
+                        var usShortBenchVerdict = StockVerdictHelper.Evaluate(usShortBenchItem);
+                        bool shortBenchLogged = RecommendationLogService.RecordIfBuyTransition(usShortBenchItem, usShortBenchVerdict, MarketRegion.US);
+                        var shortBenchLines = File.ReadAllLines(tempRecR30);
+                        var shortBenchObj = shortBenchLogged && shortBenchLines.Length >= 2 ? ParseJsonRawDates(shortBenchLines[shortBenchLines.Length - 1]) : null;
+                        bool rsIsNullWhenBenchMissing = shortBenchObj?["indicators"]?["rs_20d_pct"]?.Type == JTokenType.Null;
+                        AssertTrue(
+                            shortBenchLogged && rsIsNullWhenBenchMissing,
+                            "S15.6 Muse BB: rs_20d_pct logs null when 20-day benchmark return is unavailable (<20 candles)");
                     }
                     finally
                     {

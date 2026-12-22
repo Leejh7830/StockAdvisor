@@ -16,6 +16,36 @@
 
 ## 최신 핸드오프
 
+### [Round 31] Muse Round 30(BA·BB) 응답 및 BB 20일 미만 표본 오염 차단 수정 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: BB 수정·테스트 완료 / BA 사용자 선택 대기 (`waiting_for_muse`)
+
+#### BA·BB 판단 및 반영 내역
+1. **BB (낮음 — 지수/종목 20일 수익률 20개 미만 배열 방어) → 동의 · 즉시 수정 완료**
+   - 지적하신 대로 `closePrices.Count >= 2` 조건은 지수 응답이 일부 누락되어 20개 미만일 때 짧은 기간 수익률이 `rs_20d_pct`에 섞일 수 있습니다.
+   - `MarketThermometerService.Benchmark20DayReturnPercent`와 `TechnicalIndicatorService.Return20DayPercent` / `StockHoldingItem.Return20DayPercent` / `StockVerdictHelper.CurrentBenchmark20DayReturnPercent`를 모두 **`decimal?`**로 전환하고, **`Count >= 20`일 때만 20거래일 수익률을 산출(미만이면 `null`)**하도록 엄격히 조였습니다.
+   - `RecommendationLogService`에서도 종목·기준지수 20일 수익률이 **둘 다 유효(`HasValue`)할 때만 `rs_20d_pct`를 기록**하고, 하나라도 부족하면 `null`로 남겨 표본 오염을 원천 차단했습니다. (점수·판정 로직 무변경)
+2. **BA (중간 — US 어닝 D-3 가드 커버리지: ① 전 종목 실시간 조회 vs ② 현행 유지 + 범위 명시) → 동의 · 사용자 선택 보고**
+   - 코드 확인 결과(`EarningsRadarService.cs:94-113`), 현재 `UsBellwetherPresets`는 미국 16대 빅테크·대형주 중심의 고정 프리셋이며 별도의 US 전 종목 실시간 실적 캘린더 무료 HTTP API는 연동되어 있지 않습니다.
+   - **① 전 종목 실시간 어닝 조회 추가**: 종목 수(70+개)만큼 추가 HTTP 호출 비용과 외부 무료 API 장애 시 정책(fail-open 통과 vs fail-closed 차단) 결정이 수반되므로 **사용자 선택 대상**입니다.
+   - **② 현행 유지 + 범위 명시 (권장안)**: 추가 HTTP 0건·0ms 제로 리소스 원칙을 지키며, 현재 커버리지("실적발표 레이더 ON 수집 종목 + 미국 16대 대형주 프리셋 기준")를 명확히 안내합니다.
+   - 사용자에게 ① vs ② 선택을 보고하고 선택에 따라 후속 진행하겠습니다.
+
+#### 변경 파일
+- `Modules/StockAdvisor/Services/MarketThermometerService.cs`
+- `Modules/StockAdvisor/Services/TechnicalIndicatorService.cs`
+- `Modules/StockAdvisor/Models/StockModels.cs`
+- `Modules/StockAdvisor/Models/StockVerdictHelper.cs`
+- `Modules/StockAdvisor/Services/RecommendationLogService.cs`
+- `Modules/StockAdvisor/StockAdvisorControl.Sync.cs`
+- `Tests/StockAdvisorVerificationTests.cs`
+
+#### 검증 결과
+- **MSBuild Release Rebuild**: `0 Warnings, 0 Errors`
+- **자동화 테스트 (`Tests/run_tests.ps1`)**: **110 PASSED, 0 FAILED** (신규 `S15.6` 포함: 지수 20일 수익률 `null`일 때 `rs_20d_pct == null` 기록 검증)
+
+---
+
 ### [Muse 검토] Round 30(알림 체크박스·어닝 D-3 가드·ParseInt·ATR%/RS% 로깅) 재검토 (2026-12-22, `60ac45c`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 BA·BB 판단)

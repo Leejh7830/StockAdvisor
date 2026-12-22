@@ -42,7 +42,7 @@ namespace GateHelper.StockAdvisor.Services
             public decimal ResistancePrice { get; set; } = 0m;
             public decimal DownsideRiskPercent { get; set; } = 0m;
             public decimal AtrPercent { get; set; } = 0m;
-            public decimal Return20DayPercent { get; set; } = 0m;
+            public decimal? Return20DayPercent { get; set; } = null;
             public int ChartScore { get; set; } = 5;
             public int RiskScore { get; set; } = 5;
             public string TimingBadge { get; set; } = "관망유지";
@@ -286,11 +286,14 @@ namespace GateHelper.StockAdvisor.Services
                         result.AtrPercent = Math.Round((atr14 / currentPrice) * 100m, 2);
                     }
 
-                    int lookbackIdx = Math.Min(19, candles.Count - 1);
-                    decimal baseClose = candles[lookbackIdx].Close;
-                    if (baseClose > 0m && candles[0].Close > 0m)
+                    if (candles.Count >= 20 && candles[19].Close > 0m && candles[0].Close > 0m)
                     {
+                        decimal baseClose = candles[19].Close;
                         result.Return20DayPercent = Math.Round((candles[0].Close - baseClose) / baseClose * 100m, 2);
+                    }
+                    else
+                    {
+                        result.Return20DayPercent = null;
                     }
                 }
 

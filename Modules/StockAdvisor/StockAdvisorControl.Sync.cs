@@ -708,7 +708,7 @@ namespace GateHelper.StockAdvisor
                     res != null ? (DateTime?)res.UpdatedAt.ToUniversalTime() : null,
                     res != null ? res.KospiCurrent : 0m,
                     benchSymbol,
-                    res != null ? res.Benchmark20DayReturnPercent : 0m);
+                    res != null ? res.Benchmark20DayReturnPercent : (decimal?)null);
                 bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode) || (prevValid != StockVerdictHelper.IsMarketTemperatureValid);
 
                 if (this.IsHandleCreated && !this.IsDisposed)

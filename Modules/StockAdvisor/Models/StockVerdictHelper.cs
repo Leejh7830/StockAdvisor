@@ -84,7 +84,7 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static decimal CurrentBenchmarkPrice { get; set; } = 0m;
         public static string CurrentBenchmarkSymbol { get; set; } = "KOSPI";
-        public static decimal CurrentBenchmark20DayReturnPercent { get; set; } = 0m;
+        public static decimal? CurrentBenchmark20DayReturnPercent { get; set; } = null;
 
         /// <summary>
         /// 시장 체온 조회 결과를 반영합니다. 실패 시 이전 정상값을 유지하지 않고 보수(매수 보류) 상태로 전환합니다.
@@ -92,7 +92,7 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static void ApplyMarketTemperatureResult(bool isSuccess, decimal temperature)
         {
-            ApplyMarketTemperatureResult(isSuccess, temperature, null, 0m, null, 0m);
+            ApplyMarketTemperatureResult(isSuccess, temperature, null, 0m, null, null);
         }
 
         public static void ApplyMarketTemperatureResult(
@@ -101,7 +101,7 @@ namespace GateHelper.StockAdvisor.Models
             DateTime? updatedAtUtc,
             decimal benchmarkPrice = 0m,
             string benchmarkSymbol = null,
-            decimal benchmark20DayReturnPercent = 0m)
+            decimal? benchmark20DayReturnPercent = null)
         {
             if (isSuccess && temperature > 0m)
             {

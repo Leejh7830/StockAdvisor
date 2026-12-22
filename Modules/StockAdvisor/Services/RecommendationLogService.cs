@@ -289,8 +289,8 @@ namespace GateHelper.StockAdvisor.Services
                                       string.Equals(StockVerdictHelper.CurrentBenchmarkSymbol, expectedBenchSymbol, StringComparison.OrdinalIgnoreCase))
                 ? (decimal?)StockVerdictHelper.CurrentBenchmarkPrice
                 : null;
-            decimal? rs20dPct = (benchAtSignal.HasValue && (item.Return20DayPercent != 0m || StockVerdictHelper.CurrentBenchmark20DayReturnPercent != 0m))
-                ? (decimal?)Math.Round(item.Return20DayPercent - StockVerdictHelper.CurrentBenchmark20DayReturnPercent, 2)
+            decimal? rs20dPct = (benchAtSignal.HasValue && item.Return20DayPercent.HasValue && StockVerdictHelper.CurrentBenchmark20DayReturnPercent.HasValue)
+                ? (decimal?)Math.Round(item.Return20DayPercent.Value - StockVerdictHelper.CurrentBenchmark20DayReturnPercent.Value, 2)
                 : null;
 
             return new
@@ -327,7 +327,7 @@ namespace GateHelper.StockAdvisor.Services
                     resistance_price = item.ResistancePrice,
                     downside_risk_pct = item.DownsideRiskPercent,
                     atr_pct = item.AtrPercent > 0m ? (decimal?)item.AtrPercent : null,
-                    return_20d_pct = item.Return20DayPercent != 0m ? (decimal?)item.Return20DayPercent : null,
+                    return_20d_pct = item.Return20DayPercent,
                     rs_20d_pct = rs20dPct,
                     change_rate = item.ChangeRate,
                     debt_ratio = item.DebtRatio,

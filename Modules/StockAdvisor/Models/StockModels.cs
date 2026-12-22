@@ -519,9 +519,9 @@ namespace GateHelper.StockAdvisor.Models
         public decimal AtrPercent { get; set; } = 0m;
 
         /// <summary>
-        /// 최근 20거래일 수익률 (%) (관측 로깅 전용 — 벤치마크 대비 상대강도 RS% 산출용)
+        /// 최근 20거래일 수익률 (%) (관측 로깅 전용 — 20일 이상 일봉 확보 시에만 산출, 미만 시 null)
         /// </summary>
-        public decimal Return20DayPercent { get; set; } = 0m;
+        public decimal? Return20DayPercent { get; set; } = null;
 
         /// <summary>
         /// 타이밍 상태 뱃지 (🔴 과열(매수금지), 🟢 골든 눌림목, 🟡 눌림목 대기, 🔵 과매도반등, ⚪ 관망유지, ❌ 보유불필요)
