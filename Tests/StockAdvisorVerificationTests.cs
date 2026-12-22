@@ -377,10 +377,36 @@ class StockAdvisorVerificationTests
                 AssertTrue(vFPlunge.RejectionCategory == "avoid" && !RecommendationLogService.RecordRejectedIfEligible(fGradePlunge, vFPlunge, MarketRegion.KR),
                     "S5.11 Muse T: F-grade sharp drop classified as 'avoid' (not guard_blocked) and excluded from rejected_signals");
 
+                // [Muse AK] 같은 시장 거래일 내:
+                // 1) 매수 -> 비매수 -> 매수 왕복 차단
                 healthyItem.Rsi = 45.0m;
-                AssertTrue(RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR) &&
-                           File.ReadAllLines(tempRec).Length == 2,
-                    "S5.5 Re-entry after non-buy transition records 2nd line");
+                bool sameDayBounce = RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                AssertTrue(!sameDayBounce && File.ReadAllLines(tempRec).Length == 1,
+                    "S5.5 Muse AK: Same-day Buy->NonBuy->Buy bounce is BLOCKED (stays 1 line)");
+
+                // 2) 같은 날 판정 라벨 변경("매수추천(눌림목)" -> "매수추천") 차단
+                healthyItem.TimingBadge = "관망유지";
+                bool sameDayLabelFlip = RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                AssertTrue(!sameDayLabelFlip && File.ReadAllLines(tempRec).Length == 1,
+                    "S5.12 Muse AK: Same-day label flip (매수추천(눌림목) -> 매수추천) is BLOCKED");
+
+                // 3) 앱 재시작(시딩) 후 같은 날 비매수 경유 -> 매수 복귀도 차단
+                DateTime kstToday = StockVerdictHelper.KstNow.Date;
+                RecommendationLogService.ResetStateForTesting();
+                RecommendationLogService.MarketDateProvider = _ => kstToday;
+                healthyItem.Rsi = 75.0m;
+                RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                healthyItem.Rsi = 45.0m;
+                bool afterRestartSameDay = RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                AssertTrue(!afterRestartSameDay && File.ReadAllLines(tempRec).Length == 1,
+                    "S5.13 Muse AK: After restart seeding + NonBuy, same-day re-record is still BLOCKED");
+
+                // 4) 다음 거래일에는 새 추천 정상 기록 허용
+                RecommendationLogService.MarketDateProvider = _ => kstToday.AddDays(1);
+                bool nextDayRec = RecommendationLogService.RecordIfBuyTransition(healthyItem, StockVerdictHelper.Evaluate(healthyItem), MarketRegion.KR);
+                AssertTrue(nextDayRec && File.ReadAllLines(tempRec).Length == 2,
+                    "S5.14 Muse AK: Next trading day allows new buy recommendation (2nd line)");
+                RecommendationLogService.MarketDateProvider = null;
 
                 // ============================================================
                 // [Suite 6] outcomes.jsonl 5d/20d 성과 추적 · 거래일 · 고가/저가 MFE/MAE · 초과수익
@@ -607,6 +633,21 @@ class StockAdvisorVerificationTests
                             new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                         AssertTrue(vCount == 1 && File.ReadAllLines(tempOutStale).Length == 3,
                             "S6.15 Muse V: Broken horizon_days in outcomes & string price_at_signal in recs isolated per line (no dup 5d, 20d evaluated)");
+
+                        // [Muse AK] 과거 이미 쌓인 동일 종목·동일 거래일 중복 outcomes는 원본 삭제 없이 SummarizeOutcomes에서 최초 1건만 집계
+                        File.WriteAllLines(tempOutStale, new[]
+                        {
+                            @"{""ts"":""2026-12-21T09:10:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":4.00}",
+                            @"{""ts"":""2026-12-21T10:20:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":1.00}",
+                            @"{""ts"":""2026-12-21T14:30:00+09:00"",""ticker"":""005930"",""market"":""KR"",""strategy_version"":""vAK"",""horizon_unit"":""trading_days"",""horizon_days"":5,""net_return_pct"":-2.00}"
+                        });
+                        var akSums = OutcomeTrackingService.SummarizeOutcomes(tempOutStale);
+                        var ak5 = akSums.FirstOrDefault(s => s.StrategyVersion == "vAK" && s.HorizonDays == 5);
+                        var akReady = RecommendationScorecardService.EvaluateSampleReadiness(akSums);
+                        AssertTrue(ak5 != null && ak5.SampleCount == 1 && ak5.RawSampleCount == 3 && ak5.DuplicateExcludedCount == 2 &&
+                                   ak5.AvgNetReturnPct == 4.00m && ak5.UniqueTickers == 1 && ak5.UniqueSignalDays == 1 &&
+                                   akReady.UniqueTickers5d == 1 && akReady.UniqueSignalDays5d == 1,
+                            "S6.16 Muse AK: SummarizeOutcomes deduplicates same-day repeats (keeps earliest ts 4.00%, tracks DuplicateExcludedCount=2) & readiness exposes unique counts");
                     }
                     finally
                     {

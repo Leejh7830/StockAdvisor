@@ -97,6 +97,10 @@ namespace GateHelper.StockAdvisor.Services
         public string EvaluatedVersion { get; set; } = string.Empty;
         public int Samples5d { get; set; }
         public int Samples20d { get; set; }
+        public int UniqueTickers5d { get; set; }
+        public int UniqueSignalDays5d { get; set; }
+        public int UniqueTickers20d { get; set; }
+        public int UniqueSignalDays20d { get; set; }
     }
 
     public class RejectedOutcomeSummary
@@ -415,11 +419,20 @@ namespace GateHelper.StockAdvisor.Services
             var tradingGroups = summaries
                 .Where(s => string.Equals(s.HorizonUnit, "trading_days", StringComparison.OrdinalIgnoreCase))
                 .GroupBy(s => s.StrategyVersion ?? "unknown")
-                .Select(g => new
+                .Select(g =>
                 {
-                    Version = g.Key,
-                    N5 = g.Where(x => x.HorizonDays == 5).Select(x => x.SampleCount).DefaultIfEmpty(0).Max(),
-                    N20 = g.Where(x => x.HorizonDays == 20).Select(x => x.SampleCount).DefaultIfEmpty(0).Max()
+                    var g5 = g.Where(x => x.HorizonDays == 5).OrderByDescending(x => x.SampleCount).FirstOrDefault();
+                    var g20 = g.Where(x => x.HorizonDays == 20).OrderByDescending(x => x.SampleCount).FirstOrDefault();
+                    return new
+                    {
+                        Version = g.Key,
+                        N5 = g5?.SampleCount ?? 0,
+                        N20 = g20?.SampleCount ?? 0,
+                        UT5 = g5?.UniqueTickers ?? 0,
+                        UD5 = g5?.UniqueSignalDays ?? 0,
+                        UT20 = g20?.UniqueTickers ?? 0,
+                        UD20 = g20?.UniqueSignalDays ?? 0
+                    };
                 })
                 .ToList();
 
@@ -437,6 +450,10 @@ namespace GateHelper.StockAdvisor.Services
                 res.EvaluatedVersion = ready.Version;
                 res.Samples5d = ready.N5;
                 res.Samples20d = ready.N20;
+                res.UniqueTickers5d = ready.UT5;
+                res.UniqueSignalDays5d = ready.UD5;
+                res.UniqueTickers20d = ready.UT20;
+                res.UniqueSignalDays20d = ready.UD20;
                 return res;
             }
 
@@ -449,6 +466,10 @@ namespace GateHelper.StockAdvisor.Services
             res.EvaluatedVersion = best.Version;
             res.Samples5d = best.N5;
             res.Samples20d = best.N20;
+            res.UniqueTickers5d = best.UT5;
+            res.UniqueSignalDays5d = best.UD5;
+            res.UniqueTickers20d = best.UT20;
+            res.UniqueSignalDays20d = best.UD20;
             return res;
         }
 

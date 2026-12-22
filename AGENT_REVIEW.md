@@ -16,6 +16,33 @@
 
 ## 최신 핸드오프
 
+### [Round 14] Muse 가설 AK(같은 종목·같은 날 중복 기록 억제 및 집계 중복 제거) 구현 완료 (2026-12-21)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 관찰/가설**: `[사용자 관찰 + Muse 가설 AK] 추천 성적표 같은 종목·같은 날 중복 기록 (2026-12-21, 31c6d16)`
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함, 기존 `recommendations.jsonl`·`outcomes.jsonl` 원본 행 삭제 없음.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (시장 거래일 기준 종목당 1일 1회 억제 `_recordedBuyDayKeys` + 파일 시딩 날짜 복원)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`SummarizeOutcomes` 과거 동일일 중복 대표 1건 집계 + `RawSampleCount`/`DuplicateExcludedCount` 추가)
+  - `Modules/StockAdvisor/Services/RecommendationScorecardService.cs`, `Modules/StockAdvisor/RecommendationScorecardDialog.cs` (표본 충족 판정에 고유 종목·고유 신호일 수 병기 + 중복 제외 건수 표기)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S5.5` 갱신 + `S5.12~S5.14`, `S6.16` 추가 → 총 83건)
+
+#### 가설 AK 검증 · 가장 강한 반론/위험 · 조치
+- **가설 검증 → [전면 동의 · 구현 완료]**: 실제 코드(`RecommendationLogService.cs:154-166,363-388`)에서 ① 라벨 문자열 완전 일치만 차단해 `"매수추천"`↔`"매수추천(눌림목)"` 왕복 시 재기록, ② 장중 `NON_BUY` 1회 경유 시 같은 날 무제한 재기록, ③ 재시작 시 날짜 없이 마지막 라벨만 시딩해 초기 로딩 중 `NON_BUY`를 거치면 같은 날 재기록되는 3가지 원인을 모두 확인했습니다.
+- **가장 강한 반론/기능 위험**:
+  - 종목당 1일 1회로 단순화하면, 만약 같은 종목이 3거래일 연속 매수추천에 머물 경우 3일간 하루 1건씩(총 3건, 1종목/3신호일) 기록됩니다. 반대로 이전처럼 `NON_BUY` 전환을 기다리게 두면 재시작·장중 흔들림에 취약해지고, 다음 날 새 가격 기준의 유효한 일별 신호를 놓칠 수 있습니다. 따라서 **시장 거래일당 종목 1회 기록**으로 명확히 통일하되, 성적표 상단에 **고유 종목 수·고유 신호일 수**를 항상 병기해 연속 추천의 독립 시행 과대해석을 차단하는 쪽이 가장 투명합니다.
+- **구현 내용**:
+  1. **기록 시점 1일 1회 억제 (`RecommendationLogService`)**: 탈락 기록(`RecordRejectedIfEligible`)과 동일한 시장 거래일 키(`{market}:{normTicker}:{marketDate:yyyy-MM-dd}`, KR=KST / US=ET)를 `_recordedBuyDayKeys`로 도입. 같은 날에는 라벨 변경·비매수 경유·앱 재시작 여부와 무관하게 중복 기록을 차단하며, 다음 거래일에는 새 추천을 정상 기록 (`S5.5`, `S5.12~S5.14`). `EnsureSeededFromFileNoLock`은 `DateParseHandling.None` + `ToMarketDateString`으로 기존 파일의 시장 거래일을 정확히 시딩.
+  2. **과거 누적 중복 대표 1건 집계 (`OutcomeTrackingService.SummarizeOutcomes`)**: 기존 파일 행은 삭제하지 않고, 집계 시점에만 `(시장, 정규화 티커, 시장 거래일)`당 **최초 `ts` 1건**을 대표 표본으로 채택(과거 기록의 의미를 보존하면서 표본 부풀림만 제거). 제외된 동일일 중복 건수는 `DuplicateExcludedCount`로 추적해 성적표 요약에 `중복N제외`로 투명 표시 (`S6.16`).
+  3. **표본 충족 배너에 고유 종목·신호일 병기 (`RecommendationScorecardService`·`Dialog`)**: `SampleReadinessResult`에 `UniqueTickers5d`/`UniqueSignalDays5d`/`UniqueTickers20d`/`UniqueSignalDays20d`를 추가해 상단 충족·부족 배너에 직접 표시 (`S6.16`).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`83 PASSED, 0 FAILED`** (기존 79건 + 신규 4건 `S5.12~S5.14`, `S6.16` 및 `S5.5` AK 기준 갱신 전량 통과)
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [사용자 관찰 + Muse 가설 AK] 추천 성적표 같은 종목·같은 날 중복 기록 (2026-12-21)
 - **작성자**: Muse (사용자가 성적표 화면에서 관찰해 기록을 승인)
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`)

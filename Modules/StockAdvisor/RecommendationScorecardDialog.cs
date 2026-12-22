@@ -315,12 +315,12 @@ namespace GateHelper.StockAdvisor
             else if (!readiness.IsReady)
             {
                 string verLabel = string.IsNullOrEmpty(readiness.EvaluatedVersion) ? "거래일 기준" : $"버전 {readiness.EvaluatedVersion}";
-                _lblSampleWarning.Text = $"⚠️ 표본 부족 ({verLabel} · 5일 n={readiness.Samples5d} / 20일 n={readiness.Samples20d} · 동일 버전 각 {minRequired}건 필요) — 해석 주의 · 기준 조정 보류 권장{malformedNote}";
+                _lblSampleWarning.Text = $"⚠️ 표본 부족 ({verLabel} · 5일 n={readiness.Samples5d}[{readiness.UniqueTickers5d}종목/{readiness.UniqueSignalDays5d}일] · 20일 n={readiness.Samples20d}[{readiness.UniqueTickers20d}종목/{readiness.UniqueSignalDays20d}일] · 각 {minRequired}건 필요) — 해석 주의{malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(255, 200, 85);
             }
             else
             {
-                _lblSampleWarning.Text = $"✅ [버전 {readiness.EvaluatedVersion}] 5일(n={readiness.Samples5d})·20일(n={readiness.Samples20d}) 거래일 최소 표본 기준 충족 (≥{minRequired}) — 고유 종목·신호일 분포와 함께 해석 가능{malformedNote}";
+                _lblSampleWarning.Text = $"✅ [버전 {readiness.EvaluatedVersion}] 5일 n={readiness.Samples5d}({readiness.UniqueTickers5d}종목/{readiness.UniqueSignalDays5d}일) · 20일 n={readiness.Samples20d}({readiness.UniqueTickers20d}종목/{readiness.UniqueSignalDays20d}일) 기준 충족 (≥{minRequired}){malformedNote}";
                 _lblSampleWarning.ForeColor = Color.FromArgb(95, 235, 155);
             }
         }
@@ -333,8 +333,9 @@ namespace GateHelper.StockAdvisor
             return $"• {label}: " + string.Join("  ||  ", groups.Select(s =>
             {
                 string excess = s.AvgExcessReturnPct.HasValue ? $" 초과{s.AvgExcessReturnPct.Value:+0.0;-0.0;0.0}%" : string.Empty;
+                string dupNote = s.DuplicateExcludedCount > 0 ? $",중복{s.DuplicateExcludedCount}제외" : string.Empty;
                 string unitTag = s.HorizonUnit == "trading_days" ? "거래일" : "달력일";
-                return $"[{s.StrategyVersion}·{unitTag}] n={s.SampleCount}(종목{s.UniqueTickers}/일{s.UniqueSignalDays}) 승률{s.WinRatePct:F1}% 평균{s.AvgNetReturnPct:+0.00;-0.00;0.00}% 중앙{s.MedianNetReturnPct:+0.00;-0.00;0.00}% 최대손실{s.MaxLossPct:+0.0;-0.0;0.0}%{excess}";
+                return $"[{s.StrategyVersion}·{unitTag}] n={s.SampleCount}(종목{s.UniqueTickers}/일{s.UniqueSignalDays}{dupNote}) 승률{s.WinRatePct:F1}% 평균{s.AvgNetReturnPct:+0.00;-0.00;0.00}% 중앙{s.MedianNetReturnPct:+0.00;-0.00;0.00}% 최대손실{s.MaxLossPct:+0.0;-0.0;0.0}%{excess}";
             }));
         }
 

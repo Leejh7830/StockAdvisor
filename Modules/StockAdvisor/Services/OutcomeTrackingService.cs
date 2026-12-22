@@ -18,6 +18,8 @@ namespace GateHelper.StockAdvisor.Services
         public string HorizonUnit { get; set; } = "trading_days";
         public int HorizonDays { get; set; }
         public int SampleCount { get; set; }
+        public int RawSampleCount { get; set; }
+        public int DuplicateExcludedCount => Math.Max(0, RawSampleCount - SampleCount);
         public int UniqueTickers { get; set; }
         public int UniqueSignalDays { get; set; }
         public decimal WinRatePct { get; set; }
@@ -611,10 +613,31 @@ namespace GateHelper.StockAdvisor.Services
 
             foreach (var g in groups)
             {
-                var nets = g.Select(r => r["net_return_pct"]?.Value<decimal>() ?? 0m).OrderBy(x => x).ToList();
+                // [Muse AK] 과거 이미 누적된 동일 종목·동일 시장 거래일 중복 기록은 원본 파일을 지우지 않고
+                // 집계 시점에만 (시장, 정규화 티커, 시장 거래일)당 최초 1건(ts 오름차순)을 대표 표본으로 채택
+                int rawCount = g.Count();
+                var dedupRows = g
+                    .GroupBy(r =>
+                    {
+                        string mkt = (r["market"]?.ToString() ?? "KR").Trim().ToUpperInvariant();
+                        string tk = (r["ticker"]?.ToString() ?? string.Empty).Trim().TrimStart('0').ToUpperInvariant();
+                        if (string.IsNullOrEmpty(tk)) tk = (r["ticker"]?.ToString() ?? string.Empty).Trim().ToUpperInvariant();
+                        string tsStr = r["ts"]?.ToString() ?? string.Empty;
+                        MarketRegion mktRegion = string.Equals(mkt, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+                        string day = tsStr.Length >= 10 ? tsStr.Substring(0, 10) : tsStr;
+                        if (DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset dto))
+                        {
+                            day = StockVerdictHelper.ToMarketDateString(dto, mktRegion);
+                        }
+                        return $"{mkt}|{tk}|{day}";
+                    }, StringComparer.OrdinalIgnoreCase)
+                    .Select(dg => dg.OrderBy(r => r["ts"]?.ToString() ?? string.Empty, StringComparer.Ordinal).First())
+                    .ToList();
+
+                var nets = dedupRows.Select(r => r["net_return_pct"]?.Value<decimal>() ?? 0m).OrderBy(x => x).ToList();
                 if (nets.Count == 0) continue;
 
-                var excessList = g
+                var excessList = dedupRows
                     .Where(r => r["excess_return_pct"]?.Type == JTokenType.Float || r["excess_return_pct"]?.Type == JTokenType.Integer)
                     .Select(r => r["excess_return_pct"].Value<decimal>())
                     .ToList();
@@ -628,8 +651,9 @@ namespace GateHelper.StockAdvisor.Services
                     HorizonUnit = g.Key.Unit,
                     HorizonDays = g.Key.Horizon,
                     SampleCount = nets.Count,
-                    UniqueTickers = g.Select(r => (r["ticker"]?.ToString() ?? string.Empty).Trim().ToUpperInvariant()).Distinct().Count(),
-                    UniqueSignalDays = g.Select(r =>
+                    RawSampleCount = rawCount,
+                    UniqueTickers = dedupRows.Select(r => (r["ticker"]?.ToString() ?? string.Empty).Trim().ToUpperInvariant()).Distinct().Count(),
+                    UniqueSignalDays = dedupRows.Select(r =>
                     {
                         string t = r["ts"]?.ToString() ?? string.Empty;
                         return t.Length >= 10 ? t.Substring(0, 10) : t;

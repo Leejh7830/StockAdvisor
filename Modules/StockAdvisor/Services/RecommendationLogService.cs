@@ -17,10 +17,16 @@ namespace GateHelper.StockAdvisor.Services
     {
         private static readonly object _syncLock = new object();
         private static readonly Dictionary<string, string> _lastStateByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly HashSet<string> _recordedBuyDayKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<string> _rejectedDedupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static bool _isSeeded = false;
         private static bool _isRejectedSeeded = false;
         private static string _cachedStrategyVersion = null;
+
+        /// <summary>
+        /// 테스트용 시장 날짜 공급자 (null이면 운영 기본값 KR: KST / US: ET 사용)
+        /// </summary>
+        public static Func<MarketRegion, DateTime> MarketDateProvider { get; set; } = null;
 
         /// <summary>
         /// 테스트용 파일 경로 오버라이드 (null이면 프로젝트 루트의 recommendations.jsonl 사용)
@@ -40,9 +46,11 @@ namespace GateHelper.StockAdvisor.Services
             lock (_syncLock)
             {
                 _lastStateByKey.Clear();
+                _recordedBuyDayKeys.Clear();
                 _rejectedDedupKeys.Clear();
                 _isSeeded = false;
                 _isRejectedSeeded = false;
+                MarketDateProvider = null;
             }
         }
 
@@ -132,7 +140,9 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// 판정 상태가 새로 [매수추천]으로 전환되었을 때만 1줄 JSON을 append합니다.
+        /// [Muse AK] 시장 거래일(KR: KST / US: ET) 기준으로 종목당 1일 1회만 매수 추천을 기록합니다.
+        /// 같은 날 판정 라벨 왕복("매수추천"↔"매수추천(눌림목)"), 장중 매수→비매수→매수 왕복, 재시작 후 재기록을 모두 차단하며,
+        /// 다음 거래일의 새 추천은 정상 기록합니다.
         /// 반환값: 실제로 새 줄을 기록했으면 true, 중복이거나 비매수 판정이면 false.
         /// </summary>
         public static bool RecordIfBuyTransition(StockHoldingItem item, StockVerdictInfo verdict, MarketRegion market)
@@ -144,6 +154,10 @@ namespace GateHelper.StockAdvisor.Services
             if (string.IsNullOrEmpty(normTicker)) normTicker = item.StockCode.Trim();
             string marketCode = market == MarketRegion.US ? "US" : "KR";
             string stateKey = $"{marketCode}:{normTicker}";
+            DateTime marketDate = MarketDateProvider != null
+                ? MarketDateProvider(market)
+                : (market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow);
+            string dayKey = $"{marketCode}:{normTicker}:{marketDate:yyyy-MM-dd}";
 
             string actionText = BuildActionLabel(item, verdict);
 
@@ -153,14 +167,12 @@ namespace GateHelper.StockAdvisor.Services
 
                 if (!verdict.CanBuy)
                 {
-                    // 비매수 상태로 전환되었음을 기록해 두어, 추후 진짜 새 매수추천이 뜨면 다시 기록되도록 함
                     _lastStateByKey[stateKey] = "NON_BUY";
                     return false;
                 }
 
-                // 이미 동일한 매수 판정이 직전에 기록되어 있으면 중복 기록 차단
-                if (_lastStateByKey.TryGetValue(stateKey, out string prevState) &&
-                    string.Equals(prevState, actionText, StringComparison.Ordinal))
+                // 같은 시장 거래일에 해당 종목이 이미 기록되어 있으면 라벨 변경·비매수 경유·재시작 여부와 무관하게 중복 차단
+                if (_recordedBuyDayKeys.Contains(dayKey))
                 {
                     return false;
                 }
@@ -176,6 +188,7 @@ namespace GateHelper.StockAdvisor.Services
                         Directory.CreateDirectory(dir);
                     }
                     File.AppendAllText(path, line + Environment.NewLine, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                    _recordedBuyDayKeys.Add(dayKey);
                     _lastStateByKey[stateKey] = actionText;
                     return true;
                 }
@@ -372,13 +385,35 @@ namespace GateHelper.StockAdvisor.Services
                     if (string.IsNullOrWhiteSpace(rawLine)) continue;
                     try
                     {
-                        var obj = Newtonsoft.Json.Linq.JObject.Parse(rawLine);
+                        Newtonsoft.Json.Linq.JObject obj;
+                        using (var sr = new StringReader(rawLine))
+                        using (var jr = new JsonTextReader(sr) { DateParseHandling = DateParseHandling.None })
+                        {
+                            obj = Newtonsoft.Json.Linq.JObject.Load(jr);
+                        }
                         string mkt = obj["market"]?.ToString() ?? "KR";
                         string ticker = (obj["ticker"]?.ToString() ?? string.Empty).Trim().TrimStart('0');
+                        if (string.IsNullOrEmpty(ticker)) ticker = (obj["ticker"]?.ToString() ?? string.Empty).Trim();
                         string act = obj["action"]?.ToString() ?? string.Empty;
+                        string ts = obj["ts"]?.ToString() ?? string.Empty;
+                        MarketRegion mktRegion = string.Equals(mkt, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+                        string day = string.Empty;
+                        if (DateTimeOffset.TryParse(ts, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.RoundtripKind, out DateTimeOffset parsedTs))
+                        {
+                            day = StockVerdictHelper.ToMarketDateString(parsedTs, mktRegion);
+                        }
+                        else if (ts.Length >= 10)
+                        {
+                            day = ts.Substring(0, 10);
+                        }
+
                         if (!string.IsNullOrEmpty(ticker) && !string.IsNullOrEmpty(act))
                         {
                             _lastStateByKey[$"{mkt}:{ticker}"] = act;
+                        }
+                        if (!string.IsNullOrEmpty(ticker) && !string.IsNullOrEmpty(day))
+                        {
+                            _recordedBuyDayKeys.Add($"{mkt}:{ticker}:{day}");
                         }
                     }
                     catch { }
