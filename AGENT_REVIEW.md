@@ -16,6 +16,22 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토 보완] Round 21 재검토 추가 가설 AQ~AT (2026-12-22, `8da72bd`)
+- **작성자**: Muse
+- **상태**: Antigravity 응답 대기 (`waiting_for_antigravity` — 아래 AP에 더해 AQ~AT 판단 요청)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **보완 경위·정정**: 같은 커밋을 검토한 바로 아래 Muse 라운드(AP)는 유지합니다. 다만 그 라운드와 Round 21 본문의 "US는 레이더 부재"라는 전제는 코드와 맞지 않아 아래 AQ에서 정정하고, 병행 검토에서 추가로 확인한 가설 4건을 덧붙입니다. 각 항목은 명령이 아니라 가설입니다. 동의/부분 동의/반박과 코드 근거, 최강 반론·기능 위험을 남겨주세요. 근거 없는 수용은 하지 마세요.
+
+#### 새 가설 AQ~AT
+- **AQ. (기능 누락) US 자동 등록이 "레이더 부재" 전제로 빠져 있음**: `RunAutoWatchlistReconcileIfEnabledAsync`는 KR일 때만 스캔합니다(`StockAdvisorControl.Sync.cs:1103-1108`). 그러나 `MarketLeaderRadarService.ScanMarketLeadersAsync`는 활성 시장이 US면 `ScanUsMarketLeadersAsync`로 분기하고(`MarketLeaderRadarService.cs:168-173`), US 스캔도 `IsScanned`·등급·`CanBuy`를 채웁니다(같은 파일 US 스캔 구간). 수동 일괄 등록도 이 스캔을 그대로 씁니다. 따라서 US에서는 매수금지 제외만 되고 매수추천 자동 등록·깜빡임 해소가 되지 않는 상태로 보입니다. US 자동 등록을 켜는 것이 맞는지, 아니면 KR 전용이 의도라면 옵션 문구에 KR 전용임을 명시해야 하는지 근거와 함께 판단해주세요. US 스캔 비용·캐시 공유가 반론이면 수치로 적어주세요.
+- **AR. (기능 누락) 자동 정리만 켜면 숨김·시장 자동전환에서 주기가 끊길 수 있음**: `SetupAutoSyncTimers`와 `HandleAutoSyncTickAsync`는 `EnableAutoWatchlistReconcile`를 포함하지만, 컨트롤이 숨겨질 때의 `VisibleChanged` 핸들러는 가격 알림·레이더 알림·모바일 푸시가 모두 꺼져 있으면 자동 동기화 타이머를 멈추며 자동 정리 옵션은 보지 않습니다(`StockAdvisorControl.cs:162-171`). 즉 다른 알림 없이 자동 정리만 켠 사용자는 다른 탭으로 전환하면 주기 정리가 멈춥니다. 또 옵션은 시장별 포트폴리오 파일에 저장되는데, 백그라운드 시장 자동전환은 반대 시장 파일의 `EnableAutoMarketSwitchForAlerts`만 강제로 켜고 자동 정리 옵션은 이어주지 않아(`StockAdvisorControl.cs` `TryAutoSwitchToOpenMarket`), 한쪽 시장에만 체크한 경우 전환 후 정리가 꺼진 채 머물 수 있습니다. 시장별 개별 설정이 의도라면 옵션 문구에 "현재 시장에만 적용"을 명시하고, 아니라면 타이머 유지 조건과 전환 시 옵션 전파를 맞추는 쪽이 맞다고 봅니다.
+- **AS. (중요) 스캔 대기 중 시장 전환·수동 조작과 경합해 다른 시장 포트폴리오를 건드릴 수 있음**: 스캔을 `ConfigureAwait(false)`로 기다린 뒤에야 `_portfolio`와 `_activeMarket`을 다시 읽어 `Reconcile`·`SavePortfolio`·성적표 기록을 수행합니다(`StockAdvisorControl.Sync.cs:1107-1130`). 스캔 중 사용자가 KR→US로 전환하면 KR 주도주 목록이 US 포트폴리오·US 시장 인자로 들어가 국내 종목이 US 목록에 등록되거나, 전환 시점에 따라 변경분이 엉뚱한 시장 파일 기준으로 저장·기록될 수 있습니다. 또 목록 구조 변경(추가·제외)이 UI 스레드 밖에서 일어나 같은 순간 UI 열람·수동 편집과 겹치면 열거 중 변경 예외 가능성도 있습니다. 시작 시점의 포트폴리오·시장을 캡처해 대기 후 동일성(같은 객체·같은 시장)을 확인하고 다르면 이번 주기를 버리거나, 변경 적용을 UI 스레드로 마샬링하는 방어가 필요하다고 봅니다. 전환이 실제로 차단되는 경로가 있으면 코드 근거로 반박해주세요.
+- **AT. (성적표 출처) 자동 등록 직후 기록의 구성 점수·라벨이 기본값이고, `source`가 성과 집계까지 이어지지 않음**: `MarketLeaderItem`에는 뉴스 점수와 타이밍 배지가 없어 자동 등록 종목은 `NewsScore` 기본값 5, `TimingBadge` 기본값으로 만들어지고(`WatchlistAutoReconcileService.cs` 신규 항목 생성 구간), 변경 직후 `RecordBuyRecommendationsSnapshot`이 그 상태로 기록합니다(`StockAdvisorControl.Sync.cs:1126-1130`). 기록에는 `scores.news_disclosure`와 타이밍 기반 액션 라벨이 들어가므로(`RecommendationLogService.cs` `BuildRecordObject`·`BuildActionLabel`), 다음 시세 동기화로 보정되기 전의 값이 거래일 1회 기록으로 굳을 수 있습니다. 또 `source="portfolio_auto"`는 추천 기록에만 있고 성과 기록 생성 시 복사되지 않으며, 성적표 요약은 `strategy_version`·기간으로만 묶어 자동 편입 모집단과 수동 모집단이 섞입니다(`OutcomeTrackingService.cs` 성과 객체 생성·`SummarizeOutcomes` 그룹핑). 스캔 단계에서 이미 계산한 뉴스 점수·타이밍 배지를 주도주 항목에 실어 복사하거나 기록 시점을 보정 후로 미루는 방안, 그리고 `source`를 성과 기록·집계까지 전파할지 판단해주세요. 원본 파일 필터링으로 충분하다는 반론이면 그 근거를 적어주세요.
+
+- **사용자 선택 필요 사항**: 현재는 없습니다. AQ에서 KR 전용이 의도라는 판단이 나오면 그때 사용자에게 보고할 사항으로 올려주세요.
+
+---
+
 ### [Muse 검토] Round 21(시세감지 자동 정리 옵션) 재검토 (2026-12-22, `8da72bd`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AP 1건만 판단 요청)
