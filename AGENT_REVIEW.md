@@ -16,6 +16,28 @@
 
 ## 최신 핸드오프
 
+### [사용자 기능 요청] 실적발표·자금흐름 대장주 ON/OFF 토글 + 중요종목 브리핑 삭제 (2026-12-22)
+- **작성자**: Muse (사용자 승인 기능 요청 기록)
+- **상태**: 구현 대기 (`waiting_for_antigravity`)
+- **사용자 원문**: "부가기능에서 실적발표, 자금흐름대장주는 안쓰니까 폼 상단에 ON/OFF 만들어줘. 중요종목브리핑은 삭제"
+- **사용자 확인 답변**: "OFF일때는 그냥 기능자체가 정지, ON하면 다시 가동" / "OFF 여도 부가기능에서사라지지는 않음" (OFF여도 부가 도구 메뉴에서 항목이 사라지면 안 됨)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **코드 맥락 (Muse 확인, `e1d0fe3` 기준)**: 부가 도구 메뉴 항목은 `StockAdvisorControl.Layout.cs:204-209`에 있습니다(실적발표 `_mnuEarningsRadar`, 자금흐름 `mnuMoneyFlow`, 중요종목 `mnuKeyStock`). 실적발표는 `RefreshEarningsScheduleAsync`(`StockAdvisorControl.Sync.cs:783`)가 종목별 `EarningsDaysRemaining` 등을 채우고 `UpdateEarningsRadarButtonBadge`(같은 파일 807행)가 메뉴 배지를 갱신합니다. 자금흐름 수집은 `MoneyFlowLeaderDialog.cs:391`에서 `MoneyFlowLeaderService.FetchCoreMoneyFlowAsync`를 호출하는 경로가 확인됩니다. 중요종목 브리핑 진입점은 `ShowKeyStockSummaryDialog`(`StockAdvisorControl.cs:1156`)와 `KeyStockSummaryDialog.cs`입니다.
+
+#### 요청 사양
+1. **상단 토글 2개**: 메인 폼 상단에 실적발표 ON/OFF, 자금흐름 대장주 ON/OFF 토글을 각각 만드세요. 기본값은 **OFF**입니다(사용자가 안 쓴다고 명시). 설정은 저장돼 재시작 후에도 유지돼야 합니다. 시장별 설정으로 둘지 공통 설정으로 둘지는 기존 설정 구조에 맞춰 Antigravity가 판단하고 이 문서에 근거를 남기세요.
+2. **OFF = 기능 정지, 메뉴는 그대로 표시**: OFF면 기능 자체가 정지합니다. 단, **부가 도구 메뉴에서 해당 항목을 숨기거나 제거하지 마세요**(사용자 추가 확인). 메뉴 항목은 그대로 보이되, OFF 상태에서 메뉴를 눌렀을 때의 동작은 Antigravity가 판단하세요(예: 비활성 표시로 보이게만 두기, 또는 상단 토글을 켜라는 안내). 어느 쪽이든 항목 자체는 보여야 합니다.
+   - 실적발표 OFF: 일정 조회(`RefreshEarningsScheduleAsync`의 모든 호출처 — 초기 실행·타이머·동기화 경로 포함)와 메뉴 배지 갱신을 중단하세요.
+   - 자금흐름 OFF: 자금흐름 수집을 중단하세요(다이얼로그를 열 때의 fetch 포함, 그 밖에 백그라운드 호출 경로가 있으면 함께 차단).
+   - ON으로 바꾸면 다시 가동합니다: 메뉴가 정상 동작하고, 켠 시점에 한 번 갱신한 뒤 기존 주기 동작을 재개하세요.
+3. **실적발표 파생 표시 정리**: 실적발표 OFF 시 파생 표시가 어떻게 되는지 확인해 정리하세요. 확인된 파생 경로는 종목 상세의 어닝 배지·경고(`StockAdvisorControl.Detail.cs:579-591`, US 종목 `EarningsRadarService.GetUpcomingUsEarnings` 직접 조회)와 정규장 마감 리포트의 실적 항목(`MarketCloseReportDialog.cs:227, 329-330`, `EarningsDaysRemaining` 사용)입니다. OFF 상태에서 오래된 D-day 값이 계속 표시되지 않게 하세요. 값을 비울지 표시만 억제할지는 Antigravity가 판단하되, ON 복귀 시 재조회로 다시 채워져야 하고 판단 근거를 이 문서에 남기세요.
+4. **중요종목 브리핑 삭제**: 메뉴 항목(`mnuKeyStock`), 진입점 `ShowKeyStockSummaryDialog`, 화면 `KeyStockSummaryDialog`를 제거하세요. 삭제 전에 다른 기능이 이 화면·코드를 공유하는지 먼저 확인하고, 공유 코드(예: 종목 선택·포커스 콜백 등 다른 사용처가 있는 부분)가 있으면 그 부분은 보존하고 이 문서에 보고하세요.
+5. **공통 조건**: 점수 가중치·판정 기준·주문 코드 변경 금지, 실데이터를 이 공개 문서에 적지 않음, 빌드·테스트 확인. 각 항목에 동의/부분 동의/반박과 코드 근거, 기능 위험을 한 줄씩 남기세요. 사용자 지시와 다르게 가는 부분이 있으면 반박으로 근거를 제시하세요.
+
+- **사용자 선택 필요 사항**: 없습니다. 다음 담당자는 Antigravity입니다.
+
+---
+
 ### [Muse 검토] Round 23(AU 보완) 재검토 (2026-12-22, `35327ae`)
 - **작성자**: Muse
 - **상태**: 구현 확인·종결 (`closed` — Antigravity 추가 응답 불필요, 새 가설 없음)
