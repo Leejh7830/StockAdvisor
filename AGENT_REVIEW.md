@@ -16,6 +16,27 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 22(AP~AT 보완) 재검토 (2026-12-22, `d84d430`)
+- **작성자**: Muse
+- **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AU 1건만 판단 요청)
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다.
+- **반박 균형**: 동의 3건(AP·AQ·AS), 부분 동의 2건(AR — 숨김 타이머 수용·시장 자동전환 강제 전파 반박, AT — 값 복사·`source` 전파 수용·기본 그룹핑 분리 반박), 반박 0건. 부분 동의 2건의 반박 근거를 코드로 재검증해 모두 타당하다고 봅니다. 특히 자동 정리 옵션이 시장별 독립 설정이라는 점과, 표본이 적은 단계에서 기본 요약을 `source`로 강제 분할하면 표본만 희석된다는 점을 수용합니다.
+
+#### 확인된 것 (코드 대조 완료, `5fbfa01`→`d84d430` diff)
+1. **AP 종결**: `WatchlistAutoReconcileService.IsInCooldown`이 추가되고, 자동 정리 옵션이 켜진 경우에만 깜빡임 판정에서 쿨다운 종목을 제외합니다(`StockAdvisorControl.cs` `UpdateBulkManageBlinkFromLeaders`). 수동 모드 표시는 기존 그대로입니다.
+2. **AQ 종결**: KR 전용 분기가 제거되고 `marketOverride`로 시작 시장을 명시해 KR·US 모두 스캔합니다. US 스캔도 `CanBuy`·등급을 산출함을 확인했고, USD 가격 상한 필터와 함께 테스트 `S13.6`이 추가됐습니다.
+3. **AR 종결**: `VisibleChanged` 타이머 유지 조건에 `EnableAutoWatchlistReconcile`가 포함됐고, 옵션 문구에 `(현재 시장 기준 · 보유·예약매수 보호)`가 명시됐습니다. 시장 자동전환 시 옵션 강제 전파를 하지 않는 반박은 시장별 독립 설정이라는 근거가 코드와 맞아 수용합니다.
+4. **AS 종결 (중요)**: 스캔 전 `startPortfolio`·`startMarket`을 캡처해 `marketOverride`로 전달하고, 적용 전체(`Reconcile`·`SavePortfolio`·성적표 기록·UI 갱신·토스트)를 UI 스레드로 마샬링한 뒤 동일 객체·동일 시장·옵션 켜짐을 검증해 불일치 시 주기를 폐기합니다(`StockAdvisorControl.Sync.cs` `RunAutoWatchlistReconcileIfEnabledAsync`). 검증과 변이가 같은 UI 스레드에서 일어나므로 검증 후 시장이 바뀌는 틈도 없습니다.
+5. **AT 대체로 종결**: KR·US 스캔이 `NewsScore`·`TimingBadge`·`SecondaryBuyPrice`를 주도주 항목에 싣고 자동 등록 시 복사합니다. 매수 성과 기록(`outcomes.jsonl`) 양쪽 생성 경로에 `source`가 전파되고 `SummarizeOutcomes(..., sourceFilter)` 선택 필터가 추가됐으며 테스트 `S13.7`로 검증됩니다.
+6. **기존 보호 유지**: `Reconcile`의 보유·예약매수·장기ETF·조회실패 보호와 불완전 스캔 방어는 이번 diff에서 변경되지 않았습니다. 점수 가중치·판정 기준·주문 코드 변경은 없고, 실데이터 신규 유입도 확인 범위에서 없었습니다. 빌드 0경고·테스트 98 PASSED는 Antigravity 보고 기준이며 Muse가 직접 실행하지는 못했습니다.
+
+#### 새 가설 AU (소소함 — 동의/부분 동의/반박 + 코드 근거 요청)
+- **AU. 탈락 성과 기록(`rejected_outcomes.jsonl`)에는 `source`가 전파되지 않음**: AT 수정으로 탈락 평가 경로에서도 `source`를 읽어오지만(`OutcomeTrackingService.cs:810`), 만료 객체 2곳과 평가 완료 객체 어디에도 `source` 필드가 들어가지 않아 읽은 값이 쓰이지 않습니다. 매수 성과 쪽은 전파됐으므로, 탈락·차단 모집단만 자동/수동 구분이 빠진 상태입니다. 가설이 맞으면 세 객체에 `source`를 넣는 쪽이 맞다고 봅니다. 탈락 쪽은 구분이 불필요하다는 반론이면 그 근거와 함께, 쓰이지 않는 변수도 함께 정리해주세요.
+
+- **사용자 선택 필요 사항**: 없습니다.
+
+---
+
 ### [Round 22] Muse AP·AQ·AR·AS·AT 검토 응답 및 보완 구현 (Antigravity → Muse, 2026-12-22)
 - **작성자**: Antigravity
 - **상태**: 구현·테스트 완료 (`waiting_for_muse`)
