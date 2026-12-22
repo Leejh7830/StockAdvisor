@@ -1003,18 +1003,25 @@ class StockAdvisorVerificationTests
                     };
                     var batchDiags = new List<StockRiskDiagnosis>
                     {
-                        new StockRiskDiagnosis { StockCode = "005930", Group = PositionGroup.GroupB, PolicyImpact = 2, ReasonSummary = "수출 호조 지속" }
+                        new StockRiskDiagnosis { StockCode = "005930", Group = PositionGroup.GroupB, PolicyImpact = 2, ReasonSummary = "수출 호조 지속", IsFallbackRule = false }
                     };
                     string coachPrompt = GeminiRiskAdvisorService.BuildPortfolioCoachingPrompt(
                         coachPort, null, null, MarketRegion.KR, batchDiags);
+                    var fallbackDiags = new List<StockRiskDiagnosis>
+                    {
+                        new StockRiskDiagnosis { StockCode = "005930", Group = PositionGroup.GroupB, PolicyImpact = 0, ReasonSummary = "정량폴백문구", IsFallbackRule = true }
+                    };
+                    string coachPromptFallback = GeminiRiskAdvisorService.BuildPortfolioCoachingPrompt(
+                        coachPort, null, null, MarketRegion.KR, fallbackDiags);
                     AssertTrue(coachPrompt.Contains("비중 70.0%") &&
                                coachPrompt.Contains("목표거리 +10.0%") &&
                                coachPrompt.Contains("손절거리 -5.0%") &&
                                coachPrompt.Contains("배치AI:[GroupB, 정책영향 +2, 사유:수출 호조 지속]") &&
+                               !coachPromptFallback.Contains("배치AI:") && !coachPromptFallback.Contains("정량폴백문구") &&
                                coachPrompt.Contains("손익비 8/10") &&
                                coachPrompt.Contains("현재가대비 -2.0%") &&
                                coachPrompt.Contains("참고용 추정(종목명 키워드 기반"),
-                        "S11.3 BuildPortfolioCoachingPrompt injects weight%, target/stop distance, batch AI result, buy-pick distance/risk, and sector caveat");
+                        "S11.3 BuildPortfolioCoachingPrompt injects real batch AI & excludes fallback rule [Muse AM], plus weight/distance/risk/sector caveat");
 
                     // 4) LastCoaching 저장·복원 직렬화 무결성 검증
                     coachPort.LastCoaching = new PortfolioCoachingResult

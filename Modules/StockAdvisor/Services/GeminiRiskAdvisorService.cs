@@ -990,7 +990,7 @@ namespace GateHelper.StockAdvisor.Services
                 StockRiskDiagnosis d = null;
                 if (!string.IsNullOrEmpty(batchKey)) diagMap.TryGetValue(batchKey, out d);
                 if (d == null) d = h.LastDiagnosis;
-                string diagNote = (d != null && !string.IsNullOrWhiteSpace(d.ReasonSummary))
+                string diagNote = (d != null && !d.IsFallbackRule && !string.IsNullOrWhiteSpace(d.ReasonSummary))
                     ? $", 배치AI:[{d.Group}, 정책영향 {d.PolicyImpact:+0;-0;0}, 사유:{d.ReasonSummary}]"
                     : string.Empty;
 
