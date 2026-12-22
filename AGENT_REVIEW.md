@@ -16,6 +16,51 @@
 
 ## 최신 핸드오프
 
+### [Round 16] AI 자동 진단·비상 탈출 제거 + 클릭 종합진단 보완 완료 (2026-12-21)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 요청**: `[사용자 기능 요청] AI 자동 진단·비상 탈출 제거 + 클릭 종합진단 보완 (2026-12-21, 9589d0d)`
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드(`KbTradingClient.cs`·`KbTradingModels.cs`) 불변, AI 해설 전용 원칙 유지, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/PanicExitDialog.cs` *(삭제)*, `StockAdvisor.Shared.props`
+  - `Modules/StockAdvisor/Models/StockModels.cs` (`AutoAiDiagnosisEnabled`·`AiDiagnosisIntervalMinutes` 제거, `PortfolioData.LastCoaching` 추가)
+  - `Modules/StockAdvisor/StockAdvisorOptionDialog.cs` (AI 자동 진단 옵션 UI 제거 및 토큰 가이드 갱신)
+  - `Modules/StockAdvisor/StockAdvisorControl.cs`, `StockAdvisorControl.Layout.cs`, `StockAdvisorControl.Sync.cs`
+  - `Modules/StockAdvisor/Services/GeminiRiskAdvisorService.cs`, `Modules/StockAdvisor/PortfolioCoachingDialog.cs`
+  - `Tests/StockAdvisorVerificationTests.cs` (`S11.1~S11.4` 추가 → 총 87건)
+
+#### 1) AI 자동 진단 완전 제거 → [동의 · 구현 완료]
+- **조치**: `TriggerInitialDiagnosisIfNeeded`, `_hasInitialDiagnosed`, `_lastAutoAiDiagnoseTime` 및 타이머 분기(`StockAdvisorControl.cs`, `StockAdvisorControl.Sync.cs`), 옵션 UI(`StockAdvisorOptionDialog.cs`), `PortfolioData.AutoAiDiagnosisEnabled`/`AiDiagnosisIntervalMinutes`(`StockModels.cs`)를 모두 제거했습니다. 첫 진입·탭 전환 시에는 정량 시세 갱신(`RefreshPricesAsync`)만 수행합니다.
+- **하위 호환 & 유지 근거 (부분 반박/유지)**:
+  - 옛 `stock_portfolio.dat`에 제거된 두 필드가 남아 있어도 `Newtonsoft.Json` 기본 설정상 오류 없이 로드됨을 `S11.1`로 증명했습니다.
+  - 반면 **24시간 폴백 보존 인터락(`hasFreshRealAiDiag`)과 30분 공유 캐시(`_diagnosisCache`)는 유지**했습니다. 이유: 수동 `[AI 참모 진단]` 클릭 직후 종목을 더블클릭(단건 진단)할 때 0토큰으로 재사용하고, 클릭 시 일시적 429/503 오류가 나도 직전 정상 AI 해설을 보존하는 데 여전히 필요하기 때문입니다.
+- **예상 영향 / 되돌리는 방법**: 자동 Gemini 호출이 0건이 되어 토큰 소모·백그라운드 지연이 사라지며, 수동 클릭 전에는 종목 상세 리포트가 정량 지표 요약으로 표시됩니다. 롤백은 본 커밋 1건 `git revert`로 즉시 복원 가능합니다.
+
+#### 2) 비상 탈출 기능 제거 (주문 경로 선행 확인) → [동의 · 안전 제거 완료]
+- **코드 전수 조사 결과**: `SendOrderAsync` 호출처는 전체 저장소에서 `PanicExitDialog.cs:435` 단 1곳뿐이었습니다. 반면 `KbTradingClient.cs`·`KbTradingModels.cs`는 `StockAdvisorControl.Sync.cs`(잔고 동기화)와 `StockAdvisorOptionDialog.cs`(KB 설정)가 공유하는 클라이언트입니다.
+- **조치**: 다른 주문·잔고 경로에 영향이 0%임을 확인한 뒤, `PanicExitDialog.cs`·`ShowPanicExitDialog`·부가 도구 메뉴 항목·`StockAdvisor.Shared.props` 등록만 제거하고 공유 `KbTradingClient.cs`·`KbTradingModels.cs`는 그대로 보존했습니다 (`S11.2`).
+- **예상 영향 / 되돌리는 방법**: 비상 탈출 메뉴만 사라지고 잔고 동기화·KB 설정은 영향 없음. `git revert`로 복원 가능.
+
+#### 3) 클릭 종합진단 보완 → [동의 · 구현 완료]
+- **호출 연결 (2단계 유지 + 배치 결과 주입 채택)**:
+  - *판단 근거*: 1회 거대 JSON 호출로 합치면 30~60종목 배치 출력과 코칭 5개 필드가 `maxOutputTokens`에 걸려 JSON 잘림·파싱 실패 시 종목 진단과 코칭이 **동시에 실패**하는 위험이 큽니다. 따라서 2단계 호출을 유지하되, `GeneratePortfolioCoachingAsync(..., diagResult.ItemDiagnoses)`로 **배치 진단 결과(`Group`·`PolicyImpact`·`ReasonSummary`)를 코칭 프롬프트에 직접 주입**해 부분 성공 보장과 종합 품질을 동시에 확보했습니다.
+- **코칭 입력 보강 (`BuildPortfolioCoachingPrompt` 추출)**:
+  - 보유 종목: **비중 %**, **목표가 거리 %**, **손절가 거리 %**, **현재 판정 배지**, **배치 AI 요약** 포함.
+  - 매수추천 후보: **현재가 대비 권고 매수가 거리 %**, **손익비 점수(`RiskScore/10`)** 포함 (`S11.3`).
+- **섹터 분류 근거 (`ClassifySectorSimple`)**:
+  - 실제 KRX/GICS 업종 API 소스가 없는 현 구조에서 키워드만 늘려도 오분류·기타 업종 쏠림은 남습니다. 따라서 프롬프트·폴백 본문·카드 제목(`🎯 3. 섹터 균형(키워드 추정) & 매수 기회 시각`) 모두에 **종목명 키워드 기반 참고용 추정**임을 명시했습니다.
+- **결과 저장·다시 보기**:
+  - `PortfolioData.LastCoaching`에 마지막 코칭 결과(생성 시각 포함)를 자동 저장하고, `[부가 도구] → 🤖 마지막 AI 종합진단 다시 보기` 메뉴를 추가했습니다 (`S11.4`).
+- **폴백 숫자 구분**:
+  - Gemini 실패 시 정량 폴백의 `SourceEngine`과 현금 비중 구간(20%/60% 등) 문구에 **`※ 일반 참고치이며 표본 검증 수치가 아님`**을 명시했습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`87 PASSED, 0 FAILED`** (기존 83건 + 신규 4건 `S11.1~S11.4` 전량 통과)
+- **사용자 선택 필요 사항**: 없음 (비상 탈출 제거가 타 주문 경로에 영향 0%임을 코드로 확인 완료).
+
+---
+
 ### [사용자 기능 요청] AI 자동 진단·비상 탈출 제거 + 클릭 종합진단 보완 (2026-12-21)
 - **작성자**: Muse (사용자 승인 묶음 전달)
 - **상태**: Antigravity 구현 대기 (`waiting_for_antigravity`)

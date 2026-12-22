@@ -432,12 +432,14 @@ namespace GateHelper.StockAdvisor
                             var sentimentTask = MarketSentimentService.GetSentimentSnapshotAsync(forceRefresh: false);
                             var sentimentSnap = await sentimentTask;
                             var coaching = await GeminiRiskAdvisorService.GeneratePortfolioCoachingAsync(
-                                _portfolio, _marketTemperature, sentimentSnap, _activeMarket);
+                                _portfolio, _marketTemperature, sentimentSnap, _activeMarket, diagResult.ItemDiagnoses);
 
                             UpdateDiagnoseButtonStatus(true, diagResult.IsFallbackUsed ? $"정량룰 {DateTime.Now:HH:mm}" : null, diagResult.IsFallbackUsed ? (DateTime?)null : DateTime.Now);
 
                             if (!this.IsDisposed && coaching != null)
                             {
+                                _portfolio.LastCoaching = coaching;
+                                SavePortfolio();
                                 Form ownerForm = this.FindForm();
                                 using (var dlg = new PortfolioCoachingDialog(coaching, _activeMarket))
                                 {
@@ -555,7 +557,7 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
-                bool needTimer = (_portfolio != null) && (_portfolio.AutoPriceSyncEnabled || _portfolio.AutoAiDiagnosisEnabled || _portfolio.EnablePriceTouchAlert || _portfolio.EnableLeaderRadarAutoAlert);
+                bool needTimer = (_portfolio != null) && (_portfolio.AutoPriceSyncEnabled || _portfolio.EnablePriceTouchAlert || _portfolio.EnableLeaderRadarAutoAlert);
                 if (needTimer)
                 {
                     if (_autoSyncTimer == null)
@@ -611,24 +613,8 @@ namespace GateHelper.StockAdvisor
                 return;
             }
 
-            // [포그라운드 일반 동기화 모드]
-            // 1. AI 참모 진단 주기 체크 (AI 진단 내부에 시세 갱신이 포함되므로 우선 처리)
-            if (_portfolio.AutoAiDiagnosisEnabled && _portfolio.AiDiagnosisIntervalMinutes > 0)
-            {
-                if (_lastAutoAiDiagnoseTime == DateTime.MinValue)
-                {
-                    _lastAutoAiDiagnoseTime = now;
-                }
-                else if (now - _lastAutoAiDiagnoseTime >= TimeSpan.FromMinutes(_portfolio.AiDiagnosisIntervalMinutes))
-                {
-                    _lastAutoAiDiagnoseTime = now;
-                    _lastAutoPriceSyncTime = now;
-                    await RunAiDiagnosisAsync(isSilent: true);
-                    return;
-                }
-            }
-
-            // 2. 실시간 시세 동기화 및 가격 도달/주도주 레이더 감시 주기 체크
+            // [포그라운드 일반 동기화 모드] (AI 자동 진단 주기 제거 — 수동 클릭 전용)
+            // 실시간 시세 동기화 및 가격 도달/주도주 레이더 감시 주기 체크
             if ((_portfolio.AutoPriceSyncEnabled || anyAlertEnabled) && _portfolio.PriceSyncIntervalMinutes > 0)
             {
                 // [정규장 개장 즉시 감지 인터락] KR(09:00 KST) / US(09:30 ET) 개장 첫 시세 즉시 동기화

@@ -12,8 +12,6 @@ namespace GateHelper.StockAdvisor
 
         private CheckBox _chkAutoPriceSync;
         private ComboBox _cboPriceInterval;
-        private CheckBox _chkAutoAiDiagnose;
-        private ComboBox _cboAiInterval;
         private CheckBox _chkEnablePriceAlert;
         private CheckBox _chkEnableLeaderRadarAlert;
         private CheckBox _chkAutoMarketSwitch;
@@ -120,82 +118,49 @@ namespace GateHelper.StockAdvisor
             };
             _cboPriceInterval.Items.AddRange(new object[] { "3분", "5분 (권장)", "10분", "15분", "30분" });
 
-            // (2) AI 참모 진단 동기화
-            _chkAutoAiDiagnose = new CheckBox
-            {
-                Text = "AI 참모 진단 자동 동기화 활성화 (Gemini AI 정밀 리스크 분석)",
-                Location = new Point(16, 96),
-                Size = new Size(410, 26),
-                Font = new Font("Malgun Gothic", 9.2f),
-                ForeColor = Color.FromArgb(235, 240, 250),
-                Cursor = Cursors.Hand
-            };
-
-            var lblAiInterval = new Label
-            {
-                Text = "진단 주기:",
-                Location = new Point(36, 128),
-                Size = new Size(80, 24),
-                Font = new Font("Segoe UI", 9f),
-                ForeColor = Color.FromArgb(180, 195, 215),
-                TextAlign = ContentAlignment.MiddleLeft
-            };
-
-            _cboAiInterval = new ComboBox
-            {
-                Location = new Point(120, 126),
-                Size = new Size(200, 26),
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(28, 34, 48),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Segoe UI", 9f)
-            };
-            _cboAiInterval.Items.AddRange(new object[] { "5분 (권장 - 1회 일괄)", "10분", "15분", "30분", "60분" });
-
-            // (3) 실시간 목표가/손절가/매수가 터치 알림
+            // (2) 실시간 목표가/손절가/매수가 터치 알림 (AI 자동 진단 옵션 제거 — 수동 클릭 전용)
             _chkEnablePriceAlert = new CheckBox
             {
                 Text = "보유 종목 목표가/손절가 및 관심 종목 AI 매수가 도달 시 실시간 알림",
-                Location = new Point(16, 158),
+                Location = new Point(16, 100),
                 Size = new Size(540, 26),
                 Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 180),
                 Cursor = Cursors.Hand
             };
 
-            // (4) 주도주 레이더 종목(관심 미등록 포함) 자동 알림 옵션
+            // (3) 주도주 레이더 종목(관심 미등록 포함) 자동 알림 옵션
             _chkEnableLeaderRadarAlert = new CheckBox
             {
                 Text = "주도주 매수 레이더 종목도 AI 권고 매수가 도달 시 자동 토스트 알림 (미등록 포함)",
-                Location = new Point(16, 188),
+                Location = new Point(16, 130),
                 Size = new Size(555, 26),
                 Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(255, 130, 235),
                 Cursor = Cursors.Hand
             };
 
-            // (4-2) 백그라운드·텔레그램 개장 시장 자동 전환 옵션
+            // (3-2) 백그라운드·텔레그램 개장 시장 자동 전환 옵션
             _chkAutoMarketSwitch = new CheckBox
             {
                 Text = "🌐 백그라운드·텔레그램 알림 시 현재 개장 중인 시장(KR/US)으로 자동 전환",
-                Location = new Point(16, 218),
+                Location = new Point(16, 160),
                 Size = new Size(555, 26),
                 Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(110, 220, 255),
                 Cursor = Cursors.Hand
             };
 
-            // (5) 토큰 안심 가이드 박스
+            // (4) 토큰 안심 가이드 박스
             var lblTokenTip = new Label
             {
                 Text = "💡 [토큰 안심 가이드]\n" +
                        "• 시세 동기화 및 주도주 레이더 감시는 네이버 금융 기반으로 Gemini AI 토큰 소모가 전혀 없습니다.\n" +
-                       "• AI 진단은 전체 종목을 1회의 API 호출로 묶어서 분석하므로, 5분 주기로도 장중(6.5시간) 동안\n" +
-                       "  총 78회만 호출됩니다. (무료 한도 1,500회의 약 5.2%에 불과하여 한도 부담이 없습니다.)\n" +
+                       "• AI 종합진단은 사용자가 상단 [AI 참모 진단] 버튼을 직접 클릭하거나 종목을 더블클릭할 때만\n" +
+                       "  실행됩니다. (자동 주기 호출 없음 · 마지막 종합진단은 [부가 도구]에서 언제든 다시 볼 수 있습니다.)\n" +
                        "• 창이 최소화되거나 다른 탭으로 전환 시 그래픽 연산은 중지되고 초절전 감시만 작동합니다.",
-                Location = new Point(16, 254),
-                Size = new Size(556, 82),
+                Location = new Point(16, 198),
+                Size = new Size(556, 86),
                 BackColor = Color.FromArgb(24, 30, 44),
                 ForeColor = Color.FromArgb(160, 205, 240),
                 Font = new Font("Segoe UI", 8.2f),
@@ -207,9 +172,6 @@ namespace GateHelper.StockAdvisor
             grpSync.Controls.Add(_chkAutoMarketSwitch);
             grpSync.Controls.Add(_chkEnableLeaderRadarAlert);
             grpSync.Controls.Add(_chkEnablePriceAlert);
-            grpSync.Controls.Add(_cboAiInterval);
-            grpSync.Controls.Add(lblAiInterval);
-            grpSync.Controls.Add(_chkAutoAiDiagnose);
             grpSync.Controls.Add(_cboPriceInterval);
             grpSync.Controls.Add(lblPriceInterval);
             grpSync.Controls.Add(_chkAutoPriceSync);
@@ -439,9 +401,6 @@ namespace GateHelper.StockAdvisor
             _chkAutoPriceSync.Checked = _portfolio.AutoPriceSyncEnabled;
             SelectComboInterval(_cboPriceInterval, _portfolio.PriceSyncIntervalMinutes, defaultIndex: 1); // 기본 5분
 
-            _chkAutoAiDiagnose.Checked = _portfolio.AutoAiDiagnosisEnabled;
-            SelectComboInterval(_cboAiInterval, _portfolio.AiDiagnosisIntervalMinutes, defaultIndex: 0); // 기본 5분
-
             _chkEnablePriceAlert.Checked = _portfolio.EnablePriceTouchAlert;
             _chkEnableLeaderRadarAlert.Checked = _portfolio.EnableLeaderRadarAutoAlert;
             _chkAutoMarketSwitch.Checked = _portfolio.EnableAutoMarketSwitchForAlerts;
@@ -482,9 +441,6 @@ namespace GateHelper.StockAdvisor
         {
             _portfolio.AutoPriceSyncEnabled = _chkAutoPriceSync.Checked;
             _portfolio.PriceSyncIntervalMinutes = ParseComboInterval(_cboPriceInterval, 5);
-
-            _portfolio.AutoAiDiagnosisEnabled = _chkAutoAiDiagnose.Checked;
-            _portfolio.AiDiagnosisIntervalMinutes = ParseComboInterval(_cboAiInterval, 5);
 
             _portfolio.EnablePriceTouchAlert = _chkEnablePriceAlert.Checked;
             _portfolio.EnableLeaderRadarAutoAlert = _chkEnableLeaderRadarAlert.Checked;

@@ -958,6 +958,76 @@ class StockAdvisorVerificationTests
                         if (File.Exists(tempRejW)) File.Delete(tempRejW);
                         if (File.Exists(tempRejOutW)) File.Delete(tempRejOutW);
                     }
+
+                    // ============================================================
+                    // [Suite 11] AI 자동 진단·비상탈출 제거 & 클릭 종합진단 보완 검증
+                    // ============================================================
+                    // 1) 옛 설정 JSON(AutoAiDiagnosisEnabled / AiDiagnosisIntervalMinutes 포함) 역직렬화 하위 호환 검증
+                    string legacyPortfolioJson = @"{""Market"":0,""AutoPriceSyncEnabled"":true,""PriceSyncIntervalMinutes"":5,""AutoAiDiagnosisEnabled"":true,""AiDiagnosisIntervalMinutes"":10,""DepositCash"":100000,""Items"":[]}";
+                    var loadedLegacy = JsonConvert.DeserializeObject<PortfolioData>(legacyPortfolioJson);
+                    AssertTrue(loadedLegacy != null && loadedLegacy.AutoPriceSyncEnabled && loadedLegacy.DepositCash == 100000m && loadedLegacy.LastCoaching == null,
+                        "S11.1 Legacy portfolio JSON with removed AutoAiDiagnosisEnabled/Interval fields deserializes cleanly");
+
+                    // 2) 자동 진단 속성·트리거 및 PanicExitDialog 제거 확인 (리플렉션 검증)
+                    var pDataType = typeof(PortfolioData);
+                    var ctrlType = typeof(StockAdvisorControl);
+                    var panicType = typeof(StockAdvisorControl).Assembly.GetType("GateHelper.StockAdvisor.PanicExitDialog");
+                    AssertTrue(pDataType.GetProperty("AutoAiDiagnosisEnabled") == null &&
+                               pDataType.GetProperty("AiDiagnosisIntervalMinutes") == null &&
+                               ctrlType.GetMethod("TriggerInitialDiagnosisIfNeeded", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance) == null &&
+                               panicType == null,
+                        "S11.2 Auto-AI properties/trigger and PanicExitDialog cleanly removed from assembly");
+
+                    // 3) 클릭 종합진단 프롬프트 보강 검증 (비중% · 목표/손절 거리 · 판정 배지 · 배치AI 결과 · 매수후보 이격/손익비 · 섹터 추정 주의)
+                    var coachHolding = CreateHealthyBuyCandidate();
+                    coachHolding.StockCode = "005930";
+                    coachHolding.StockName = "테스트반도체";
+                    coachHolding.Quantity = 10;
+                    coachHolding.BuyPrice = 65000m;
+                    coachHolding.CurrentPrice = 70000m;
+                    coachHolding.RecommendedTargetPrice = 77000m;
+                    coachHolding.TargetStopPrice = 66500m;
+
+                    var coachWatch = CreateHealthyBuyCandidate();
+                    coachWatch.StockCode = "000660";
+                    coachWatch.StockName = "테스트후보주";
+                    coachWatch.Quantity = 0;
+                    coachWatch.CurrentPrice = 100000m;
+                    coachWatch.RecommendedBuyPrice = 98000m;
+                    coachWatch.RiskScore = 8;
+
+                    var coachPort = new PortfolioData
+                    {
+                        DepositCash = 300000m,
+                        Items = new List<StockHoldingItem> { coachHolding, coachWatch }
+                    };
+                    var batchDiags = new List<StockRiskDiagnosis>
+                    {
+                        new StockRiskDiagnosis { StockCode = "005930", Group = PositionGroup.GroupB, PolicyImpact = 2, ReasonSummary = "수출 호조 지속" }
+                    };
+                    string coachPrompt = GeminiRiskAdvisorService.BuildPortfolioCoachingPrompt(
+                        coachPort, null, null, MarketRegion.KR, batchDiags);
+                    AssertTrue(coachPrompt.Contains("비중 70.0%") &&
+                               coachPrompt.Contains("목표거리 +10.0%") &&
+                               coachPrompt.Contains("손절거리 -5.0%") &&
+                               coachPrompt.Contains("배치AI:[GroupB, 정책영향 +2, 사유:수출 호조 지속]") &&
+                               coachPrompt.Contains("손익비 8/10") &&
+                               coachPrompt.Contains("현재가대비 -2.0%") &&
+                               coachPrompt.Contains("참고용 추정(종목명 키워드 기반"),
+                        "S11.3 BuildPortfolioCoachingPrompt injects weight%, target/stop distance, batch AI result, buy-pick distance/risk, and sector caveat");
+
+                    // 4) LastCoaching 저장·복원 직렬화 무결성 검증
+                    coachPort.LastCoaching = new PortfolioCoachingResult
+                    {
+                        GeneratedAt = new DateTime(2026, 12, 21, 22, 0, 0),
+                        IsGeminiUsed = false,
+                        SourceEngine = "자체 정량 코칭 폴백",
+                        TodayActionPlan = "관망 유지"
+                    };
+                    string savedCoachJson = JsonConvert.SerializeObject(coachPort);
+                    var restoredCoachPort = JsonConvert.DeserializeObject<PortfolioData>(savedCoachJson);
+                    AssertTrue(restoredCoachPort?.LastCoaching != null && restoredCoachPort.LastCoaching.TodayActionPlan == "관망 유지",
+                        "S11.4 PortfolioData.LastCoaching persists and restores cleanly for re-viewing");
                 }
                 finally
                 {

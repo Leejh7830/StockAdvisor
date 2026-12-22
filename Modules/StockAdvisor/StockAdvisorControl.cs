@@ -44,7 +44,6 @@ namespace GateHelper.StockAdvisor
 
         private Timer _autoSyncTimer;
         private DateTime _lastAutoPriceSyncTime = DateTime.MinValue;
-        private DateTime _lastAutoAiDiagnoseTime = DateTime.MinValue;
         private bool _hasTriggeredMarketOpenSync = false; // 9시 장 개장 즉시 시세 동기화 가드 플래그
 
         private SplitContainer _splitMain;
@@ -118,7 +117,6 @@ namespace GateHelper.StockAdvisor
         // 비동기 작업 및 UI 이벤트 플래그
         private bool _isAiDiagnosing = false;
         private bool _isRefreshingPrice = false;
-        private bool _hasInitialDiagnosed = false; // 최초 메인 화면 진입 시 1회 자동 진단 실행 가드
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
         // 리스트뷰 컬럼 정렬 상태 (12: 최종 액션 우선)
@@ -178,18 +176,11 @@ namespace GateHelper.StockAdvisor
                     SetupAutoSyncTimers();
                     _ = RefreshMarketThermometerAsync();
                     _ = RefreshEarningsScheduleAsync();
-                    TriggerInitialDiagnosisIfNeeded();
+                    _ = RefreshPricesAsync();
                     UpdateUi(); // 백그라운드에서 갱신된 시세/상태 동기화
                     UpdateAlertHistoryButtonText();
                 }
             };
-        }
-
-        private void TriggerInitialDiagnosisIfNeeded()
-        {
-            if (_hasInitialDiagnosed) return;
-            _hasInitialDiagnosed = true;
-            _ = RunAiDiagnosisAsync(isSilent: true);
         }
 
         protected override void OnSizeChanged(EventArgs e)
@@ -222,15 +213,8 @@ namespace GateHelper.StockAdvisor
         {
             if (isVisible)
             {
-                if (!_hasInitialDiagnosed)
-                {
-                    TriggerInitialDiagnosisIfNeeded();
-                }
-                else
-                {
-                    // 재진입 시에는 가벼운 시세 새로고침만 수행 (유휴 CPU 0% 유지)
-                    _ = RefreshPricesAsync();
-                }
+                // 탭 진입 시에는 가벼운 정량 시세 새로고침만 수행 (AI 자동 진단 없음 — 수동 클릭 전용)
+                _ = RefreshPricesAsync();
             }
         }
 
@@ -279,7 +263,6 @@ namespace GateHelper.StockAdvisor
             _lastPriceRefreshSuccessTime = null;
             _lastDiagnoseSuccessTime = null;
             _lastAutoPriceSyncTime = DateTime.Now;
-            _lastAutoAiDiagnoseTime = DateTime.Now;
             _lastUnownedBuySignature = string.Empty;
             _acknowledgedUnownedBuySignature = string.Empty;
             _marketTemperature = null;
@@ -1286,10 +1269,23 @@ namespace GateHelper.StockAdvisor
             return false;
         }
 
-        private void ShowPanicExitDialog()
+        private void ShowLastPortfolioCoachingDialog()
         {
-            if (_portfolio.Items.Count == 0) { MessageBox.Show("현재 포트폴리오에 보유 종목이 없습니다.", "비상 탈출", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            using (var dlg = new PanicExitDialog(_portfolio.Items)) { if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ExecutionCompleted) { SavePortfolio(); UpdateUi(); } }
+            if (_portfolio == null || _portfolio.LastCoaching == null)
+            {
+                ToastNotification.Show(
+                    "저장된 최근 종합진단 결과가 없습니다.\n상단 [AI 참모 진단] 버튼을 클릭하면 종합진단이 생성되고 자동 저장됩니다.",
+                    "종합진단 기록 없음",
+                    ToastIcon.Info,
+                    autoCloseMs: 3500);
+                return;
+            }
+
+            Form ownerForm = this.FindForm();
+            using (var dlg = new PortfolioCoachingDialog(_portfolio.LastCoaching, _activeMarket))
+            {
+                dlg.ShowDialog(ownerForm ?? (IWin32Window)this);
+            }
         }
 
         private void ShowBrokerOrderComparisonDialog()

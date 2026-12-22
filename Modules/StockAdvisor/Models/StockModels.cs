@@ -766,18 +766,19 @@ namespace GateHelper.StockAdvisor.Models
         public MarketRegion Market { get; set; } = MarketRegion.KR;
         public List<StockHoldingItem> Items { get; set; } = new List<StockHoldingItem>();
         public MarketBriefing LastBriefing { get; set; } = new MarketBriefing();
+        /// <summary>
+        /// 마지막 수동 [AI 참모 진단] 클릭 시 생성된 다각도 종합 코칭 결과 (팝업 닫은 뒤 다시 보기용)
+        /// </summary>
+        public GateHelper.StockAdvisor.Services.PortfolioCoachingResult LastCoaching { get; set; } = null;
 
         // 2단계 KB증권 Open API 대비 인증 필드 (DPAPI 암호화 보관)
         public string KbAppKey { get; set; } = string.Empty;
         public string KbAppSecret { get; set; } = string.Empty;
         public string KbAccountNumber { get; set; } = string.Empty;
 
-        // 자동 동기화 옵션
+        // 자동 동기화 옵션 (시세 동기화 전용 — AI 진단은 수동 클릭 전용)
         public bool AutoPriceSyncEnabled { get; set; } = false;
         public int PriceSyncIntervalMinutes { get; set; } = 5;
-
-        public bool AutoAiDiagnosisEnabled { get; set; } = false;
-        public int AiDiagnosisIntervalMinutes { get; set; } = 5;
 
         // 보유 종목 목표가/손절가 도달 시 실시간 토스트 알림 활성화 (기본 true)
         public bool EnablePriceTouchAlert { get; set; } = true;

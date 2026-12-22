@@ -45,9 +45,6 @@
     <Compile Include="Modules\StockAdvisor\KeyStockSummaryDialog.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Modules\StockAdvisor\PanicExitDialog.cs">
-      <SubType>Form</SubType>
-    </Compile>
     <Compile Include="Modules\StockAdvisor\BrokerOrderComparisonDialog.cs">
       <SubType>Form</SubType>
     </Compile>

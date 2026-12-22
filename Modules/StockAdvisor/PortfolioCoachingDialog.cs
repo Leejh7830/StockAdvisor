@@ -125,7 +125,7 @@ namespace GateHelper.StockAdvisor
                 BrushAccentTrim), 1, 0);
 
             tblCards.Controls.Add(CreatePerspectiveCard(
-                "🎯 3. 섹터 균형 & 매수 기회 포착 시각",
+                "🎯 3. 섹터 균형(키워드 추정) & 매수 기회 시각",
                 _result.SectorOpportunityAdvice,
                 Color.FromArgb(0, 230, 128),
                 BrushAccentSector), 0, 1);

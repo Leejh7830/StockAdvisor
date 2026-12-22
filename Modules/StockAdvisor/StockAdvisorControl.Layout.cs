@@ -207,8 +207,8 @@ namespace GateHelper.StockAdvisor
             mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
             var mnuKeyStock = new ToolStripMenuItem("중요 종목 요약 브리핑");
             mnuKeyStock.Click += (s, e) => ShowKeyStockSummaryDialog();
-            var mnuPanicExit = new ToolStripMenuItem("비상 탈출 (패닉셀 방어) 시뮬레이터");
-            mnuPanicExit.Click += (s, e) => ShowPanicExitDialog();
+            var mnuLastCoaching = new ToolStripMenuItem("🤖 마지막 AI 종합진단 다시 보기");
+            mnuLastCoaching.Click += (s, e) => ShowLastPortfolioCoachingDialog();
             var mnuOrderCompare = new ToolStripMenuItem("MTS/HTS 자동청산(익절·손절) 설정 대조기");
             mnuOrderCompare.Click += (s, e) => ShowBrokerOrderComparisonDialog();
             var mnuAllocationChart = new ToolStripMenuItem("📊 계좌 섹터 && 현금 비중 분석 차트");
@@ -229,7 +229,7 @@ namespace GateHelper.StockAdvisor
             cmsMoreTools.Items.Add(mnuMoneyFlow);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuKeyStock);
-            cmsMoreTools.Items.Add(mnuPanicExit);
+            cmsMoreTools.Items.Add(mnuLastCoaching);
             cmsMoreTools.Items.Add(mnuOrderCompare);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuAllocationChart);
