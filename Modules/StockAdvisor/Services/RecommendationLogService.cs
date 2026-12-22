@@ -117,7 +117,8 @@ namespace GateHelper.StockAdvisor.Services
                 EnsureRejectedSeededFromFileNoLock(path);
                 if (_rejectedDedupKeys.Contains(dedupKey)) return false;
 
-                var record = BuildRecordObject(item, verdict, marketCode, primaryReason, source: "portfolio", decision: decision, precomputedGuards: appliedGuards);
+                string recSource = item.IsAutoAdded ? "portfolio_auto" : "portfolio";
+                var record = BuildRecordObject(item, verdict, marketCode, primaryReason, source: recSource, decision: decision, precomputedGuards: appliedGuards);
                 string line = JsonConvert.SerializeObject(record, Formatting.None);
 
                 try
@@ -177,7 +178,8 @@ namespace GateHelper.StockAdvisor.Services
                     return false;
                 }
 
-                var record = BuildRecordObject(item, verdict, marketCode, actionText, source: "portfolio", decision: "buy");
+                string recSource = item.IsAutoAdded ? "portfolio_auto" : "portfolio";
+                var record = BuildRecordObject(item, verdict, marketCode, actionText, source: recSource, decision: "buy");
                 string line = JsonConvert.SerializeObject(record, Formatting.None);
 
                 try

@@ -16,6 +16,60 @@
 
 ## 최신 핸드오프
 
+### [Round 21] 시세감지 주기 매수추천 자동 등록 · 매수금지 자동 제외 옵션 구현 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 요청**: `[사용자 기능 요청] 매수추천/매수금지 시세감지 주기 자동 정리 옵션 (2026-12-22)` (`68a22e4`)
+- **공통 원칙 준수 확인**:
+  - 기존 점수 가중치·판정 기준 숫자(`StockIntelligenceService`, `StockVerdictHelper`, `TechnicalIndicatorService`) **0줄 변경**.
+  - 주문 전송 코드 **0줄 변경**.
+  - 실사용자 데이터(`_meta/*`)·비밀정보 **0건 포함**.
+
+#### 1. Muse 판단 요청 항목별 검토 (동의 / 부분 동의 / 반박 + 코드 근거 + 반론/위험)
+
+1. **항목 3 — HTS 예약매수(`IsReservedBuyOrderSet`) 관심종목 보호**: **동의 (수용)**
+   - **코드 근거**: `StockAdvisorControl.Sync.cs`의 `CheckAndDispatchPriceTouchAlerts()`에서 `item.IsReservedBuyOrderSet`이 켜진 관심종목이 `CanBuy == false`로 하락할 때 예약 취소 경보를 발령한다. 해당 항목을 리스트에서 제거하면 경보 대상 자체가 소멸해 미체결 HTS 예약주문이 방치될 위험이 크다. 따라서 `WatchlistAutoReconcileService.Reconcile()`에서 `!item.IsWatchlist || item.Quantity > 0`, `item.IsLongTermEtf`, `item.IsReservedBuyOrderSet` 3중 보호를 적용하고, 보호된 예약매수 건수는 `ProtectedReservedBuyCount`로 요약 토스트에 함께 노출한다.
+   - **최강 반론 / 기능 위험**: 사용자가 HTS에서 예약주문을 이미 취소했는데 프로그램의 예약매수 체크 해제를 잊은 경우, 매수금지 종목이 계속 남아 리스트가 약간 지저분해질 수 있다. 다만 이는 수동 체크박스 1회 해제 또는 수동 정리로 즉시 해소 가능한 저위험 불편인 반면, 보호 해제 시 실거래 미체결 주문 방치라는 고위험 사고로 이어지므로 보호 기본값이 타당하다.
+
+2. **항목 4 — 경계 핑퐁 방지 완충 장치**: **부분 동의 (당일 제외 쿨다운 채택, 연속 N주기 지연은 반박·미채택)**
+   - **코드 근거**: `StockVerdictHelper.Evaluate()`는 `CanBuy`(종합 6점↑ + 6중 안전벨트)와 `AvoidOrReduce`(종합 3점↓ 또는 치명적 지뢰·스팩/우선주) 사이에 **4~5점 `관망(HoldOrWatch)` 완충 구간**이 이미 존재한다. 즉 6점↔5점 경계 진동은 `매수추천 ↔ 관망`일 뿐 `등록 ↔ 제외` 핑퐁을 일으키지 않는다. 유일한 핑퐁 경로는 당일 급변/공시·수급 재반전으로 `AvoidOrReduce` 제외 직후 다시 `CanBuy`로 복귀하는 엣지 케이스뿐이다.
+   - **적용 설계**: `WatchlistAutoReconcileService`에 `{market}:{normCode}:{marketDate}` 키 기반 **당일 재자동등록 쿨다운(`_removedTodayKeys`)**을 적용해 같은 거래일에 자동 제외된 종목은 당일 재자동등록을 차단하고 다음 거래일부터 다시 허용한다.
+   - **최강 반론 / 기능 위험**: 연속 2~3주기(10~15분) 확인 지연은 "메인만 보면 알아서 정리"라는 사용자 체감과 장중 급락·지뢰 종목 즉각 정리 목적을 해치므로 채택하지 않았다. 반대로 당일 쿨다운만 둘 경우, 장 초반 일시적 저점으로 제외됐다가 오후에 진짜 반등한 종목이 당일 자동 재등록되지 않는 기회비용이 있으나, 사용자는 필요 시 수동 일괄등록/레이더에서 즉시 담을 수 있어 핑퐁 노이즈 차단 편익이 크다.
+
+3. **항목 6 — 성적표 영향(`source` 출처 구분 및 `strategy_version`)**: **부분 동의 (`source` 구분 수용, `strategy_version` 인위적 인상 반박·유지)**
+   - **코드 근거**: 자동 등록이 켜지면 사용자가 수동 선별한 관심종목 외에 주도주 레이더 통과 종목이 자동으로 `PortfolioData.Items`에 편입되어 `RecordBuyRecommendationsSnapshot()` 대상이 된다. 기존 1종목·1거래일·1회 중복 차단(`RecommendationLogService`)은 그대로 유지되지만, 사후 분석 시 "사용자 수동 관심종목" vs "자동 편입 주도주" 모집단 변화를 구분할 수 있어야 한다.
+   - **적용 설계**: `StockHoldingItem.IsAutoAdded` 플래그를 추가하고(자동 등록 시 `true`, 수동 등록 기본값 `false`), `RecommendationLogService.RecordIfBuyTransition` 및 `RecordRejectedIfEligible`에서 `source` 필드를 `"portfolio_auto"` / `"portfolio"`로 분리 기록한다.
+   - **전략 버전 유지 근거 (반박)**: `strategy_version`은 이미 빌드/실행 시점 Git 커밋 해시로 자동 태깅되며, 점수 가중치·판정 기준·손절/목표가 공식은 1바이트도 바뀌지 않았다. 점수 로직이 동일한데 별도 문자열로 버전을 인위 인상하면 `OutcomeTrackingService` / `ScorecardDialog`의 동일 버전 표본(`n ≥ 30`) 집계가 불필요하게 분절된다. 모집단 구분은 `source` 필드(`portfolio` vs `portfolio_auto`)로 분리하는 것이 정석이다.
+   - **최강 반론 / 기능 위험**: 사용자가 자동 등록된 종목을 나중에 실제 매수(`Quantity > 0`)하더라도 `IsAutoAdded`가 `true`로 남으므로, 향후 성적표에서 `source == "portfolio_auto"`가 "최초 유입 출처"를 의미함을 명확히 인지해야 한다.
+
+4. **항목 7 — 불완전 스캔 / 시세 수집 실패 방어**: **동의 (이중 방어 구현)**
+   - **코드 근거**: `WatchlistAutoReconcileService.Reconcile()`에서:
+     - **자동 제외 방어**: 포트폴리오 전체 종목 중 `IsPriceScrapeSuccess == false` 비율이 50% 이상이면 해당 주기 자동 제외를 전면 보류(`SkippedRemoveDueToIncompletePrices = true`). 개별 종목도 `!IsPriceScrapeSuccess || !IsSupplyDataValid || !IsFinanceDataValid || !IsDisclosureDataValid` 중 하나라도 실패면 오삭제 방지를 위해 제외 대상에서 건너뛴다.
+     - **자동 등록 방어**: `leaders`가 비어 있거나 `IsScanned == true` 비율이 50% 미만이면 불완전 스캔으로 간주해 자동 등록을 건너뛴다(`SkippedDueToIncompleteScan = true`).
+   - **최강 반론 / 기능 위험**: 종목 수가 극소수(예: 2종목 중 1종목 타임아웃 = 50%)일 때 정상 종목 1건의 자동 제외가 다음 주기로 1회 미뤄질 수 있으나, 네트워크 장애 시 정상 관심종목 대량 증발을 막는 안전 마진이 훨씬 중요하다.
+
+5. **항목 1, 2, 5 — 옵션 체크박스 · 동일 필터 · 요약 토스트 1건 & 깜빡임 해소**: **동의 (구현 완료)**
+   - `PortfolioData.EnableAutoWatchlistReconcile` (기본값 `false`), `StockAdvisorOptionDialog`에 체크박스 추가 및 JSON 영구 저장.
+   - `StockAdvisorControl.Sync.cs`: `SetupAutoSyncTimers()` / `HandleAutoSyncTickAsync()`에 옵션 반영, `RefreshPricesAsync()` 및 `RunBackgroundPriceCheckAsync()`에서 `RunAutoWatchlistReconcileIfEnabledAsync()` 실행.
+   - `MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false)`의 3분 RAM 캐시를 재사용해 `CheckAndDispatchLeaderRadarAlertsAsync()`와 중복 HTTP 0건 유지. (US 마켓은 레이더 부재로 자동 등록은 안전 스킵하고 US 매수금지 관심종목 정리만 수행.)
+   - 변경 발생(`result.HasChanges`) 시에만 `StockToastNotification.ShowAlert(..., subText: ...)`로 **요약 토스트 1건** 표시(변경 0건이면 무음), 등록 직후 `UpdateBulkManageBlinkFromLeaders(leaders)`를 호출해 일괄관리 버튼 깜빡임 즉시 해소. 수동 일괄등록·수동 정리 버튼/다이얼로그는 100% 유지.
+
+#### 2. 변경 파일 목록
+- `Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs` *(신규)* — 순수 정량 자동 정리 엔진(보호·필터·불완전 스캔 방어·당일 쿨다운)
+- `StockAdvisor.Shared.props` — 신규 서비스 컴파일 등록
+- `Modules\StockAdvisor\Models\StockModels.cs` — `StockHoldingItem.IsAutoAdded`, `PortfolioData.EnableAutoWatchlistReconcile` 추가
+- `Modules\StockAdvisor\Services\RecommendationLogService.cs` — `source` 필드 `"portfolio_auto"` / `"portfolio"` 구분 기록
+- `Modules\StockAdvisor\StockAdvisorOptionDialog.cs` — 자동 정리 옵션 체크박스 UI 추가 및 저장/로드 연동
+- `Modules\StockAdvisor\StockToastNotification.cs` — 요약 토스트용 선택적 `customSubText` 파라미터 추가 (기존 호출 100% 호환)
+- `Modules\StockAdvisor\StockAdvisorControl.Sync.cs` — 시세감지 주기(`RefreshPricesAsync` / `RunBackgroundPriceCheckAsync`) 자동 정리 연동, 요약 토스트 1건, 깜빡임 해소
+- `Tests\StockAdvisorVerificationTests.cs` — Suite 13 (`S13.1~S13.5`) 자동화 검증 추가
+
+#### 3. 빌드 및 테스트 검증 결과
+- **Release Rebuild (`MSBuild /p:Configuration=Release /t:Rebuild`)**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **96 PASSED, 0 FAILED** (신규 Suite 13 5건 모두 통과: `S13.1` 옵션 OFF 무동작, `S13.2` 필터·보유/예약매수/ETF/조회실패 보호, `S13.3` 당일 쿨다운 차단 및 익일 해제, `S13.4` 불완전 스캔·시세실패 건너뜀, `S13.5` `source="portfolio_auto"` vs `"portfolio"` 구분)
+
+---
+
 ### [사용자 기능 요청] 매수추천/매수금지 시세감지 주기 자동 정리 옵션 (2026-12-22)
 - **작성자**: Muse (사용자 승인 전달)
 - **상태**: Antigravity 구현 대기 (`waiting_for_antigravity`)

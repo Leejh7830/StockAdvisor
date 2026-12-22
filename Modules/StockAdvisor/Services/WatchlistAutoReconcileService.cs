@@ -1,0 +1,215 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using GateHelper.StockAdvisor.Models;
+
+namespace GateHelper.StockAdvisor.Services
+{
+    public class WatchlistAutoReconcileResult
+    {
+        public bool SkippedDueToIncompleteScan { get; set; }
+        public bool SkippedRemoveDueToIncompletePrices { get; set; }
+        public List<StockHoldingItem> AddedItems { get; set; } = new List<StockHoldingItem>();
+        public List<StockHoldingItem> RemovedItems { get; set; } = new List<StockHoldingItem>();
+        public int ProtectedReservedBuyCount { get; set; }
+        public int SkippedCooldownCount { get; set; }
+        public bool HasChanges => AddedItems.Count > 0 || RemovedItems.Count > 0;
+    }
+
+    /// <summary>
+    /// 시세 감지 주기마다 미등록 매수추천 주도주를 관심종목에 자동 등록하고,
+    /// 매수금지(AvoidOrReduce) 관심종목을 자동 제외하는 순수 정량 정리 엔진.
+    /// - 보유 종목(Quantity > 0) 및 HTS 예약매수 체크(IsReservedBuyOrderSet) 관심종목은 절대 제외하지 않음
+    /// - 불완전 스캔/시세 실패 시 오작동 방어(해당 주기 건너뜀)
+    /// - 같은 거래일 내 자동 제외된 종목은 당일 재자동등록 쿨다운으로 경계 핑퐁 차단
+    /// </summary>
+    public static class WatchlistAutoReconcileService
+    {
+        private static readonly object _lock = new object();
+        private static readonly HashSet<string> _removedTodayKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public static void ResetCooldownForTesting()
+        {
+            lock (_lock)
+            {
+                _removedTodayKeys.Clear();
+            }
+        }
+
+        private static string NormalizeCode(string code)
+        {
+            string trimmed = (code ?? string.Empty).Trim();
+            string noZero = trimmed.TrimStart('0');
+            return string.IsNullOrEmpty(noZero) ? trimmed : noZero;
+        }
+
+        private static string BuildCooldownKey(MarketRegion market, string stockCode, DateTime marketDate)
+        {
+            string mkt = market == MarketRegion.US ? "US" : "KR";
+            return $"{mkt}:{NormalizeCode(stockCode)}:{marketDate:yyyy-MM-dd}";
+        }
+
+        /// <summary>
+        /// 포트폴리오와 주도주 스캔 결과를 대조해 자동 등록·자동 제외를 1주기 수행합니다.
+        /// (옵션이 꺼져 있거나 null이면 아무 작업도 하지 않음)
+        /// </summary>
+        public static WatchlistAutoReconcileResult Reconcile(
+            PortfolioData portfolio,
+            List<MarketLeaderItem> leaders,
+            MarketRegion market,
+            bool excludeEtf,
+            bool useMaxPrice,
+            decimal maxPriceInput,
+            DateTime? marketDateOverride = null)
+        {
+            var result = new WatchlistAutoReconcileResult();
+            if (portfolio == null || portfolio.Items == null || !portfolio.EnableAutoWatchlistReconcile)
+            {
+                return result;
+            }
+
+            DateTime marketDate = marketDateOverride ?? (market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow);
+
+            // 1. 자동 제외: 매수금지(AvoidOrReduce) 관심종목만 정리
+            //    [불완전 시세 방어] 전체 종목의 절반 이상 시세 수집 실패 시 해당 주기 자동 제외 전면 보류
+            int totalPortfolioCount = portfolio.Items.Count;
+            int priceFailCount = portfolio.Items.Count(x => !x.IsPriceScrapeSuccess);
+            bool isPortfolioPricesIncomplete = totalPortfolioCount > 0 && priceFailCount > 0 && (priceFailCount * 2 >= totalPortfolioCount);
+
+            if (isPortfolioPricesIncomplete)
+            {
+                result.SkippedRemoveDueToIncompletePrices = true;
+            }
+            else
+            {
+                var toRemove = new List<StockHoldingItem>();
+                foreach (var item in portfolio.Items)
+                {
+                    if (item == null) continue;
+                    // 보유 종목(1주 이상)은 절대 자동 제외 금지
+                    if (!item.IsWatchlist || item.Quantity > 0) continue;
+                    // 장기/ETF 적립 모드 보호
+                    if (item.IsLongTermEtf) continue;
+                    // [Muse 보완] HTS 예약매수 체크가 걸린 관심종목은 예약 취소 경보 유실 방지를 위해 보호
+                    if (item.IsReservedBuyOrderSet)
+                    {
+                        if (StockVerdictHelper.Evaluate(item).Type == ActionVerdictType.AvoidOrReduce)
+                        {
+                            result.ProtectedReservedBuyCount++;
+                        }
+                        continue;
+                    }
+                    // 개별 종목 데이터 조회 실패 상태에서는 오삭제 방지를 위해 자동 제외 보류
+                    if (!item.IsPriceScrapeSuccess || !item.IsSupplyDataValid || !item.IsFinanceDataValid || !item.IsDisclosureDataValid)
+                    {
+                        continue;
+                    }
+
+                    var verdict = StockVerdictHelper.Evaluate(item);
+                    if (verdict.Type == ActionVerdictType.AvoidOrReduce)
+                    {
+                        toRemove.Add(item);
+                    }
+                }
+
+                foreach (var rem in toRemove)
+                {
+                    if (portfolio.Items.Remove(rem))
+                    {
+                        result.RemovedItems.Add(rem);
+                        lock (_lock)
+                        {
+                            _removedTodayKeys.Add(BuildCooldownKey(market, rem.StockCode, marketDate));
+                        }
+                    }
+                }
+            }
+
+            // 2. 자동 등록: 수동 일괄 등록(BulkAddRecommendedLeadersAsync)과 100% 동일한 기준·필터 적용
+            //    [불완전 스캔 방어] 스캔 결과가 비었거나 절반 미만만 스캔 완료된 경우 자동 등록 건너뜀
+            if (leaders == null || leaders.Count == 0)
+            {
+                result.SkippedDueToIncompleteScan = true;
+                return result;
+            }
+            int scannedCount = leaders.Count(x => x != null && x.IsScanned);
+            if (scannedCount == 0 || (scannedCount * 2 < leaders.Count))
+            {
+                result.SkippedDueToIncompleteScan = true;
+                return result;
+            }
+
+            var existingCodes = new HashSet<string>(
+                portfolio.Items.Select(x => NormalizeCode(x.StockCode)),
+                StringComparer.OrdinalIgnoreCase);
+
+            IEnumerable<MarketLeaderItem> q = leaders.Where(x => x != null);
+            if (excludeEtf) q = q.Where(x => !x.IsEtf);
+            if (useMaxPrice && maxPriceInput > 0m)
+            {
+                decimal maxLimit = market == MarketRegion.US ? maxPriceInput : (maxPriceInput * 10000m);
+                q = q.Where(x => x.CurrentPrice > 0m && x.CurrentPrice <= maxLimit);
+            }
+
+            var addTargets = q.Where(x =>
+                    x.IsScanned &&
+                    !existingCodes.Contains(NormalizeCode(x.StockCode)) &&
+                    !x.HasCriticalLandmine &&
+                    x.CanBuy &&
+                    x.ChangeRate > StockVerdictHelper.PlungeThresholdPercent &&
+                    (x.Grade == PositionGrade.A || x.Grade == PositionGrade.B))
+                .ToList();
+
+            foreach (var leader in addTargets)
+            {
+                string cdKey = BuildCooldownKey(market, leader.StockCode, marketDate);
+                bool inCooldown;
+                lock (_lock)
+                {
+                    inCooldown = _removedTodayKeys.Contains(cdKey);
+                }
+                if (inCooldown)
+                {
+                    result.SkippedCooldownCount++;
+                    continue;
+                }
+
+                var newItem = new StockHoldingItem
+                {
+                    StockCode = leader.StockCode,
+                    ReutersCode = leader.ReutersCode ?? string.Empty,
+                    StockName = leader.StockName,
+                    Quantity = 0,
+                    BuyPrice = 0m,
+                    CurrentPrice = leader.CurrentPrice,
+                    ChangeRate = leader.ChangeRate,
+                    Rsi = leader.Rsi,
+                    VolumeRatio = leader.VolumeRatio,
+                    SupportPrice = leader.SupportPrice,
+                    TargetStopPrice = leader.TargetStopPrice,
+                    RecommendedBuyPrice = leader.RecommendedBuyPrice,
+                    RecommendedTargetPrice = leader.RecommendedTargetPrice,
+                    ChartScore = leader.ChartScore,
+                    SupplyFinanceScore = leader.SupplyFinanceScore,
+                    RiskScore = leader.RiskScore,
+                    FinalScore = leader.FinalScore,
+                    MajorSupplyBadge = leader.SupplyBadge ?? "수급대기",
+                    LandmineBadge = leader.LandmineBadge ?? "클린안전",
+                    HasCriticalLandmine = leader.HasCriticalLandmine,
+                    IsPriceScrapeSuccess = leader.CurrentPrice > 0m,
+                    IsSupplyDataValid = true,
+                    IsFinanceDataValid = true,
+                    IsDisclosureDataValid = true,
+                    IsAutoAdded = true,
+                    Memo = "[자동등록] 시세감지 주기 매수추천 주도주"
+                };
+
+                portfolio.Items.Add(newItem);
+                existingCodes.Add(NormalizeCode(leader.StockCode));
+                result.AddedItems.Add(newItem);
+            }
+
+            return result;
+        }
+    }
+}

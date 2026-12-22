@@ -1079,6 +1079,200 @@ class StockAdvisorVerificationTests
                         GeminiRiskAdvisorService.FormatEngineLabel("gemini-helium", false) == "Gemini AI (gemini-helium)" &&
                         GeminiRiskAdvisorService.FormatEngineLabel("gemini-3.6-flash-001", true) == "Gemini AI (gemini-3.6-flash-001 · 폴백)",
                         "S12.4 Actual response modelVersion prioritized & fallback flag explicitly labeled");
+
+                    // ============================================================
+                    // [Suite 13] 시세감지 주기 관심종목 자동 정리 (옵션 OFF·보호·쿨다운·불완전 스캔·source 태그)
+                    // ============================================================
+                    WatchlistAutoReconcileService.ResetCooldownForTesting();
+                    try
+                    {
+                        var pfOff = new PortfolioData { EnableAutoWatchlistReconcile = false };
+                        pfOff.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "111111", StockName = "매수금지관심", Quantity = 0,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        var leadersBasic = new List<MarketLeaderItem>
+                        {
+                            new MarketLeaderItem
+                            {
+                                StockCode = "222222", StockName = "우량주도주", CurrentPrice = 50000m, ChangeRate = 1.5m,
+                                IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8, HasCriticalLandmine = false,
+                                IsEtf = false, RecommendedBuyPrice = 49500m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47000m
+                            }
+                        };
+                        var resOff = WatchlistAutoReconcileService.Reconcile(pfOff, leadersBasic, MarketRegion.KR, true, false, 0m);
+                        AssertTrue(
+                            !resOff.HasChanges && pfOff.Items.Count == 1,
+                            "S13.1 Auto-reconcile option OFF performs zero additions and zero removals");
+
+                        // S13.2: Option ON — auto-add eligible leader (IsAutoAdded=true), filter ETF/maxPrice,
+                        // auto-remove AvoidOrReduce watchlist, protect holdings + reserved-buy + ETF + failed-data
+                        var pfOn = new PortfolioData { EnableAutoWatchlistReconcile = true };
+                        pfOn.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "100001", StockName = "제외대상_관심", Quantity = 0,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfOn.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "100002", StockName = "보호_보유종목", Quantity = 5,
+                            CurrentPrice = 9500m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfOn.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "100003", StockName = "보호_예약매수", Quantity = 0,
+                            IsReservedBuyOrderSet = true,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfOn.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "100004", StockName = "보호_조회실패", Quantity = 0,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = false,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfOn.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "100005", StockName = "보호_장기ETF", Quantity = 0,
+                            IsLongTermEtf = true,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        var leadersMixed = new List<MarketLeaderItem>
+                        {
+                            new MarketLeaderItem
+                            {
+                                StockCode = "200001", StockName = "신규우량주", CurrentPrice = 50000m, ChangeRate = 1.2m,
+                                IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8, HasCriticalLandmine = false,
+                                IsEtf = false, RecommendedBuyPrice = 49000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 46500m
+                            },
+                            new MarketLeaderItem
+                            {
+                                StockCode = "200002", StockName = "필터제외_ETF", CurrentPrice = 20000m, ChangeRate = 0.5m,
+                                IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8, HasCriticalLandmine = false,
+                                IsEtf = true
+                            },
+                            new MarketLeaderItem
+                            {
+                                StockCode = "200003", StockName = "필터제외_고가주", CurrentPrice = 150000m, ChangeRate = 0.8m,
+                                IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8, HasCriticalLandmine = false,
+                                IsEtf = false
+                            }
+                        };
+                        var resOn = WatchlistAutoReconcileService.Reconcile(pfOn, leadersMixed, MarketRegion.KR, excludeEtf: true, useMaxPrice: true, maxPriceInput: 10m, marketDateOverride: new DateTime(2026, 12, 22));
+                        var addedItem = pfOn.Items.FirstOrDefault(x => x.StockCode == "200001");
+                        AssertTrue(
+                            resOn.AddedItems.Count == 1 && resOn.AddedItems[0].StockName == "신규우량주" &&
+                            addedItem != null && addedItem.IsAutoAdded && addedItem.Quantity == 0 &&
+                            resOn.RemovedItems.Count == 1 && resOn.RemovedItems[0].StockName == "제외대상_관심" &&
+                            resOn.ProtectedReservedBuyCount == 1 &&
+                            pfOn.Items.Any(x => x.StockCode == "100002") &&
+                            pfOn.Items.Any(x => x.StockCode == "100003") &&
+                            pfOn.Items.Any(x => x.StockCode == "100004") &&
+                            pfOn.Items.Any(x => x.StockCode == "100005") &&
+                            !pfOn.Items.Any(x => x.StockCode == "200002") &&
+                            !pfOn.Items.Any(x => x.StockCode == "200003"),
+                            "S13.2 Auto-add/remove respects filters and strictly protects holdings, reserved-buy, ETF, and failed-data items");
+
+                        // S13.3: Same-day cooldown blocks re-auto-adding a stock removed earlier today, allows next trading day
+                        var sameDayLeaders = new List<MarketLeaderItem>
+                        {
+                            new MarketLeaderItem
+                            {
+                                StockCode = "100001", StockName = "제외대상_관심", CurrentPrice = 11000m, ChangeRate = 1.0m,
+                                IsScanned = true, CanBuy = true, Grade = PositionGrade.B, FinalScore = 7, HasCriticalLandmine = false, IsEtf = false
+                            }
+                        };
+                        var resCooldownSameDay = WatchlistAutoReconcileService.Reconcile(pfOn, sameDayLeaders, MarketRegion.KR, true, false, 0m, marketDateOverride: new DateTime(2026, 12, 22));
+                        var resCooldownNextDay = WatchlistAutoReconcileService.Reconcile(pfOn, sameDayLeaders, MarketRegion.KR, true, false, 0m, marketDateOverride: new DateTime(2026, 12, 23));
+                        AssertTrue(
+                            resCooldownSameDay.AddedItems.Count == 0 && resCooldownSameDay.SkippedCooldownCount == 1 &&
+                            resCooldownNextDay.AddedItems.Count == 1 && resCooldownNextDay.AddedItems[0].StockName == "제외대상_관심",
+                            "S13.3 Same-day removal cooldown blocks ping-pong re-add today and lifts on next trading day");
+
+                        // S13.4: Incomplete scan (<50% scanned leaders) skips auto-add; >=50% portfolio price fail skips auto-remove
+                        var pfBadPrices = new PortfolioData { EnableAutoWatchlistReconcile = true };
+                        pfBadPrices.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "300001", StockName = "실패종목A", Quantity = 0,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = false, HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfBadPrices.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "300002", StockName = "정상종목B", Quantity = 0,
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true,
+                            HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        var partialLeaders = new List<MarketLeaderItem>
+                        {
+                            new MarketLeaderItem { StockCode = "400001", StockName = "스캔완료1", CurrentPrice = 10000m, IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8 },
+                            new MarketLeaderItem { StockCode = "400002", StockName = "미스캔2", CurrentPrice = 10000m, IsScanned = false },
+                            new MarketLeaderItem { StockCode = "400003", StockName = "미스캔3", CurrentPrice = 10000m, IsScanned = false }
+                        };
+                        var resIncomplete = WatchlistAutoReconcileService.Reconcile(pfBadPrices, partialLeaders, MarketRegion.KR, true, false, 0m);
+                        AssertTrue(
+                            !resIncomplete.HasChanges &&
+                            resIncomplete.SkippedRemoveDueToIncompletePrices &&
+                            resIncomplete.SkippedDueToIncompleteScan &&
+                            pfBadPrices.Items.Count == 2,
+                            "S13.4 Incomplete portfolio price sync (>=50% fail) skips auto-remove and incomplete leader scan (<50%) skips auto-add");
+
+                        // S13.5: Auto-added item logs source="portfolio_auto", manual item logs source="portfolio"
+                        string tempRecAuto = Path.Combine(Path.GetTempPath(), "sa_test_rec_auto_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        try
+                        {
+                            RecommendationLogService.LogFilePathOverride = tempRecAuto;
+                            RecommendationLogService.ResetStateForTesting();
+                            var prevTemp = StockVerdictHelper.CurrentMarketTemperature;
+                            StockVerdictHelper.CurrentMarketTemperature = 50.0m;
+
+                            var autoStock = new StockHoldingItem
+                            {
+                                StockCode = "500001", StockName = "자동등록종목", Quantity = 0, IsAutoAdded = true,
+                                CurrentPrice = 50000m, ChangeRate = 1.0m, FinalScore = 8, Rsi = 45m,
+                                RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m,
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var manualStock = new StockHoldingItem
+                            {
+                                StockCode = "500002", StockName = "수동등록종목", Quantity = 0, IsAutoAdded = false,
+                                CurrentPrice = 50000m, ChangeRate = 1.0m, FinalScore = 8, Rsi = 45m,
+                                RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m,
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var vAuto = StockVerdictHelper.Evaluate(autoStock);
+                            var vManual = StockVerdictHelper.Evaluate(manualStock);
+                            RecommendationLogService.RecordIfBuyTransition(autoStock, vAuto, MarketRegion.KR);
+                            RecommendationLogService.RecordIfBuyTransition(manualStock, vManual, MarketRegion.KR);
+                            StockVerdictHelper.CurrentMarketTemperature = prevTemp;
+
+                            var autoLines = File.Exists(tempRecAuto) ? File.ReadAllLines(tempRecAuto) : new string[0];
+                            AssertTrue(
+                                autoLines.Length == 2 &&
+                                JObject.Parse(autoLines[0])["source"]?.ToString() == "portfolio_auto" &&
+                                JObject.Parse(autoLines[1])["source"]?.ToString() == "portfolio",
+                                "S13.5 Auto-added stock records source='portfolio_auto' while manual stock records source='portfolio'");
+                        }
+                        finally
+                        {
+                            if (File.Exists(tempRecAuto)) File.Delete(tempRecAuto);
+                        }
+                    }
+                    finally
+                    {
+                        WatchlistAutoReconcileService.ResetCooldownForTesting();
+                    }
                 }
                 finally
                 {

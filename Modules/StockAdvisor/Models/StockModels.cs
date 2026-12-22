@@ -555,6 +555,11 @@ namespace GateHelper.StockAdvisor.Models
         public bool IsLongTermEtf { get; set; } = false;
 
         /// <summary>
+        /// 시세감지 주기 자동 정리 옵션에 의해 관심종목으로 자동 편입되었는지 여부 (성적표 source="portfolio_auto" 출처 구분용)
+        /// </summary>
+        public bool IsAutoAdded { get; set; } = false;
+
+        /// <summary>
         /// 보유 수량이 0 이하인 경우 관심 종목(매수 대기)으로 자동 판정
         /// </summary>
         [JsonIgnore]
@@ -788,6 +793,9 @@ namespace GateHelper.StockAdvisor.Models
 
         // 백그라운드·텔레그램 알림 시 현재 개장 중인 시장(KR/US)으로 자동 전환 (기본 true)
         public bool EnableAutoMarketSwitchForAlerts { get; set; } = true;
+
+        // 시세감지 주기마다 미등록 매수추천 주도주 자동 등록 + 매수금지 관심종목 자동 제외 (기본 false — 수동 방식 유지)
+        public bool EnableAutoWatchlistReconcile { get; set; } = false;
 
         // 계좌 보유 현금 (예수금, 원 단위 - 현금 vs 주식 비중 차트 분석용)
         public decimal DepositCash { get; set; } = 0m;

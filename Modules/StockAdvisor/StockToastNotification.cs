@@ -50,7 +50,8 @@ namespace GateHelper.StockAdvisor
             decimal changeRate,
             ToastAlertType alertType,
             Action onClickAction = null,
-            string customMessage = null)
+            string customMessage = null,
+            string customSubText = null)
         {
             _alertType = alertType;
             _onClickAction = onClickAction;
@@ -127,15 +128,18 @@ namespace GateHelper.StockAdvisor
             };
             lblTitle.Click += (s, e) => HandleClick();
 
-            // 2. 서브 안내: 현재가 및 클릭 차트 이동 가이드
+            // 2. 서브 안내: 현재가 및 클릭 차트 이동 가이드 (요약 알림 시 customSubText 우선 표시)
             var lblBody = new Label
             {
-                Text = $"현재가: {MarketFormatHelper.FormatPrice(currentPrice, itemMarket)} ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
+                Text = !string.IsNullOrEmpty(customSubText)
+                    ? customSubText
+                    : $"현재가: {MarketFormatHelper.FormatPrice(currentPrice, itemMarket)} ({changeRate:+0.00;-0.00}%) · 클릭 시 차트 이동",
                 Font = BodyFont,
                 ForeColor = Color.FromArgb(170, 190, 215),
                 Location = new Point(14, 42),
                 Size = new Size(305, 20),
                 BackColor = Color.Transparent,
+                AutoEllipsis = true,
                 UseMnemonic = false
             };
             lblBody.Click += (s, e) => HandleClick();
@@ -313,11 +317,12 @@ namespace GateHelper.StockAdvisor
             decimal changeRate,
             ToastAlertType alertType,
             Action onClickAction = null,
-            string message = null)
+            string message = null,
+            string subText = null)
         {
             try
             {
-                var toast = new StockToastNotification(stockName, stockCode, currentPrice, triggerPrice, changeRate, alertType, onClickAction, message);
+                var toast = new StockToastNotification(stockName, stockCode, currentPrice, triggerPrice, changeRate, alertType, onClickAction, message, subText);
                 toast.Show();
 
                 string defaultMsg;

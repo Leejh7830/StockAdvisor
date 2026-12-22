@@ -62,6 +62,7 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 await RefreshMarketThermometerAsync();
                 RecordBuyRecommendationsSnapshot();
+                await RunAutoWatchlistReconcileIfEnabledAsync();
                 _ = OutcomeTrackingService.TryEvaluatePendingOutcomesThrottledAsync();
                 CheckAndDispatchPriceTouchAlerts();
                 _ = CheckAndDispatchLeaderRadarAlertsAsync();
@@ -557,7 +558,11 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
-                bool needTimer = (_portfolio != null) && (_portfolio.AutoPriceSyncEnabled || _portfolio.EnablePriceTouchAlert || _portfolio.EnableLeaderRadarAutoAlert);
+                bool needTimer = (_portfolio != null) && (
+                    _portfolio.AutoPriceSyncEnabled ||
+                    _portfolio.EnablePriceTouchAlert ||
+                    _portfolio.EnableLeaderRadarAutoAlert ||
+                    _portfolio.EnableAutoWatchlistReconcile);
                 if (needTimer)
                 {
                     if (_autoSyncTimer == null)
@@ -582,13 +587,13 @@ namespace GateHelper.StockAdvisor
         private async Task HandleAutoSyncTickAsync()
         {
             if (_portfolio == null) return;
-            if (_portfolio.Items.Count == 0 && !_portfolio.EnableLeaderRadarAutoAlert) return;
+            if (_portfolio.Items.Count == 0 && !_portfolio.EnableLeaderRadarAutoAlert && !_portfolio.EnableAutoWatchlistReconcile) return;
             if (_isAiDiagnosing || _isRefreshingPrice) return;
 
             Form parentForm = this.FindForm();
             bool isMinimizedOrHidden = (parentForm == null || !parentForm.Visible || parentForm.WindowState == FormWindowState.Minimized);
             bool isControlVisible = this.Visible && !isMinimizedOrHidden;
-            bool anyAlertEnabled = _portfolio.EnablePriceTouchAlert || _portfolio.EnableLeaderRadarAutoAlert;
+            bool anyAlertEnabled = _portfolio.EnablePriceTouchAlert || _portfolio.EnableLeaderRadarAutoAlert || _portfolio.EnableAutoWatchlistReconcile;
 
             // 창이 비활성 상태이고 백그라운드 가격 도달/레이더 감시도 꺼져 있다면 즉시 패스
             if (!isControlVisible && (!isMinimizedOrHidden || !anyAlertEnabled))
@@ -665,6 +670,7 @@ namespace GateHelper.StockAdvisor
                 await RefreshMarketThermometerAsync();
                 await RefreshPricesInternalAsync();
                 RecordBuyRecommendationsSnapshot();
+                await RunAutoWatchlistReconcileIfEnabledAsync();
                 CheckAndDispatchPriceTouchAlerts();
                 await CheckAndDispatchLeaderRadarAlertsAsync();
                 SavePortfolio();
@@ -1081,6 +1087,96 @@ namespace GateHelper.StockAdvisor
                         }
                     }
                 }
+            }
+        }
+
+        /// <summary>
+        /// [옵션] 시세감지 주기마다 매수추천 주도주 자동 관심등록 · 매수금지(AvoidOrReduce) 관심종목 자동 제외.
+        /// 보유종목·장기ETF·예약매수 설정 종목·조회 실패 종목은 절대 제외하지 않으며, 변경이 있을 때만 요약 토스트 1건을 발송한다.
+        /// </summary>
+        private async Task RunAutoWatchlistReconcileIfEnabledAsync()
+        {
+            if (_portfolio == null || !_portfolio.EnableAutoWatchlistReconcile) return;
+
+            try
+            {
+                List<MarketLeaderItem> leaders = null;
+                if (_activeMarket == MarketRegion.KR)
+                {
+                    // 3분 RAM 캐시 재사용 (CheckAndDispatchLeaderRadarAlertsAsync와 중복 HTTP 0건)
+                    leaders = await MarketLeaderRadarService.ScanMarketLeadersAsync(forceRefresh: false).ConfigureAwait(false);
+                }
+
+                bool excludeEtf = MarketLeaderRadarDialog.SavedExcludeEtf;
+                bool useMaxPrice = MarketLeaderRadarDialog.SavedUseMaxPrice;
+                decimal maxPriceMan = 0m;
+                if (useMaxPrice)
+                {
+                    decimal.TryParse(MarketLeaderRadarDialog.SavedMaxPriceManText, out maxPriceMan);
+                }
+
+                var result = WatchlistAutoReconcileService.Reconcile(
+                    _portfolio,
+                    leaders,
+                    _activeMarket,
+                    excludeEtf,
+                    useMaxPrice,
+                    maxPriceMan);
+
+                if (result.HasChanges)
+                {
+                    SavePortfolio();
+                    // 신규 자동 등록된 매수추천 종목은 source="portfolio_auto"로 성적표에 기록
+                    RecordBuyRecommendationsSnapshot();
+
+                    string headline = $"🔄 시세감지 자동 정리 (+{result.AddedItems.Count} / -{result.RemovedItems.Count})";
+                    var parts = new List<string>();
+                    if (result.AddedItems.Count > 0)
+                    {
+                        parts.Add($"등록: {string.Join(", ", result.AddedItems.Take(3).Select(x => x.StockName))}{(result.AddedItems.Count > 3 ? $" 외 {result.AddedItems.Count - 3}" : "")}");
+                    }
+                    if (result.RemovedItems.Count > 0)
+                    {
+                        parts.Add($"제외: {string.Join(", ", result.RemovedItems.Take(3).Select(x => x.StockName))}{(result.RemovedItems.Count > 3 ? $" 외 {result.RemovedItems.Count - 3}" : "")}");
+                    }
+                    if (result.ProtectedReservedBuyCount > 0)
+                    {
+                        parts.Add($"예약매수 {result.ProtectedReservedBuyCount}건 보호");
+                    }
+                    string subText = string.Join(" | ", parts);
+
+                    if (this.IsHandleCreated && !this.IsDisposed)
+                    {
+                        var leadersSnapshot = leaders;
+                        this.BeginInvoke(new Action(() =>
+                        {
+                            UpdateUi();
+                            if (leadersSnapshot != null && leadersSnapshot.Count > 0)
+                            {
+                                UpdateBulkManageBlinkFromLeaders(leadersSnapshot);
+                            }
+                            StockToastNotification.ShowAlert(
+                                "관심종목 자동정리",
+                                string.Empty,
+                                0m,
+                                0m,
+                                0m,
+                                ToastAlertType.TargetChanged,
+                                onClickAction: () => BringHostWindowToFront(),
+                                message: headline,
+                                subText: subText);
+                        }));
+                    }
+                }
+                else if (leaders != null && leaders.Count > 0 && this.IsHandleCreated && !this.IsDisposed)
+                {
+                    var leadersSnapshot = leaders;
+                    this.BeginInvoke(new Action(() => UpdateBulkManageBlinkFromLeaders(leadersSnapshot)));
+                }
+            }
+            catch (Exception ex)
+            {
+                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.RunAutoWatchlistReconcileIfEnabledAsync");
             }
         }
 
