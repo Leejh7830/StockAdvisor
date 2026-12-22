@@ -514,6 +514,16 @@ namespace GateHelper.StockAdvisor.Models
         public decimal DownsideRiskPercent { get; set; } = 0m;
 
         /// <summary>
+        /// 14일 평균진폭률 ATR% (관측 로깅 전용 — 점수/판정 로직 미반영)
+        /// </summary>
+        public decimal AtrPercent { get; set; } = 0m;
+
+        /// <summary>
+        /// 최근 20거래일 수익률 (%) (관측 로깅 전용 — 벤치마크 대비 상대강도 RS% 산출용)
+        /// </summary>
+        public decimal Return20DayPercent { get; set; } = 0m;
+
+        /// <summary>
         /// 타이밍 상태 뱃지 (🔴 과열(매수금지), 🟢 골든 눌림목, 🟡 눌림목 대기, 🔵 과매도반등, ⚪ 관망유지, ❌ 보유불필요)
         /// </summary>
         public string TimingBadge { get; set; } = "관망유지";

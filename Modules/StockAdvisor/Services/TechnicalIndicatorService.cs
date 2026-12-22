@@ -41,6 +41,8 @@ namespace GateHelper.StockAdvisor.Services
             public decimal SupportPrice { get; set; } = 0m;
             public decimal ResistancePrice { get; set; } = 0m;
             public decimal DownsideRiskPercent { get; set; } = 0m;
+            public decimal AtrPercent { get; set; } = 0m;
+            public decimal Return20DayPercent { get; set; } = 0m;
             public int ChartScore { get; set; } = 5;
             public int RiskScore { get; set; } = 5;
             public string TimingBadge { get; set; } = "관망유지";
@@ -254,6 +256,41 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         decimal rs = avgGain / avgLoss;
                         result.Rsi = Math.Round(100m - (100m / (1m + rs)), 1);
+                    }
+                }
+
+                // 4-2. 14일 ATR% 및 20일 수익률 계산 (관측 로깅 전용 — 점수/손절 공식 변경 없음, 추가 HTTP 0건)
+                if (sortedAsc.Count >= 2 && currentPrice > 0m)
+                {
+                    int atrPeriod = Math.Min(14, sortedAsc.Count - 1);
+                    int atrStart = sortedAsc.Count - atrPeriod;
+                    decimal trSum = 0m;
+                    int trCount = 0;
+                    for (int i = atrStart; i < sortedAsc.Count; i++)
+                    {
+                        var cur = sortedAsc[i];
+                        decimal prevClose = sortedAsc[i - 1].Close;
+                        decimal hl = cur.High > 0m && cur.Low > 0m ? Math.Abs(cur.High - cur.Low) : 0m;
+                        decimal hc = cur.High > 0m && prevClose > 0m ? Math.Abs(cur.High - prevClose) : 0m;
+                        decimal lc = cur.Low > 0m && prevClose > 0m ? Math.Abs(cur.Low - prevClose) : 0m;
+                        decimal tr = Math.Max(hl, Math.Max(hc, lc));
+                        if (tr > 0m)
+                        {
+                            trSum += tr;
+                            trCount++;
+                        }
+                    }
+                    if (trCount > 0)
+                    {
+                        decimal atr14 = trSum / trCount;
+                        result.AtrPercent = Math.Round((atr14 / currentPrice) * 100m, 2);
+                    }
+
+                    int lookbackIdx = Math.Min(19, candles.Count - 1);
+                    decimal baseClose = candles[lookbackIdx].Close;
+                    if (baseClose > 0m && candles[0].Close > 0m)
+                    {
+                        result.Return20DayPercent = Math.Round((candles[0].Close - baseClose) / baseClose * 100m, 2);
                     }
                 }
 

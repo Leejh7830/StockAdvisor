@@ -21,6 +21,8 @@ namespace GateHelper.StockAdvisor
         private bool _enableMarketNews = true;
         private bool _enableEarningsRadar = false;
         private bool _enableMoneyFlowLeader = false;
+        private bool _enableKrAlerts = true;
+        private bool _enableUsAlerts = true;
         private static readonly string SaveFilePathKr = Path.Combine(Util.MetaFolder, "stock_portfolio.dat");
         private static readonly string SaveFilePathUs = Path.Combine(Util.MetaFolder, "stock_portfolio_us.dat");
         private string CurrentSaveFilePath => _activeMarket == MarketRegion.US ? SaveFilePathUs : SaveFilePathKr;
@@ -152,6 +154,8 @@ namespace GateHelper.StockAdvisor
             _enableMarketNews = initOpts.EnableMarketNews;
             _enableEarningsRadar = initOpts.EnableEarningsRadar;
             _enableMoneyFlowLeader = initOpts.EnableMoneyFlowLeader;
+            _enableKrAlerts = initOpts.EnableKrAlerts;
+            _enableUsAlerts = initOpts.EnableUsAlerts;
             LoadPortfolio();
             LoadAlertHistory();
             UpdateAuxiliaryFeatureToggleStyles();
@@ -807,6 +811,9 @@ namespace GateHelper.StockAdvisor
             {
                 if (dlg.ShowDialog(this) == DialogResult.OK && dlg.OptionsChanged)
                 {
+                    var refreshedOpts = Util_Option.LoadUserOptions();
+                    _enableKrAlerts = refreshedOpts.EnableKrAlerts;
+                    _enableUsAlerts = refreshedOpts.EnableUsAlerts;
                     SavePortfolio();
                     SetupAutoSyncTimers();
                     UpdateUi();
@@ -937,7 +944,7 @@ namespace GateHelper.StockAdvisor
                 }
             }
             SaveAlertHistory();
-            if (_portfolio != null && _portfolio.EnableMobilePushAlert)
+            if (_portfolio != null && _portfolio.EnableMobilePushAlert && IsMarketAlertAllowed())
             {
                 _ = MobilePushAlertService.DispatchStockAlertAsync(_portfolio, item);
             }
@@ -1784,6 +1791,8 @@ namespace GateHelper.StockAdvisor
                         newItem.SupportPrice = ind.SupportPrice;
                         newItem.ResistancePrice = ind.ResistancePrice;
                         newItem.DownsideRiskPercent = ind.DownsideRiskPercent;
+                        newItem.AtrPercent = ind.AtrPercent;
+                        newItem.Return20DayPercent = ind.Return20DayPercent;
                         newItem.ChartScore = ind.ChartScore;
                         newItem.RiskScore = ind.RiskScore;
                         newItem.TimingBadge = ind.TimingBadge;

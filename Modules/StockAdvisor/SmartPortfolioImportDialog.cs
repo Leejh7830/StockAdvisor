@@ -475,11 +475,16 @@ namespace GateHelper.StockAdvisor
             return string.Empty;
         }
 
-        private static int ParseInt(string raw)
+        public static int ParseInt(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return 0;
-            string clean = Regex.Replace(raw, @"[^\d-]", "");
-            int.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out int v);
+            string clean = Regex.Replace(raw, @"[^\d.-]", "");
+            if (decimal.TryParse(clean, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal decVal))
+            {
+                return decVal > 0m ? (int)Math.Floor(decVal) : 0;
+            }
+            string digitsOnly = Regex.Replace(raw, @"[^\d-]", "");
+            int.TryParse(digitsOnly, NumberStyles.Any, CultureInfo.InvariantCulture, out int v);
             return Math.Max(0, v);
         }
 

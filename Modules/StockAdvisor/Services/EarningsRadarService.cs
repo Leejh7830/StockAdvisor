@@ -115,11 +115,11 @@ namespace GateHelper.StockAdvisor.Services
         /// <summary>
         /// 미국 주요 종목의 실적 발표일이 D-withinDays(기본 3일) 이내인지 즉시 판별 (0ms, HTTP 0건, 연말/연초 자동 보정)
         /// </summary>
-        public static EarningsScheduleItem GetUpcomingUsEarnings(string stockCode, int withinDays = 3)
+        public static EarningsScheduleItem GetUpcomingUsEarnings(string stockCode, int withinDays = 3, DateTime? referenceDate = null)
         {
             if (string.IsNullOrWhiteSpace(stockCode)) return null;
             string clean = stockCode.Trim().ToUpperInvariant().Split('.')[0];
-            DateTime today = DateTime.Today;
+            DateTime today = referenceDate.HasValue ? referenceDate.Value.Date : StockVerdictHelper.UsNow.Date;
 
             foreach (var p in UsBellwetherPresets)
             {

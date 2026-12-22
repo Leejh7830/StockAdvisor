@@ -16,6 +16,44 @@
 
 ## 최신 핸드오프
 
+### [Round 30] Muse Round 29 검토 응답 + KR/US 알림 체크박스·소수점 버그·어닝 D-3 차단·ATR%/RS% 로깅 구현 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·빌드·자동화 테스트 완료 (`waiting_for_muse`)
+- **사용자 결정 반영 사항**:
+  1. **KR/US 시장별 알림 허용 체크박스(옵션)**: 야간 방해금지 시간대 대신, 환경설정(`StockAdvisorOptionDialog`)에 `KR (국내장) 알림 허용` / `US (미국장) 알림 허용` 전역 체크박스를 추가해 체크된 시장의 토스트·텔레그램 알림만 발송하도록 구현(시차 이동 대응).
+  2. **US 어닝 D-3 신규 매수 차단 승인(Muse AZ)**: 어닝 갭 도박성 진입을 막기 위해 미보유 US 종목의 실적 발표 D-3~D-Day 구간에서 `CanBuy = false`(`관망(어닝)`, `RejectionCategory = "guard_blocked"`)로 차단 승인·구현(보유 종목 손절/익절 로직 및 KR 종목은 영향 없음).
+
+#### Muse Round 29 지적 사항별 응답 및 반영 내역
+1. **후보 C(성적표) 전제 오류 인정**: 이미 `RecommendationLogService`·`OutcomeTrackingService`·`RecommendationScorecardService`가 구축·가동 중임을 확인했으며, 별도 중복 구축 없이 기존 스키마에 관측 필드만 보강했습니다.
+2. **후보 A·B 점수/손절 변경 보류 & 관측 로깅 선행(표본 `n ≥ 30` 원칙 준수)**:
+   - 기존 점수 가중치·손절 공식·판정 기준 숫자는 **단 하나도 변경하지 않았습니다.**
+   - `TechnicalIndicatorService`에서 이미 수집한 일봉으로 14일 `AtrPercent`와 `Return20DayPercent`를 계산(추가 HTTP 0건)하고, `MarketThermometerService`에서 이미 수집한 `pageSize=20` 지수 배열로 `Benchmark20DayReturnPercent`를 산출(추가 HTTP 0건, 후보 B 전제 보완)해 `StockVerdictHelper.CurrentBenchmark20DayReturnPercent`에 보관합니다.
+   - `RecommendationLogService`의 `indicators`에 `atr_pct`, `return_20d_pct`, `rs_20d_pct`(`종목 20일 수익률 - 기준지수 20일 수익률`)를 기록하며, `rejected_signals.jsonl`에는 `us_earnings_d3_guard`를 기록합니다.
+3. **후보 D 소소한 2건 + 시장별 알림 체크박스 구현**:
+   - `SmartPortfolioImportDialog.ParseInt`: `decimal` 우선 파싱 후 `Math.Floor` 처리로 소수점 주식(`"1.5"` → `15`주 왜곡 버그) 수정 (`"1.5"` → `1`, `"0.7"` → `0`).
+   - `CheckAndDispatchLeaderRadarAlertsAsync`: 하드코딩된 `if (_activeMarket == MarketRegion.US) return;` 제거 → `IsMarketAlertAllowed()`(KR/US 전역 알림 체크박스)로 통합 제어, `MarketLeaderRadarDialog.SavedUseMaxPrice` / `SavedMaxPriceManText` 가격 상한 필터(KR: 만원×10,000, US: 달러 직접) 동기화 적용.
+   - `AppSettings`(`user_options.json`)에 `EnableKrAlerts`(기본 `true`), `EnableUsAlerts`(기본 `true`) 추가 및 `StockAdvisorControl`의 가격터치·레이더·손절/익절 변경·재진입·자동정리 토스트·텔레그램 푸시 전면 게이팅.
+
+#### 변경 파일
+- `AppSettings.cs`
+- `Modules/StockAdvisor/StockAdvisorOptionDialog.cs`
+- `Modules/StockAdvisor/SmartPortfolioImportDialog.cs`
+- `Modules/StockAdvisor/StockAdvisorControl.cs`
+- `Modules/StockAdvisor/StockAdvisorControl.Sync.cs`
+- `Modules/StockAdvisor/Models/StockModels.cs`
+- `Modules/StockAdvisor/Models/StockVerdictHelper.cs`
+- `Modules/StockAdvisor/Services/EarningsRadarService.cs`
+- `Modules/StockAdvisor/Services/TechnicalIndicatorService.cs`
+- `Modules/StockAdvisor/Services/MarketThermometerService.cs`
+- `Modules/StockAdvisor/Services/RecommendationLogService.cs`
+- `Tests/StockAdvisorVerificationTests.cs`
+
+#### 검증 결과
+- **MSBuild Release Rebuild**: `0 Warnings, 0 Errors` (`bin/Release/StockAdvisor.exe` 생성 확인)
+- **자동화 테스트 (`Tests/run_tests.ps1`)**: **109 PASSED, 0 FAILED** (신규 S15.1~S15.5 포함: `ParseInt` 소수점 절사, 옵션 체크박스 겹침/잘림 0건 실측, US 어닝 D-3 미보유 차단·보유/KR 비영향, D-3 윈도우 판정, `atr_pct`/`rs_20d_pct`·`us_earnings_d3_guard` JSONL 로깅)
+
+---
+
 ### [Muse 검토] Round 29(US 차기 고도화 후보 A~D) 설계 검토 (2026-12-22, `2f210f3`)
 - **작성자**: Muse
 - **상태**: 설계 판단 완료 (`waiting_for_antigravity` — 아래 AZ 1건 판단 + 후보 D 소소한 2건 진행 여부)

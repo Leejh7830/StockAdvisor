@@ -84,6 +84,7 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static decimal CurrentBenchmarkPrice { get; set; } = 0m;
         public static string CurrentBenchmarkSymbol { get; set; } = "KOSPI";
+        public static decimal CurrentBenchmark20DayReturnPercent { get; set; } = 0m;
 
         /// <summary>
         /// 시장 체온 조회 결과를 반영합니다. 실패 시 이전 정상값을 유지하지 않고 보수(매수 보류) 상태로 전환합니다.
@@ -91,7 +92,7 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static void ApplyMarketTemperatureResult(bool isSuccess, decimal temperature)
         {
-            ApplyMarketTemperatureResult(isSuccess, temperature, null, 0m, null);
+            ApplyMarketTemperatureResult(isSuccess, temperature, null, 0m, null, 0m);
         }
 
         public static void ApplyMarketTemperatureResult(
@@ -99,7 +100,8 @@ namespace GateHelper.StockAdvisor.Models
             decimal temperature,
             DateTime? updatedAtUtc,
             decimal benchmarkPrice = 0m,
-            string benchmarkSymbol = null)
+            string benchmarkSymbol = null,
+            decimal benchmark20DayReturnPercent = 0m)
         {
             if (isSuccess && temperature > 0m)
             {
@@ -119,6 +121,7 @@ namespace GateHelper.StockAdvisor.Models
                 if (benchmarkPrice > 0m)
                 {
                     CurrentBenchmarkPrice = benchmarkPrice;
+                    CurrentBenchmark20DayReturnPercent = benchmark20DayReturnPercent;
                     if (!string.IsNullOrWhiteSpace(benchmarkSymbol))
                     {
                         CurrentBenchmarkSymbol = benchmarkSymbol;
@@ -624,6 +627,42 @@ namespace GateHelper.StockAdvisor.Models
                     info.ListBadgeColor = Color.FromArgb(245, 180, 90);
                     info.CanBuy = false;
                     return info;
+                }
+
+                // [미국장 실적발표(어닝) D-3 신규 매수 차단 안전벨트 — 0ms, HTTP 0건]
+                // 미보유 US 종목이 실적 발표 D-3~D-Day 구간이면 어닝 갭(±10~15%) 도박성 진입을 막기 위해 신규 매수 보류(보유 종목 손절/익절 유지)
+                if (!isHeld && market == MarketRegion.US)
+                {
+                    int? upcomingDays = null;
+                    if (item.EarningsDaysRemaining.HasValue && item.EarningsDaysRemaining.Value >= 0 && item.EarningsDaysRemaining.Value <= 3)
+                    {
+                        upcomingDays = item.EarningsDaysRemaining.Value;
+                    }
+                    else
+                    {
+                        var upcomingUs = GateHelper.StockAdvisor.Services.EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3);
+                        if (upcomingUs != null)
+                        {
+                            int d = (upcomingUs.EarningsDate.Date - UsNow.Date).Days;
+                            if (d >= 0 && d <= 3) upcomingDays = d;
+                        }
+                    }
+
+                    if (upcomingDays.HasValue)
+                    {
+                        string dLabel = upcomingDays.Value == 0 ? "D-Day" : $"D-{upcomingDays.Value}";
+                        info.Type = ActionVerdictType.HoldOrWatch;
+                        info.BadgeText = "관망(어닝)";
+                        info.TitleText = $"[ 미국장 실적 발표 {dLabel} 임박 : 신규 매수 보류 (어닝 안전벨트) ]";
+                        info.GuideText = $"개별 점수({item.FinalScore}점)는 양호하나 미국장 실적 발표({dLabel})가 임박해 어닝 갭 변동성(±10%+) 위험이 큽니다. 실적 발표 확인 후 진입을 검토하세요.";
+                        info.BuyPriceText = $"• 매수가: [어닝 발표 {dLabel} 보류] (실적 확인 후 기준선: {buy1Str})";
+                        info.BackColor = Color.FromArgb(40, 28, 22);
+                        info.ForeColor = Color.FromArgb(255, 195, 110);
+                        info.BorderColor = Color.FromArgb(180, 110, 45);
+                        info.ListBadgeColor = Color.FromArgb(245, 180, 90);
+                        info.CanBuy = false;
+                        return info;
+                    }
                 }
 
                 // [메이저 매도(외인·기관 동시 투매) 차단 인터락]

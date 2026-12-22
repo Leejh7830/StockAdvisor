@@ -39,6 +39,10 @@ namespace GateHelper
         // 자금흐름·섹터/테마 대장주 기능 활성화 여부 (KR/US 공통 영구 설정, 기본 OFF)
         public bool EnableMoneyFlowLeader { get; set; }
 
+        // 시장별 알림(토스트 + 텔레그램) 허용 여부 (KR/US 공통 영구 설정, 기본 ON)
+        public bool EnableKrAlerts { get; set; }
+        public bool EnableUsAlerts { get; set; }
+
         public AppSettings() // 옵션 변수들
         {
             RemoveDuplicates = true;
@@ -61,6 +65,8 @@ namespace GateHelper
             EnableMarketNews = true;
             EnableEarningsRadar = false;
             EnableMoneyFlowLeader = false;
+            EnableKrAlerts = true;
+            EnableUsAlerts = true;
         }
     }
 }

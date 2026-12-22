@@ -16,6 +16,8 @@ namespace GateHelper.StockAdvisor
         private CheckBox _chkEnableLeaderRadarAlert;
         private CheckBox _chkAutoMarketSwitch;
         private CheckBox _chkAutoWatchlistReconcile;
+        private CheckBox _chkEnableKrAlerts;
+        private CheckBox _chkEnableUsAlerts;
         private CheckBox _chkEnableMobilePush;
         private TextBox _txtTelegramToken;
         private TextBox _txtTelegramChatId;
@@ -163,6 +165,26 @@ namespace GateHelper.StockAdvisor
                 Cursor = Cursors.Hand
             };
 
+            // (3-4) 시장별 알림(토스트 + 텔레그램) 허용 체크박스 (KR/US 공통 영구 설정)
+            _chkEnableKrAlerts = new CheckBox
+            {
+                Text = "KR (국내장) 알림 허용 (토스트·텔레그램)",
+                Location = new Point(16, 220),
+                Size = new Size(272, 24),
+                Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(120, 235, 175),
+                Cursor = Cursors.Hand
+            };
+            _chkEnableUsAlerts = new CheckBox
+            {
+                Text = "US (미국장) 알림 허용 (토스트·텔레그램)",
+                Location = new Point(296, 220),
+                Size = new Size(276, 24),
+                Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),
+                ForeColor = Color.FromArgb(125, 200, 255),
+                Cursor = Cursors.Hand
+            };
+
             // (4) 토큰 안심 가이드 박스
             var lblTokenTip = new Label
             {
@@ -171,7 +193,7 @@ namespace GateHelper.StockAdvisor
                        "• AI 종합진단은 사용자가 상단 [AI 참모 진단] 버튼을 직접 클릭하거나 종목을 더블클릭할 때만\n" +
                        "  실행됩니다. (자동 주기 호출 없음 · 마지막 종합진단은 [부가 도구]에서 언제든 다시 볼 수 있습니다.)\n" +
                        "• 창이 최소화되거나 다른 탭으로 전환 시 그래픽 연산은 중지되고 초절전 감시만 작동합니다.",
-                Location = new Point(16, 224),
+                Location = new Point(16, 250),
                 Size = new Size(556, 86),
                 BackColor = Color.FromArgb(24, 30, 44),
                 ForeColor = Color.FromArgb(160, 205, 240),
@@ -181,6 +203,8 @@ namespace GateHelper.StockAdvisor
             };
 
             grpSync.Controls.Add(lblTokenTip);
+            grpSync.Controls.Add(_chkEnableUsAlerts);
+            grpSync.Controls.Add(_chkEnableKrAlerts);
             grpSync.Controls.Add(_chkAutoWatchlistReconcile);
             grpSync.Controls.Add(_chkAutoMarketSwitch);
             grpSync.Controls.Add(_chkEnableLeaderRadarAlert);
@@ -419,6 +443,10 @@ namespace GateHelper.StockAdvisor
             _chkAutoMarketSwitch.Checked = _portfolio.EnableAutoMarketSwitchForAlerts;
             _chkAutoWatchlistReconcile.Checked = _portfolio.EnableAutoWatchlistReconcile;
 
+            var appOpts = Util_Option.LoadUserOptions();
+            _chkEnableKrAlerts.Checked = appOpts.EnableKrAlerts;
+            _chkEnableUsAlerts.Checked = appOpts.EnableUsAlerts;
+
             _chkEnableMobilePush.Checked = _portfolio.EnableMobilePushAlert;
             _txtTelegramToken.Text = _portfolio.TelegramBotToken ?? string.Empty;
             _txtTelegramChatId.Text = _portfolio.TelegramChatId ?? string.Empty;
@@ -460,6 +488,15 @@ namespace GateHelper.StockAdvisor
             _portfolio.EnableLeaderRadarAutoAlert = _chkEnableLeaderRadarAlert.Checked;
             _portfolio.EnableAutoMarketSwitchForAlerts = _chkAutoMarketSwitch.Checked;
             _portfolio.EnableAutoWatchlistReconcile = _chkAutoWatchlistReconcile.Checked;
+
+            try
+            {
+                var appOpts = Util_Option.LoadUserOptions();
+                appOpts.EnableKrAlerts = _chkEnableKrAlerts.Checked;
+                appOpts.EnableUsAlerts = _chkEnableUsAlerts.Checked;
+                Util_Option.SaveUserOptions(appOpts);
+            }
+            catch { }
 
             _portfolio.EnableMobilePushAlert = _chkEnableMobilePush.Checked;
             _portfolio.TelegramBotToken = _txtTelegramToken.Text.Trim();

@@ -195,7 +195,7 @@ namespace GateHelper.StockAdvisor
                                         decimal chgTarget = newTarget;
                                         decimal prevT = item.LastDiagnosedTargetPrice;
                                         StockHoldingItem alertItm = item;
-                                        if (IsRegularMarketHours() && this.IsHandleCreated && !this.IsDisposed)
+                                        if (IsRegularMarketHours() && IsMarketAlertAllowed() && this.IsHandleCreated && !this.IsDisposed)
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
@@ -228,7 +228,7 @@ namespace GateHelper.StockAdvisor
                                         decimal chgStop = newStop;
                                         decimal prevS = item.LastDiagnosedStopPrice;
                                         StockHoldingItem alertItm = item;
-                                        if (IsRegularMarketHours() && this.IsHandleCreated && !this.IsDisposed)
+                                        if (IsRegularMarketHours() && IsMarketAlertAllowed() && this.IsHandleCreated && !this.IsDisposed)
                                         {
                                             this.BeginInvoke(new Action(() =>
                                             {
@@ -259,6 +259,8 @@ namespace GateHelper.StockAdvisor
                                 item.SupportPrice = ind.SupportPrice;
                                 item.ResistancePrice = ind.ResistancePrice;
                                 item.DownsideRiskPercent = ind.DownsideRiskPercent;
+                                item.AtrPercent = ind.AtrPercent;
+                                item.Return20DayPercent = ind.Return20DayPercent;
                                 item.ChartScore = ind.ChartScore;
                                 item.RiskScore = ind.RiskScore;
                                 item.TimingBadge = ind.TimingBadge;
@@ -705,7 +707,8 @@ namespace GateHelper.StockAdvisor
                     res != null ? res.Temperature : 0m,
                     res != null ? (DateTime?)res.UpdatedAt.ToUniversalTime() : null,
                     res != null ? res.KospiCurrent : 0m,
-                    benchSymbol);
+                    benchSymbol,
+                    res != null ? res.Benchmark20DayReturnPercent : 0m);
                 bool fearChanged = (prevFear != StockVerdictHelper.IsFearDefenseMode) || (prevValid != StockVerdictHelper.IsMarketTemperatureValid);
 
                 if (this.IsHandleCreated && !this.IsDisposed)
@@ -735,7 +738,7 @@ namespace GateHelper.StockAdvisor
                                     _portfolio.WasInFearMarket = true;
                                     SavePortfolio();
                                 }
-                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m && IsRegularMarketHours())
+                                else if (_portfolio.WasInFearMarket && res.Temperature >= 35.5m && IsRegularMarketHours() && IsMarketAlertAllowed())
                                 {
                                     string todayKey = StockVerdictHelper.KstNow.ToString("yyyy-MM-dd");
                                     if (_portfolio.LastReEntryAlertDate != todayKey)
@@ -848,10 +851,15 @@ namespace GateHelper.StockAdvisor
             return StockVerdictHelper.IsRegularMarketHours(_activeMarket);
         }
 
+        private bool IsMarketAlertAllowed()
+        {
+            return _activeMarket == MarketRegion.US ? _enableUsAlerts : _enableKrAlerts;
+        }
+
         private void CheckAndDispatchPriceTouchAlerts()
         {
             if (_portfolio == null || !_portfolio.EnablePriceTouchAlert || _portfolio.Items.Count == 0) return;
-            if (!IsRegularMarketHours()) return;
+            if (!IsRegularMarketHours() || !IsMarketAlertAllowed()) return;
 
             foreach (var item in _portfolio.Items.ToList())
             {
@@ -1168,16 +1176,19 @@ namespace GateHelper.StockAdvisor
                         }
                         string subText = string.Join(" | ", parts);
 
-                        StockToastNotification.ShowAlert(
-                            "관심종목 자동정리",
-                            string.Empty,
-                            0m,
-                            0m,
-                            0m,
-                            ToastAlertType.TargetChanged,
-                            onClickAction: () => BringHostWindowToFront(),
-                            message: headline,
-                            subText: subText);
+                        if (IsMarketAlertAllowed())
+                        {
+                            StockToastNotification.ShowAlert(
+                                "관심종목 자동정리",
+                                string.Empty,
+                                0m,
+                                0m,
+                                0m,
+                                ToastAlertType.TargetChanged,
+                                onClickAction: () => BringHostWindowToFront(),
+                                message: headline,
+                                subText: subText);
+                        }
                     }
                     else if (leaders != null && leaders.Count > 0)
                     {
@@ -1205,9 +1216,8 @@ namespace GateHelper.StockAdvisor
 
         private async Task CheckAndDispatchLeaderRadarAlertsAsync()
         {
-            if (_activeMarket == MarketRegion.US) return;
             if (_portfolio == null || !_portfolio.EnableLeaderRadarAutoAlert) return;
-            if (!IsRegularMarketHours()) return;
+            if (!IsRegularMarketHours() || !IsMarketAlertAllowed()) return;
 
             try
             {
@@ -1220,6 +1230,15 @@ namespace GateHelper.StockAdvisor
                     this.BeginInvoke(new Action(() => UpdateBulkManageBlinkFromLeaders(leaders)));
                 }
 
+                // 주도주 레이더 가격 상한 필터(KR: 만원 단위, US: 달러 단위) 동기화 적용
+                decimal maxPriceLimit = 0m;
+                if (MarketLeaderRadarDialog.SavedUseMaxPrice &&
+                    decimal.TryParse((MarketLeaderRadarDialog.SavedMaxPriceManText ?? string.Empty).Trim(), System.Globalization.NumberStyles.Any, System.Globalization.CultureInfo.InvariantCulture, out decimal parsedMax) &&
+                    parsedMax > 0m)
+                {
+                    maxPriceLimit = _activeMarket == MarketRegion.US ? parsedMax : parsedMax * 10000m;
+                }
+
                 int newAlertCount = 0;
 
                 foreach (var leader in leaders)
@@ -1227,6 +1246,8 @@ namespace GateHelper.StockAdvisor
                     if (string.IsNullOrEmpty(leader.StockCode) || leader.CurrentPrice <= 0 || leader.RecommendedBuyPrice <= 0) continue;
                     // ETF/ETN 종목은 노이즈 방지를 위해 자동 알림 대상에서 제외
                     if (leader.IsEtf) continue;
+                    // 가격 상한 필터 적용 (설정된 상한 초과 종목 자동 알림 제외)
+                    if (maxPriceLimit > 0m && leader.CurrentPrice > maxPriceLimit) continue;
                     // [급락 인터락] 당일 -4% 초과 급락 종목은 자동 매수 알림 대상에서 원천 차단
                     if (leader.ChangeRate <= -4.0m) continue;
                     // [종목평가 단일 기준 인터락] 종합 6점 미만(C/F등급), 지뢰 탐지, 또는 종목평가 매수 불가(CanBuy == false) 종목은 매수가 알림 원천 차단

@@ -23,6 +23,7 @@ namespace GateHelper.StockAdvisor.Services
         public decimal KospiChangePoint { get; set; } = 0m;        // 당일 대비 포인트
         public decimal KospiMa20 { get; set; } = 0m;               // 코스피 20일 이동평균선
         public decimal DisparityPercent { get; set; } = 0m;        // 20일선 이격도 (%)
+        public decimal Benchmark20DayReturnPercent { get; set; } = 0m; // 기준 지수 20거래일 수익률 (%) — RS% 관측 로깅용
 
         public string MarketPhase { get; set; } = string.Empty;    // 국면 진단
         public string CashRatioGuide { get; set; } = string.Empty; // 권고 현금 비중
@@ -164,6 +165,11 @@ namespace GateHelper.StockAdvisor.Services
                     res.KospiChangePoint = curChangePoint;
                     res.KospiMa20 = Math.Round(ma20, 2);
                     res.DisparityPercent = Math.Round(disparity, 2);
+                    if (closePrices.Count >= 2 && closePrices[closePrices.Count - 1] > 0m)
+                    {
+                        decimal oldest = closePrices[closePrices.Count - 1];
+                        res.Benchmark20DayReturnPercent = Math.Round((curPrice - oldest) / oldest * 100m, 2);
+                    }
                     res.UpdatedAt = DateTime.Now;
                     res.IsSuccess = true;
 

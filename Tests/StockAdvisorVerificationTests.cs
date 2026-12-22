@@ -1472,6 +1472,106 @@ class StockAdvisorVerificationTests
                             isVisSet(flowPh) && !isVisSet(flowSplit) && flowBtn?.Text == "자금흐름 OFF" && flowRef != null && !flowRef.Enabled,
                             "S14.5 EarningsRadarDialog & MoneyFlowLeaderDialog show OFF placeholder, disable refresh, and display top OFF toggle when OFF");
                     }
+
+                    // --- S15: Round 30 (KR/US 알림 체크박스, ParseInt 소수점 수정, US 어닝 D-3 차단, ATR%/RS% 로깅) ---
+                    AssertTrue(
+                        SmartPortfolioImportDialog.ParseInt("1.5") == 1 &&
+                        SmartPortfolioImportDialog.ParseInt("0.7") == 0 &&
+                        SmartPortfolioImportDialog.ParseInt("1,234") == 1234 &&
+                        SmartPortfolioImportDialog.ParseInt("-5") == 0,
+                        "S15.1 SmartPortfolioImportDialog.ParseInt truncates fractional shares safely (1.5 -> 1, 0.7 -> 0)");
+
+                    var defaultAppOpts = new GateHelper.AppSettings();
+                    using (var optDlg = new StockAdvisorOptionDialog(new PortfolioData()))
+                    {
+                        var chkKr = typeof(StockAdvisorOptionDialog).GetField("_chkEnableKrAlerts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(optDlg) as System.Windows.Forms.CheckBox;
+                        var chkUs = typeof(StockAdvisorOptionDialog).GetField("_chkEnableUsAlerts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.GetValue(optDlg) as System.Windows.Forms.CheckBox;
+                        bool noOverlap = chkKr != null && chkUs != null && !chkKr.Bounds.IntersectsWith(chkUs.Bounds);
+                        bool noClip = chkKr != null && chkUs != null &&
+                                      System.Windows.Forms.TextRenderer.MeasureText(chkKr.Text, chkKr.Font).Width + 24 <= chkKr.Width &&
+                                      System.Windows.Forms.TextRenderer.MeasureText(chkUs.Text, chkUs.Font).Width + 24 <= chkUs.Width;
+                        AssertTrue(
+                            defaultAppOpts.EnableKrAlerts && defaultAppOpts.EnableUsAlerts && noOverlap && noClip,
+                            "S15.2 AppSettings KR/US alert flags default true and OptionDialog checkboxes fit without overlap or clipping");
+                    }
+
+                    StockVerdictHelper.ApplyMarketTemperatureResult(true, 36.8m, DateTime.UtcNow, 5900m, ".INX", 2.50m);
+                    var usEarnItem = CreateHealthyBuyCandidate();
+                    usEarnItem.StockCode = "NVDA.O";
+                    usEarnItem.StockName = "NVIDIA";
+                    usEarnItem.CurrentPrice = 135.0m;
+                    usEarnItem.RecommendedBuyPrice = 134.0m;
+                    usEarnItem.SupportPrice = 130.0m;
+                    usEarnItem.ResistancePrice = 150.0m;
+                    usEarnItem.RecommendedTargetPrice = 150.0m;
+                    usEarnItem.TargetStopPrice = 126.0m;
+                    usEarnItem.Quantity = 0;
+                    usEarnItem.EarningsDaysRemaining = 2;
+                    var usEarnVerdict = StockVerdictHelper.Evaluate(usEarnItem);
+
+                    usEarnItem.Quantity = 10;
+                    usEarnItem.BuyPrice = 130.0m;
+                    var usEarnHeldVerdict = StockVerdictHelper.Evaluate(usEarnItem);
+
+                    var krEarnItem = CreateHealthyBuyCandidate();
+                    krEarnItem.EarningsDaysRemaining = 2;
+                    var krEarnVerdict = StockVerdictHelper.Evaluate(krEarnItem);
+
+                    AssertTrue(
+                        !usEarnVerdict.CanBuy && usEarnVerdict.BadgeText == "관망(어닝)" && usEarnVerdict.RejectionCategory == "guard_blocked" &&
+                        usEarnHeldVerdict.CanBuy && krEarnVerdict.CanBuy,
+                        "S15.3 US Earnings D-3 blocks unowned US CanBuy (guard_blocked) while keeping held US and KR unaffected");
+
+                    var nvdaD2 = EarningsRadarService.GetUpcomingUsEarnings("NVDA.O", 3, new DateTime(2026, 2, 23));
+                    var nvdaD5 = EarningsRadarService.GetUpcomingUsEarnings("NVDA.O", 3, new DateTime(2026, 2, 20));
+                    AssertTrue(
+                        nvdaD2 != null && nvdaD2.StockCode == "NVDA" && nvdaD5 == null,
+                        "S15.4 EarningsRadarService.GetUpcomingUsEarnings respects 3-day window accurately");
+
+                    string tempRecR30 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rec_r30_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    string tempRejR30 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_rej_r30_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                    try
+                    {
+                        RecommendationLogService.LogFilePathOverride = tempRecR30;
+                        RecommendationLogService.RejectedLogFilePathOverride = tempRejR30;
+                        RecommendationLogService.ResetStateForTesting();
+
+                        var usBuyLogItem = CreateHealthyBuyCandidate();
+                        usBuyLogItem.StockCode = "AAPL.O";
+                        usBuyLogItem.StockName = "Apple";
+                        usBuyLogItem.CurrentPrice = 220.0m;
+                        usBuyLogItem.RecommendedBuyPrice = 218.0m;
+                        usBuyLogItem.SupportPrice = 212.0m;
+                        usBuyLogItem.ResistancePrice = 240.0m;
+                        usBuyLogItem.RecommendedTargetPrice = 240.0m;
+                        usBuyLogItem.TargetStopPrice = 205.0m;
+                        usBuyLogItem.AtrPercent = 2.45m;
+                        usBuyLogItem.Return20DayPercent = 8.75m;
+                        usBuyLogItem.EarningsDaysRemaining = null;
+                        var usBuyVerdict = StockVerdictHelper.Evaluate(usBuyLogItem);
+                        bool buyLogged = RecommendationLogService.RecordIfBuyTransition(usBuyLogItem, usBuyVerdict, MarketRegion.US);
+
+                        usEarnItem.Quantity = 0;
+                        usEarnItem.AtrPercent = 4.10m;
+                        usEarnItem.Return20DayPercent = 5.00m;
+                        var usRejVerdict = StockVerdictHelper.Evaluate(usEarnItem);
+                        bool rejLogged = RecommendationLogService.RecordRejectedIfEligible(usEarnItem, usRejVerdict, MarketRegion.US);
+
+                        var buyObj = buyLogged && File.Exists(tempRecR30) ? ParseJsonRawDates(File.ReadAllLines(tempRecR30)[0]) : null;
+                        var rejObj = rejLogged && File.Exists(tempRejR30) ? ParseJsonRawDates(File.ReadAllLines(tempRejR30)[0]) : null;
+                        decimal loggedAtr = buyObj?["indicators"]?["atr_pct"]?.Value<decimal>() ?? 0m;
+                        decimal loggedRs = buyObj?["indicators"]?["rs_20d_pct"]?.Value<decimal>() ?? 0m;
+                        bool hasEarnGuard = rejObj?["guards"]?.Any(g => g.ToString() == "us_earnings_d3_guard") ?? false;
+
+                        AssertTrue(
+                            buyLogged && loggedAtr == 2.45m && loggedRs == 6.25m && rejLogged && hasEarnGuard,
+                            "S15.5 RecommendationLogService logs atr_pct & rs_20d_pct (8.75 - 2.50 = 6.25) and us_earnings_d3_guard");
+                    }
+                    finally
+                    {
+                        if (File.Exists(tempRecR30)) File.Delete(tempRecR30);
+                        if (File.Exists(tempRejR30)) File.Delete(tempRejR30);
+                    }
                 }
                 finally
                 {

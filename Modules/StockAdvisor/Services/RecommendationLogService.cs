@@ -238,6 +238,15 @@ namespace GateHelper.StockAdvisor.Services
             {
                 appliedGuards.Add("pullback_disparity_guard");
             }
+            if (item.Quantity <= 0 && MarketFormatHelper.DetectMarket(item.StockCode) == MarketRegion.US)
+            {
+                bool hasUpcomingUsEarnings = (item.EarningsDaysRemaining.HasValue && item.EarningsDaysRemaining.Value >= 0 && item.EarningsDaysRemaining.Value <= 3) ||
+                                             EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3) != null;
+                if (hasUpcomingUsEarnings)
+                {
+                    appliedGuards.Add("us_earnings_d3_guard");
+                }
+            }
             return appliedGuards;
         }
 
@@ -280,6 +289,9 @@ namespace GateHelper.StockAdvisor.Services
                                       string.Equals(StockVerdictHelper.CurrentBenchmarkSymbol, expectedBenchSymbol, StringComparison.OrdinalIgnoreCase))
                 ? (decimal?)StockVerdictHelper.CurrentBenchmarkPrice
                 : null;
+            decimal? rs20dPct = (benchAtSignal.HasValue && (item.Return20DayPercent != 0m || StockVerdictHelper.CurrentBenchmark20DayReturnPercent != 0m))
+                ? (decimal?)Math.Round(item.Return20DayPercent - StockVerdictHelper.CurrentBenchmark20DayReturnPercent, 2)
+                : null;
 
             return new
             {
@@ -314,6 +326,9 @@ namespace GateHelper.StockAdvisor.Services
                     support_disparity_pct = supportDisp,
                     resistance_price = item.ResistancePrice,
                     downside_risk_pct = item.DownsideRiskPercent,
+                    atr_pct = item.AtrPercent > 0m ? (decimal?)item.AtrPercent : null,
+                    return_20d_pct = item.Return20DayPercent != 0m ? (decimal?)item.Return20DayPercent : null,
+                    rs_20d_pct = rs20dPct,
                     change_rate = item.ChangeRate,
                     debt_ratio = item.DebtRatio,
                     consecutive_loss_years = item.ConsecutiveLossYears,
