@@ -16,6 +16,26 @@
 
 ## 최신 핸드오프
 
+### [Round 23] Muse AU(만료·탈락 성과 `source` 전파 및 UI 트리거 명시) 보완 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 22(AP~AT 보완) 재검토` (`4360907`, 가설 AU)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. Muse 가설 AU 판단 (동의 + 코드 근거 + 최강 반론/위험)
+- **AU (만료 행·탈락 성과 행 `source` 누락 및 `sourceFilter` UI 트리거)**: **동의 (수정 완료 + UI 트리거 기록)**
+  - **코드 근거**: `OutcomeTrackingService.cs`의 매수 성과 만료 행 2곳(`unverifiable_window_expired`)과 탈락 성과 평가(`EvaluatePendingRejectedOutcomesWithCandlesAsync`) 3곳(만료 2곳 + 평가 완료 1곳)에 `source` 필드가 빠져 있었으며, 특히 탈락 경로에서는 `source` 변수를 읽어 놓고 사용하지 않는 상태였다. `source`가 비어 있으면 향후 필터 조회 시 기본값 `"portfolio"`로 오인될 수 있으므로 5곳 모두 `source = source`를 채워 일관성을 맞췄다.
+  - **`sourceFilter` UI 연결 트리거**: 현재는 표본 희석 방지를 위해 UI에 분리 드롭다운을 추가하지 않고, **`outcomes.jsonl` 내 `source == "portfolio_auto"` 평가 완료 표본이 `n ≥ 30`에 도달하는 시점**에 성적표 화면에 수동(`portfolio`) vs 자동(`portfolio_auto`) 비교 필터 UI를 연결하는 것을 공식 트리거로 기록한다.
+  - **최강 반론 / 기능 위험**: 기존에 기록된 만료·탈락 구행(legacy rows)은 `source` 키가 없어 기본값 `"portfolio"`로 해석되지만, Round 21 이전에는 자동 등록 기능 자체가 존재하지 않았으므로 실제로도 100% 수동 유입 표본이어서 역사적 분류 오류가 발생하지 않는다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\Services\OutcomeTrackingService.cs` — 매수 만료 행 2곳 + 탈락 만료·평가 행 3곳에 `source` 전파
+- `Tests\StockAdvisorVerificationTests.cs` — `S13.8` (만료 매수 성과 및 평가·만료 탈락 성과 행의 `source == "portfolio_auto"` 보존 검증) 추가
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **99 PASSED, 0 FAILED**
+
+---
+
 ### [Muse 검토] Round 22(AP~AT 보완) 재검토 (2026-12-22, `d84d430`)
 - **작성자**: Muse
 - **상태**: 구현 확인 (`waiting_for_antigravity` — 아래 AU 1건만 판단 요청)

@@ -1342,6 +1342,55 @@ class StockAdvisorVerificationTests
                                 sumAuto.Count == 1 && sumAuto[0].SampleCount == 1 &&
                                 sumManual.Count == 1 && sumManual[0].SampleCount == 1,
                                 "S13.7 Muse AT: OutcomeTrackingService propagates source to outcomes.jsonl & SummarizeOutcomes supports optional sourceFilter");
+
+                            // S13.8 (Muse AU): Expired main outcomes & rejected outcomes (evaluated + expired) also preserve source='portfolio_auto'
+                            string tempRecExp = Path.Combine(Path.GetTempPath(), "sa_test_rec_exp_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempOutExp = Path.Combine(Path.GetTempPath(), "sa_test_out_exp_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempRejSrc = Path.Combine(Path.GetTempPath(), "sa_test_rej_src_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempRejOut = Path.Combine(Path.GetTempPath(), "sa_test_rej_out_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            try
+                            {
+                                OutcomeTrackingService.RecommendationsPathOverride = tempRecExp;
+                                OutcomeTrackingService.OutcomesPathOverride = tempOutExp;
+                                File.WriteAllLines(tempRecExp, new[]
+                                {
+                                    JsonConvert.SerializeObject(new { schema_version = 2, signal_id = "KR:500009:2026-01-02T10:00:00+09:00", ts = "2026-01-02T10:00:00+09:00", ticker = "500009", name = "만료자동종목", market = "KR", source = "portfolio_auto", action = "매수추천", price_at_signal = 10000m, strategy_version = "v_src_test" })
+                                });
+                                OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                                    new DateTimeOffset(2026, 11, 15, 16, 0, 0, TimeSpan.FromHours(9)),
+                                    t => Task.FromResult(new List<DailyCandle>()),
+                                    b => Task.FromResult(new List<DailyCandle>())).GetAwaiter().GetResult();
+
+                                OutcomeTrackingService.RejectedSignalsPathOverride = tempRejSrc;
+                                OutcomeTrackingService.RejectedOutcomesPathOverride = tempRejOut;
+                                File.WriteAllLines(tempRejSrc, new[]
+                                {
+                                    JsonConvert.SerializeObject(new { schema_version = 2, signal_id = "KR:500001:2026-11-02T10:00:00+09:00", ts = "2026-11-02T10:00:00+09:00", ticker = "500001", name = "탈락자동종목", market = "KR", source = "portfolio_auto", decision = "guard_blocked", guards = new[] { "overheat" }, action = "관망", price_at_signal = 10000m, target = 11000m, stop_loss = 9500m, strategy_version = "v_src_test" }),
+                                    JsonConvert.SerializeObject(new { schema_version = 2, signal_id = "KR:500009:2026-01-02T10:00:00+09:00", ts = "2026-01-02T10:00:00+09:00", ticker = "500009", name = "탈락만료자동", market = "KR", source = "portfolio_auto", decision = "near_miss", guards = new string[0], action = "관망", price_at_signal = 10000m, strategy_version = "v_src_test" })
+                                });
+                                OutcomeTrackingService.EvaluatePendingRejectedOutcomesWithCandlesAsync(
+                                    new DateTimeOffset(2026, 11, 15, 16, 0, 0, TimeSpan.FromHours(9)),
+                                    t => Task.FromResult(t == "500001" ? srcCandles : new List<DailyCandle>()),
+                                    b => Task.FromResult(srcCandles)).GetAwaiter().GetResult();
+
+                                var expOutLines = File.Exists(tempOutExp) ? File.ReadAllLines(tempOutExp) : new string[0];
+                                var rejOutLines = File.Exists(tempRejOut) ? File.ReadAllLines(tempRejOut) : new string[0];
+                                AssertTrue(
+                                    expOutLines.Length == 2 &&
+                                    expOutLines.All(l => JObject.Parse(l)["source"]?.ToString() == "portfolio_auto" && JObject.Parse(l)["status"]?.ToString() == "unverifiable_window_expired") &&
+                                    rejOutLines.Length == 3 &&
+                                    rejOutLines.All(l => JObject.Parse(l)["source"]?.ToString() == "portfolio_auto"),
+                                    "S13.8 Muse AU: Expired main outcomes & evaluated/expired rejected outcomes all preserve source='portfolio_auto'");
+                            }
+                            finally
+                            {
+                                OutcomeTrackingService.RejectedSignalsPathOverride = null;
+                                OutcomeTrackingService.RejectedOutcomesPathOverride = null;
+                                if (File.Exists(tempRecExp)) File.Delete(tempRecExp);
+                                if (File.Exists(tempOutExp)) File.Delete(tempOutExp);
+                                if (File.Exists(tempRejSrc)) File.Delete(tempRejSrc);
+                                if (File.Exists(tempRejOut)) File.Delete(tempRejOut);
+                            }
                         }
                         finally
                         {
