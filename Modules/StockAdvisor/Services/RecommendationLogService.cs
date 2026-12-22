@@ -21,7 +21,14 @@ namespace GateHelper.StockAdvisor.Services
         private static readonly HashSet<string> _rejectedDedupKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static bool _isSeeded = false;
         private static bool _isRejectedSeeded = false;
-        private static string _cachedStrategyVersion = null;
+        /// <summary>
+        /// [Muse BK] 명시적 판정 로직 버전 상수.
+        /// 점수 가중치·손절 공식·매수 판정 기준·안전벨트가 실제로 변경될 때만 수동으로 인상합니다.
+        /// 문서·UI·유지보수 커밋으로 인해 성적표 표본 집계가 쪼개지는 현상을 방지합니다.
+        /// </summary>
+        public const string CurrentStrategyVersion = "v1.0-freeze";
+
+        private static string _cachedCodeCommit = null;
 
         /// <summary>
         /// 테스트용 시장 날짜 공급자 (null이면 운영 기본값 KR: KST / US: ET 사용)
@@ -347,7 +354,8 @@ namespace GateHelper.StockAdvisor.Services
                 target = targetPrice,
                 horizon_days = 20,
                 horizon_unit = "trading_days",
-                strategy_version = ResolveStrategyVersion()
+                strategy_version = ResolveStrategyVersion(),
+                code_commit = ResolveCodeCommit()
             };
         }
 
@@ -441,7 +449,12 @@ namespace GateHelper.StockAdvisor.Services
 
         public static string ResolveStrategyVersion()
         {
-            if (!string.IsNullOrEmpty(_cachedStrategyVersion)) return _cachedStrategyVersion;
+            return CurrentStrategyVersion;
+        }
+
+        public static string ResolveCodeCommit()
+        {
+            if (!string.IsNullOrEmpty(_cachedCodeCommit)) return _cachedCodeCommit;
             try
             {
                 string repoRoot = FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory)
@@ -464,15 +477,15 @@ namespace GateHelper.StockAdvisor.Services
                         }
                         if (!string.IsNullOrWhiteSpace(hash) && hash.Length >= 7)
                         {
-                            _cachedStrategyVersion = hash.Substring(0, 7);
-                            return _cachedStrategyVersion;
+                            _cachedCodeCommit = hash.Substring(0, 7);
+                            return _cachedCodeCommit;
                         }
                     }
                 }
             }
             catch { }
-            _cachedStrategyVersion = "unknown";
-            return _cachedStrategyVersion;
+            _cachedCodeCommit = "unknown";
+            return _cachedCodeCommit;
         }
 
         private static string FindRepositoryRoot(string startDir)

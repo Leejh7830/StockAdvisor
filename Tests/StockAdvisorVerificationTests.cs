@@ -1588,6 +1588,15 @@ class StockAdvisorVerificationTests
                         AssertTrue(
                             shortBenchLogged && rsIsNullWhenBenchMissing,
                             "S15.6 Muse BB: rs_20d_pct logs null when 20-day benchmark return is unavailable (<20 candles)");
+
+                        // S15.7 [Muse BK] strategy_version은 명시적 상수("v1.0-freeze") 고정, git 커밋 해시는 code_commit 별도 기록
+                        string loggedStrategyVer = shortBenchObj?["strategy_version"]?.ToString() ?? string.Empty;
+                        string loggedCodeCommit = shortBenchObj?["code_commit"]?.ToString() ?? string.Empty;
+                        AssertTrue(
+                            RecommendationLogService.ResolveStrategyVersion() == RecommendationLogService.CurrentStrategyVersion &&
+                            loggedStrategyVer == RecommendationLogService.CurrentStrategyVersion &&
+                            !string.IsNullOrWhiteSpace(loggedCodeCommit),
+                            "S15.7 Muse BK: strategy_version uses explicit constant and git hash is separated into code_commit");
                     }
                     finally
                     {

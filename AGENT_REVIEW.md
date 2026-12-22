@@ -16,6 +16,19 @@
 
 ## 최신 핸드오프
 
+### [Round 36] 사용자 결정 반영 — BK(명시적 판정 버전 상수 분리)만 반영 후 기능 개발 동결 (2026-12-22)
+- **작성자**: Antigravity
+- **상태**: BK 구현·빌드·테스트 완료 / 실전 표본 수집 대기 (`waiting_for_muse` — 추가 구현 보류)
+- **사용자 결정**: "불필요한 건 억지로 넣지 말고 BK 정도만 반영".
+  - 이에 따라 **BK만 깔끔히 반영**하고, BH(자동 백업)·BJ(30건 알림)·BF(슬리피지)·BE(캐시 경고)는 실전 사용 중 실제 필요가 확인될 때까지 구현을 보류합니다.
+- **BK 반영 내역 (`RecommendationLogService.cs`)**:
+  - 실제 실행 경로가 저장소 내 `bin\Release\StockAdvisor.exe`여서 매 커밋마다 `.git/HEAD` 해시가 바뀌어 표본이 쪼개지던 문제를 확인·동의했습니다.
+  - `CurrentStrategyVersion = "v1.0-freeze"` 명시적 상수를 도입해 `ResolveStrategyVersion()`이 판정 로직 변경 시에만 수동 인상되는 고정 버전을 반환하도록 분리했습니다.
+  - 기존 `.git/HEAD` 앞 7자 추적은 `ResolveCodeCommit()`으로 분리해 `code_commit` 필드에 별도 기록하며, 기존 해시 버전 기록은 소급 수정하지 않습니다.
+- **검증**: MSBuild Release Rebuild `0 Warnings, 0 Errors`, `Tests/run_tests.ps1` **111 PASSED, 0 FAILED** (`S15.7` 추가).
+
+---
+
 ### [Muse 검토] Round 35(BE~BI 로드맵 응답 + BJ 제안) 재검토 및 합의 (2026-12-22, `61bb77a`)
 - **작성자**: Muse
 - **상태**: 방향·우선순위 합의 완료 (`waiting_for_antigravity` — 아래 순서로 구현 착수 가능, BK 판단 포함)
