@@ -33,16 +33,97 @@ namespace GateHelper.StockAdvisor.Services
             Timeout = TimeSpan.FromSeconds(45)
         };
 
-        // 현행 가용 Gemini 모델 우선순위 (종료된 1.5 / 2.0 시리즈 완전 제거)
-        private static readonly string[] ModelCandidates = new[]
+        public const string DefaultBatchModel = "gemini-3.5-flash-lite";
+        public const string DefaultCoachingModel = "gemini-helium";
+
+        // 무료 티어 최적 구성:
+        // - 종목별 배치 분류·단건 진단: gemini-3.5-flash-lite (무료 ~500회/일) -> 3.1-flash-lite -> 3.6-flash
+        // - 계좌 종합 코칭: gemini-helium (무료 ~20회/일 최상위) -> 3.6-flash -> 3.5-flash-lite
+        public static readonly string[] BatchModelCandidates = new[]
         {
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-flash-latest",
-            "gemini-flash-lite-latest"
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash"
         };
 
-        private static string _activeModel = "gemini-2.5-flash";
+        public static readonly string[] CoachingModelCandidates = new[]
+        {
+            "gemini-helium",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite"
+        };
+
+        private static string _activeModel = DefaultBatchModel;
+
+        /// <summary>
+        /// 구형·종료·자동라우팅 대상 모델명(1.5/2.0/2.5/latest 별칭)을 무료 최적 기본 모델(gemini-3.5-flash-lite)로 자동 보정합니다.
+        /// </summary>
+        public static string NormalizePreferredModel(string rawModel)
+        {
+            if (string.IsNullOrWhiteSpace(rawModel)) return DefaultBatchModel;
+            string m = rawModel.Trim();
+            if (m.StartsWith("gemini-1.5", StringComparison.OrdinalIgnoreCase) ||
+                m.StartsWith("gemini-2.0", StringComparison.OrdinalIgnoreCase) ||
+                m.StartsWith("gemini-2.5", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m, "gemini-flash-latest", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(m, "gemini-flash-lite-latest", StringComparison.OrdinalIgnoreCase))
+            {
+                return DefaultBatchModel;
+            }
+            return m;
+        }
+
+        public static List<string> BuildBatchModelFallbackOrder(string preferredModel = null)
+        {
+            string pref = NormalizePreferredModel(string.IsNullOrWhiteSpace(preferredModel) ? UserPreferredModel : preferredModel);
+            var list = new List<string> { pref };
+            foreach (var m in BatchModelCandidates)
+            {
+                if (!list.Contains(m, StringComparer.OrdinalIgnoreCase)) list.Add(m);
+            }
+            return list;
+        }
+
+        public static List<string> BuildCoachingModelFallbackOrder()
+        {
+            return new List<string>(CoachingModelCandidates);
+        }
+
+        /// <summary>
+        /// Gemini 3+/Helium 공식 REST 마이그레이션 규격에 맞춘 요청 본문 생성:
+        /// - thinkingBudget 제거 -> thinkingLevel 사용 ("minimal": 고속 JSON 분류 / "low": 종합 코칭 추론)
+        /// - deprecated 샘플링 파라미터(temperature/top_p/top_k) 제거
+        /// - responseMimeType: "application/json" 유지
+        /// </summary>
+        public static string BuildGenerationRequestBody(string promptText, string modelName, string thinkingLevel, int maxOutputTokens)
+        {
+            string level = string.IsNullOrWhiteSpace(thinkingLevel) ? "minimal" : thinkingLevel.Trim().ToLowerInvariant();
+            return JsonConvert.SerializeObject(new
+            {
+                contents = new[] { new { parts = new[] { new { text = promptText } } } },
+                generationConfig = new
+                {
+                    maxOutputTokens = maxOutputTokens,
+                    responseMimeType = "application/json",
+                    thinkingConfig = new { thinkingLevel = level }
+                }
+            });
+        }
+
+        /// <summary>
+        /// API 응답 JSON의 modelVersion(실제 응답 모델명)을 우선 추출하고, 없을 때만 요청 모델명으로 폴백합니다.
+        /// </summary>
+        public static string ResolveActualModelName(JObject resObj, string requestedModel)
+        {
+            string actual = resObj?["modelVersion"]?.ToString()?.Trim();
+            return !string.IsNullOrWhiteSpace(actual) ? actual : (requestedModel ?? DefaultBatchModel);
+        }
+
+        public static string FormatEngineLabel(string actualModel, bool isFallbackModel)
+        {
+            string m = string.IsNullOrWhiteSpace(actualModel) ? DefaultBatchModel : actualModel.Trim();
+            return isFallbackModel ? $"Gemini AI ({m} · 폴백)" : $"Gemini AI ({m})";
+        }
 
         public static string UserPreferredModel
         {
@@ -50,30 +131,20 @@ namespace GateHelper.StockAdvisor.Services
             {
                 try
                 {
-                    string m = Util_Option.LoadUserOptions()?.GeminiModel;
-                    if (!string.IsNullOrWhiteSpace(m))
-                    {
-                        m = m.Trim();
-                        // 구형 종료 모델(gemini-1.5-* / gemini-2.0-*)이 저장되어 있으면 최신 기본 모델로 자동 보정
-                        if (m.StartsWith("gemini-1.5", StringComparison.OrdinalIgnoreCase) ||
-                            m.StartsWith("gemini-2.0", StringComparison.OrdinalIgnoreCase))
-                        {
-                            return "gemini-2.5-flash";
-                        }
-                        return m;
-                    }
+                    return NormalizePreferredModel(Util_Option.LoadUserOptions()?.GeminiModel);
                 }
                 catch { }
-                return "gemini-2.5-flash";
+                return DefaultBatchModel;
             }
             set
             {
                 try
                 {
+                    string normalized = NormalizePreferredModel(value);
                     var opt = Util_Option.LoadUserOptions() ?? new AppSettings();
-                    opt.GeminiModel = value;
+                    opt.GeminiModel = normalized;
                     Util_Option.SaveUserOptions(opt);
-                    _activeModel = value;
+                    _activeModel = normalized;
                 }
                 catch { }
             }
@@ -486,46 +557,20 @@ namespace GateHelper.StockAdvisor.Services
             MarketRegion batchMarket = isUsBatch ? MarketRegion.US : MarketRegion.KR;
             string promptText = BuildBatchPrompt(batch, marketIntel, batchMarket, includeBriefing);
 
-            var preferred = UserPreferredModel;
-            var modelsToTry = new List<string> { preferred };
-            if (!modelsToTry.Contains(_activeModel)) modelsToTry.Add(_activeModel);
-            foreach (var m in ModelCandidates)
-            {
-                if (!modelsToTry.Contains(m)) modelsToTry.Add(m);
-            }
+            var modelsToTry = BuildBatchModelFallbackOrder(UserPreferredModel);
 
             string rawText = string.Empty;
             string succeededModel = string.Empty;
+            bool usedFallbackModel = false;
             var errorLogs = new List<string>();
 
-            foreach (var modelName in modelsToTry)
+            for (int attemptIdx = 0; attemptIdx < modelsToTry.Count; attemptIdx++)
             {
+                string modelName = modelsToTry[attemptIdx];
                 try
                 {
-                    // Gemini 2.5 Flash/Flash-Lite는 기본 Thinking(장시간 추론)을 0으로 꺼서 3~5초 내 고속 JSON 응답 보장 (타임아웃 원천 차단)
-                    bool disableThinking = modelName.IndexOf("2.5-flash", StringComparison.OrdinalIgnoreCase) >= 0;
-                    string requestBody = disableThinking
-                        ? JsonConvert.SerializeObject(new
-                        {
-                            contents = new[] { new { parts = new[] { new { text = promptText } } } },
-                            generationConfig = new
-                            {
-                                temperature = 0.2,
-                                maxOutputTokens = 8192,
-                                responseMimeType = "application/json",
-                                thinkingConfig = new { thinkingBudget = 0 }
-                            }
-                        })
-                        : JsonConvert.SerializeObject(new
-                        {
-                            contents = new[] { new { parts = new[] { new { text = promptText } } } },
-                            generationConfig = new
-                            {
-                                temperature = 0.2,
-                                maxOutputTokens = 8192,
-                                responseMimeType = "application/json"
-                            }
-                        });
+                    // 고속 JSON 분류: thinkingLevel="minimal", deprecated temperature 제거
+                    string requestBody = BuildGenerationRequestBody(promptText, modelName, "minimal", 8192);
 
                     string apiUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={apiKey}";
                     using (var content = new StringContent(requestBody, Encoding.UTF8, "application/json"))
@@ -549,7 +594,9 @@ namespace GateHelper.StockAdvisor.Services
                         if (!string.IsNullOrWhiteSpace(rawText))
                         {
                             _activeModel = modelName;
-                            succeededModel = modelName;
+                            string actualModel = ResolveActualModelName(resObj, modelName);
+                            usedFallbackModel = (attemptIdx > 0);
+                            succeededModel = usedFallbackModel ? $"{actualModel} · 폴백" : actualModel;
                             break;
                         }
                     }
@@ -1102,22 +1149,16 @@ namespace GateHelper.StockAdvisor.Services
             {
                 string promptText = BuildPortfolioCoachingPrompt(portfolio, thermo, sentiment, market, batchDiagnoses);
 
-                string[] modelsToTry = new[] { "gemini-2.5-flash", "gemini-2.5-flash-lite" };
-                foreach (var modelName in modelsToTry)
+                var modelsToTry = BuildCoachingModelFallbackOrder();
+                for (int attemptIdx = 0; attemptIdx < modelsToTry.Count; attemptIdx++)
                 {
+                    string modelName = modelsToTry[attemptIdx];
                     try
                     {
-                        string requestBody = JsonConvert.SerializeObject(new
-                        {
-                            contents = new[] { new { parts = new[] { new { text = promptText } } } },
-                            generationConfig = new
-                            {
-                                temperature = 0.35,
-                                maxOutputTokens = 2048,
-                                responseMimeType = "application/json",
-                                thinkingConfig = new { thinkingBudget = 0 }
-                            }
-                        });
+                        // 종합 코칭은 추론 품질이 중요하므로 gemini-helium/3.6-flash는 thinkingLevel="low"(maxOutputTokens=4096),
+                        // flash-lite 폴백 시에는 thinkingLevel="minimal"로 빠른 응답 보장
+                        string thinkingLevel = modelName.IndexOf("flash-lite", StringComparison.OrdinalIgnoreCase) >= 0 ? "minimal" : "low";
+                        string requestBody = BuildGenerationRequestBody(promptText, modelName, thinkingLevel, 4096);
 
                         string apiUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{modelName}:generateContent?key={apiKey}";
                         using (var content = new StringContent(requestBody, Encoding.UTF8, "application/json"))
@@ -1142,8 +1183,10 @@ namespace GateHelper.StockAdvisor.Services
 
                                 if (!string.IsNullOrWhiteSpace(result.CashStanceAdvice) && !string.IsNullOrWhiteSpace(result.TodayActionPlan))
                                 {
+                                    string actualModel = ResolveActualModelName(resObj, modelName);
+                                    bool isFallbackModel = (attemptIdx > 0);
                                     result.IsGeminiUsed = true;
-                                    result.SourceEngine = $"Gemini AI ({modelName})";
+                                    result.SourceEngine = FormatEngineLabel(actualModel, isFallbackModel);
                                     return result;
                                 }
                             }

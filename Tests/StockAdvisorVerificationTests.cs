@@ -1035,6 +1035,48 @@ class StockAdvisorVerificationTests
                     var restoredCoachPort = JsonConvert.DeserializeObject<PortfolioData>(savedCoachJson);
                     AssertTrue(restoredCoachPort?.LastCoaching != null && restoredCoachPort.LastCoaching.TodayActionPlan == "관망 유지",
                         "S11.4 PortfolioData.LastCoaching persists and restores cleanly for re-viewing");
+
+                    // ============================================================
+                    // [Suite 12] Gemini 무료 최적 모델 교체 · 마이그레이션 · 폴백 · 응답모델 표시 검증
+                    // ============================================================
+                    AssertTrue(
+                        GeminiRiskAdvisorService.NormalizePreferredModel(null) == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-1.5-pro") == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-2.0-flash") == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-2.5-flash") == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-2.5-flash-lite") == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-flash-latest") == "gemini-3.5-flash-lite" &&
+                        GeminiRiskAdvisorService.NormalizePreferredModel("gemini-helium") == "gemini-helium",
+                        "S12.1 Legacy 1.5/2.0/2.5/latest model settings auto-normalize to gemini-3.5-flash-lite");
+
+                    var batchOrder = GeminiRiskAdvisorService.BuildBatchModelFallbackOrder("gemini-2.5-flash");
+                    var coachOrder = GeminiRiskAdvisorService.BuildCoachingModelFallbackOrder();
+                    AssertTrue(
+                        batchOrder.Count == 3 && batchOrder[0] == "gemini-3.5-flash-lite" && batchOrder[1] == "gemini-3.1-flash-lite" && batchOrder[2] == "gemini-3.6-flash" &&
+                        coachOrder.Count == 3 && coachOrder[0] == "gemini-helium" && coachOrder[1] == "gemini-3.6-flash" && coachOrder[2] == "gemini-3.5-flash-lite",
+                        "S12.2 Batch & Coaching free-tier fallback orders verified");
+
+                    string reqBatch = GeminiRiskAdvisorService.BuildGenerationRequestBody("test", "gemini-3.5-flash-lite", "minimal", 8192);
+                    string reqCoach = GeminiRiskAdvisorService.BuildGenerationRequestBody("test", "gemini-helium", "low", 4096);
+                    var reqBatchObj = JObject.Parse(reqBatch);
+                    var reqCoachObj = JObject.Parse(reqCoach);
+                    AssertTrue(
+                        reqBatchObj["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.ToString() == "minimal" &&
+                        reqCoachObj["generationConfig"]?["thinkingConfig"]?["thinkingLevel"]?.ToString() == "low" &&
+                        reqBatchObj["generationConfig"]?["thinkingConfig"]?["thinkingBudget"] == null &&
+                        reqBatchObj["generationConfig"]?["temperature"] == null &&
+                        reqCoachObj["generationConfig"]?["temperature"] == null &&
+                        reqBatchObj["generationConfig"]?["responseMimeType"]?.ToString() == "application/json",
+                        "S12.3 Request payload migrates thinkingBudget->thinkingLevel, drops deprecated temperature, keeps application/json");
+
+                    var mockRespWithVersion = JObject.Parse(@"{ ""modelVersion"": ""gemini-3.6-flash-001"" }");
+                    var mockRespNoVersion = JObject.Parse(@"{}");
+                    AssertTrue(
+                        GeminiRiskAdvisorService.ResolveActualModelName(mockRespWithVersion, "gemini-helium") == "gemini-3.6-flash-001" &&
+                        GeminiRiskAdvisorService.ResolveActualModelName(mockRespNoVersion, "gemini-helium") == "gemini-helium" &&
+                        GeminiRiskAdvisorService.FormatEngineLabel("gemini-helium", false) == "Gemini AI (gemini-helium)" &&
+                        GeminiRiskAdvisorService.FormatEngineLabel("gemini-3.6-flash-001", true) == "Gemini AI (gemini-3.6-flash-001 · 폴백)",
+                        "S12.4 Actual response modelVersion prioritized & fallback flag explicitly labeled");
                 }
                 finally
                 {

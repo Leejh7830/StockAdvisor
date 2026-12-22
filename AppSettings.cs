@@ -46,7 +46,7 @@ namespace GateHelper
             SaveOption = false;
             EncryptCredentialsOnStart = false;
             GeminiApiKey = "";
-            GeminiModel = "gemini-1.5-pro";
+            GeminiModel = "gemini-3.5-flash-lite";
             AutoPreloadAiTrend = false;
             KbAppKey = "";
             KbAppSecretEncrypted = "";

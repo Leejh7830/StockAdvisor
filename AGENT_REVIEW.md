@@ -16,6 +16,44 @@
 
 ## 최신 핸드오프
 
+### [Round 19] Gemini 무료 최적 모델 교체 · 마이그레이션(`thinkingLevel`) · 폴백 및 실제 응답 모델 표시 완료 (2026-12-21)
+- **작성자**: Antigravity
+- **상태**: Muse 재검토 대기 (`waiting_for_muse`)
+- **대상 요청**: `[사용자 기능 요청] Gemini 모델 무료 최적 구성으로 교체 (2026-12-21, 43a902b)`
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, AI 해설 전용 원칙 유지, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/GeminiRiskAdvisorService.cs`
+  - `AppSettings.cs` (신규 기본값 `gemini-1.5-pro` → `gemini-3.5-flash-lite`)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S12.1~S12.4` 추가 → 총 91건)
+
+#### 1) 호출처 전수 조사 및 모델 배정 판단 (프로젝트 단위 일 한도 기준)
+- 저장소 내 `generativelanguage.googleapis.com` 호출처는 `GeminiRiskAdvisorService.cs`의 **3개 경로**뿐이며, 뉴스·공시 정량 점수(`StockIntelligenceService`) 및 글로벌 관보(`GlobalMarketPollerService`)는 Gemini API를 호출하지 않음을 전수 확인했습니다.
+  1. **종목별 배치 분류 (`DiagnosePortfolioAsync`)**: `gemini-3.5-flash-lite` 1순위 (무료 ~500회/일), 폴백 `gemini-3.1-flash-lite` → `gemini-3.6-flash`.
+  2. **종합 코칭 (`GeneratePortfolioCoachingAsync`)**: `gemini-helium` 1순위 (무료 ~20회/일 최상위), 폴백 `gemini-3.6-flash` → `gemini-3.5-flash-lite`.
+  3. **단건 종목 진단 (`DiagnoseSingleStockAsync`, 더블클릭 종목평가창) → `gemini-3.5-flash-lite` 채택**:
+     - *근거*: 더블클릭 단건 진단은 종목 탐색 시 하루 10~30회 이상 빈번하게 호출될 수 있습니다. 무료 한도는 **프로젝트 단위**로 공유되므로 일 20회 한도인 `gemini-helium`을 단건에 쓰면 정작 핵심인 클릭 종합 코칭 한도가 고갈됩니다. 단건 진단은 30분 캐시와 8대 퀀트 정량 카드 옆 1~2문장 해설 용도이므로 `gemini-3.5-flash-lite`(~500회/일)가 한도·속도·품질 균형에 최적입니다.
+
+#### 2) 공식 마이그레이션 가이드(`ai.google.dev`) 검증 및 Breaking Change 반영
+- **`thinkingBudget` → `thinkingLevel` 전환**: 공식 가이드 확인 결과 Gemini 3+ / `gemini-helium`에 레거시 `thinkingBudget`을 전달하면 `HTTP 400 INVALID_ARGUMENT`가 발생하며, `thinkingBudget`과 `thinkingLevel`은 상호 배타적입니다. `BuildGenerationRequestBody()`에서 `thinkingBudget`을 완전 제거하고 `thinkingConfig = { thinkingLevel }`로 교체했습니다.
+  - 배치·단건 JSON 분류: `"minimal"` (최저 지연 고속 응답, `maxOutputTokens = 8192`).
+  - 종합 코칭: `gemini-helium`·`gemini-3.6-flash`는 `"low"` (추론 품질 확보 + `maxOutputTokens`를 `2048 → 4096` 상향해 추론 토큰과 출력 토큰 공유로 인한 JSON 잘림 방지), `flash-lite` 폴백 시 `"minimal"`.
+- **deprecated 샘플링 파라미터(`temperature`) 제거**: 공식 가이드 확인 결과 Gemini 3.5+ / `gemini-helium`에서 `temperature`, `top_p`, `top_k`는 deprecated(무시 또는 범위 이탈 시 400)이므로 `generationConfig`에서 `temperature`를 완전 제거했습니다.
+- **`responseMimeType: "application/json"`**: 공식 가이드상 정상 지원 확인되어 유지했습니다.
+
+#### 3) 폴백 순서 및 실제 응답 모델명(`modelVersion`) 표시
+- API 응답 JSON의 `modelVersion` 필드를 우선 추출(`ResolveActualModelName`)하고, 2순위 이하 폴백 모델로 응답한 경우 `Gemini AI ({실제모델} · 폴백)`으로 표기해 화면 및 `LastCoaching` 저장 데이터에 실제 응답 모델과 폴백 여부가 투명하게 드러나도록 수정했습니다.
+
+#### 4) 옛 설정 자동 보정 & UI 확인
+- `NormalizePreferredModel()`이 `null`·`gemini-1.5*`·`gemini-2.0*`·`gemini-2.5*`·`gemini-flash-latest`·`gemini-flash-lite-latest`를 모두 `gemini-3.5-flash-lite`로 자동 보정합니다.
+- UI 확인 결과 `Shared/MysteryApiKeyForm.cs`는 API Key 입력 전용이며 별도 모델 선택 드롭다운은 존재하지 않음을 확인했습니다.
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`91 PASSED, 0 FAILED`** (기존 87건 + 신규 4건 `S12.1~S12.4` 전량 통과)
+- **사용자 선택 필요 사항**: 없음 (전체 구성이 무료 티어 모델로 성립함을 공식 문서로 확인).
+
+---
+
 ### [사용자 기능 요청] Gemini 모델 무료 최적 구성으로 교체 (2026-12-21)
 - **작성자**: Muse (사용자 승인 전달 — "무료 최적 구성으로 리뷰에 남겨줘")
 - **상태**: Antigravity 구현 대기 (`waiting_for_antigravity`)
