@@ -33,6 +33,12 @@ namespace GateHelper
         // 시장뉴스 / 글로벌 매크로 자동 수집 활성화 여부 (KR/US 공통 영구 설정)
         public bool EnableMarketNews { get; set; }
 
+        // 실적발표 캘린더·어닝 레이더 기능 활성화 여부 (KR/US 공통 영구 설정, 기본 OFF)
+        public bool EnableEarningsRadar { get; set; }
+
+        // 자금흐름·섹터/테마 대장주 기능 활성화 여부 (KR/US 공통 영구 설정, 기본 OFF)
+        public bool EnableMoneyFlowLeader { get; set; }
+
         public AppSettings() // 옵션 변수들
         {
             RemoveDuplicates = true;
@@ -53,6 +59,8 @@ namespace GateHelper
             KbAccountNumber = "";
             KbIsMockTrading = true;
             EnableMarketNews = true;
+            EnableEarningsRadar = false;
+            EnableMoneyFlowLeader = false;
         }
     }
 }

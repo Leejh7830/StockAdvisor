@@ -782,10 +782,12 @@ namespace GateHelper.StockAdvisor
 
         private async Task RefreshEarningsScheduleAsync()
         {
+            if (!_enableEarningsRadar) return;
             try
             {
                 var snapshot = _portfolio.Items.ToList();
                 var schedules = await EarningsRadarService.GetEarningsScheduleAsync(snapshot);
+                if (!_enableEarningsRadar) return;
                 foreach (var item in snapshot)
                 {
                     var match = schedules.FirstOrDefault(x => x.StockCode.TrimStart('0') == item.StockCode.TrimStart('0'));
@@ -807,6 +809,12 @@ namespace GateHelper.StockAdvisor
         private void UpdateEarningsRadarButtonBadge(List<EarningsScheduleItem> schedules = null)
         {
             if (_mnuEarningsRadar == null) return;
+            if (!_enableEarningsRadar)
+            {
+                _mnuEarningsRadar.Text = "📅 실적발표 캘린더 && 어닝 레이더 (OFF)";
+                _mnuEarningsRadar.ForeColor = SystemColors.GrayText;
+                return;
+            }
 
             int urgentCount = _portfolio.Items.Count(x => x.EarningsDaysRemaining.HasValue && x.EarningsDaysRemaining.Value >= 0 && x.EarningsDaysRemaining.Value <= 7);
             int minDays = _portfolio.Items

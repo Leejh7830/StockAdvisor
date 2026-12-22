@@ -19,6 +19,8 @@ namespace GateHelper.StockAdvisor
         private PortfolioData _portfolio = new PortfolioData();
         private MarketRegion _activeMarket = MarketRegion.KR;
         private bool _enableMarketNews = true;
+        private bool _enableEarningsRadar = false;
+        private bool _enableMoneyFlowLeader = false;
         private static readonly string SaveFilePathKr = Path.Combine(Util.MetaFolder, "stock_portfolio.dat");
         private static readonly string SaveFilePathUs = Path.Combine(Util.MetaFolder, "stock_portfolio_us.dat");
         private string CurrentSaveFilePath => _activeMarket == MarketRegion.US ? SaveFilePathUs : SaveFilePathKr;
@@ -32,6 +34,8 @@ namespace GateHelper.StockAdvisor
         private Button _btnMarketUs;
         private Label _lblTrafficLight;
         private Label _lblMarketThermometer;
+        private Button _btnToggleEarnings;
+        private Button _btnToggleMoneyFlow;
         private MarketTemperatureResult _marketTemperature;
         private Button _btnDiagnose;
         private Button _btnLeaderRadar; // 📡 주도주 AI 매수 레이더
@@ -41,6 +45,7 @@ namespace GateHelper.StockAdvisor
         private Button _btnAlertHistory; // 실시간 가격 도달 알림 기록 열기
         private static readonly List<StockAlertLogItem> _alertHistory = new List<StockAlertLogItem>();
         private ToolStripMenuItem _mnuEarningsRadar; // 실적 발표 D-Day 레이더 (부가 도구 메뉴)
+        private ToolStripMenuItem _mnuMoneyFlow;     // 자금 흐름 & 섹터·테마 대장주 (부가 도구 메뉴)
 
         private Timer _autoSyncTimer;
         private DateTime _lastAutoPriceSyncTime = DateTime.MinValue;
@@ -145,9 +150,13 @@ namespace GateHelper.StockAdvisor
             InitializeComponent();
             BuildUiLayout();
             UpdateMarketToggleStyles();
-            _enableMarketNews = Util_Option.LoadUserOptions().EnableMarketNews;
+            var initOpts = Util_Option.LoadUserOptions();
+            _enableMarketNews = initOpts.EnableMarketNews;
+            _enableEarningsRadar = initOpts.EnableEarningsRadar;
+            _enableMoneyFlowLeader = initOpts.EnableMoneyFlowLeader;
             LoadPortfolio();
             LoadAlertHistory();
+            UpdateAuxiliaryFeatureToggleStyles();
             UpdateUi();
             UpdateAlertHistoryButtonText();
 
@@ -155,7 +164,10 @@ namespace GateHelper.StockAdvisor
             SetupAutoSyncTimers();
             SetupTelegramPollTimer();
             _ = RefreshMarketThermometerAsync();
-            _ = RefreshEarningsScheduleAsync();
+            if (_enableEarningsRadar)
+            {
+                _ = RefreshEarningsScheduleAsync();
+            }
 
             StockToastNotification.AlertLogged += OnAlertLogged;
 
@@ -175,7 +187,10 @@ namespace GateHelper.StockAdvisor
                     SetupKbSyncTimer();
                     SetupAutoSyncTimers();
                     _ = RefreshMarketThermometerAsync();
-                    _ = RefreshEarningsScheduleAsync();
+                    if (_enableEarningsRadar)
+                    {
+                        _ = RefreshEarningsScheduleAsync();
+                    }
                     _ = RefreshPricesAsync();
                     UpdateUi(); // 백그라운드에서 갱신된 시세/상태 동기화
                     UpdateAlertHistoryButtonText();
@@ -570,6 +585,91 @@ namespace GateHelper.StockAdvisor
                 SavePortfolio();
             }
             UpdateUi();
+        }
+
+        private void SetEarningsRadarEnabled(bool enabled)
+        {
+            _enableEarningsRadar = enabled;
+            var appOpt = Util_Option.LoadUserOptions();
+            appOpt.EnableEarningsRadar = enabled;
+            Util_Option.SaveUserOptions(appOpt);
+
+            if (!enabled && _portfolio?.Items != null)
+            {
+                // OFF 전환 시 오래된 D-day 값이 상세/마감리포트 등에 남지 않도록 즉시 초기화
+                foreach (var itm in _portfolio.Items)
+                {
+                    if (itm == null) continue;
+                    itm.EarningsDaysRemaining = null;
+                    itm.EarningsPeriodTitle = null;
+                    itm.EarningsAnnouncementDate = null;
+                }
+            }
+
+            UpdateAuxiliaryFeatureToggleStyles();
+            UpdateUi();
+
+            if (enabled)
+            {
+                _ = RefreshEarningsScheduleAsync();
+            }
+        }
+
+        private void SetMoneyFlowLeaderEnabled(bool enabled)
+        {
+            _enableMoneyFlowLeader = enabled;
+            var appOpt = Util_Option.LoadUserOptions();
+            appOpt.EnableMoneyFlowLeader = enabled;
+            Util_Option.SaveUserOptions(appOpt);
+            UpdateAuxiliaryFeatureToggleStyles();
+        }
+
+        private void UpdateAuxiliaryFeatureToggleStyles()
+        {
+            if (_btnToggleEarnings != null && !_btnToggleEarnings.IsDisposed)
+            {
+                if (_enableEarningsRadar)
+                {
+                    _btnToggleEarnings.Text = "실적발표 ON";
+                    _btnToggleEarnings.BackColor = Color.FromArgb(16, 52, 48);
+                    _btnToggleEarnings.ForeColor = Color.FromArgb(80, 240, 180);
+                    _btnToggleEarnings.FlatAppearance.BorderColor = Color.FromArgb(0, 210, 150);
+                }
+                else
+                {
+                    _btnToggleEarnings.Text = "실적발표 OFF";
+                    _btnToggleEarnings.BackColor = Color.FromArgb(22, 26, 36);
+                    _btnToggleEarnings.ForeColor = Color.FromArgb(135, 150, 175);
+                    _btnToggleEarnings.FlatAppearance.BorderColor = Color.FromArgb(62, 74, 96);
+                }
+            }
+
+            if (_btnToggleMoneyFlow != null && !_btnToggleMoneyFlow.IsDisposed)
+            {
+                if (_enableMoneyFlowLeader)
+                {
+                    _btnToggleMoneyFlow.Text = "자금흐름 ON";
+                    _btnToggleMoneyFlow.BackColor = Color.FromArgb(52, 34, 16);
+                    _btnToggleMoneyFlow.ForeColor = Color.FromArgb(255, 195, 80);
+                    _btnToggleMoneyFlow.FlatAppearance.BorderColor = Color.FromArgb(255, 165, 40);
+                }
+                else
+                {
+                    _btnToggleMoneyFlow.Text = "자금흐름 OFF";
+                    _btnToggleMoneyFlow.BackColor = Color.FromArgb(22, 26, 36);
+                    _btnToggleMoneyFlow.ForeColor = Color.FromArgb(135, 150, 175);
+                    _btnToggleMoneyFlow.FlatAppearance.BorderColor = Color.FromArgb(62, 74, 96);
+                }
+            }
+
+            UpdateEarningsRadarButtonBadge();
+            if (_mnuMoneyFlow != null)
+            {
+                _mnuMoneyFlow.Text = _enableMoneyFlowLeader
+                    ? "🔥 자금 흐름 && 섹터·테마 대장주"
+                    : "🔥 자금 흐름 && 섹터·테마 대장주 (OFF)";
+                _mnuMoneyFlow.ForeColor = _enableMoneyFlowLeader ? SystemColors.ControlText : SystemColors.GrayText;
+            }
         }
 
         private void ShowMarketIntelNewsDialog()
@@ -1153,20 +1253,6 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void ShowKeyStockSummaryDialog()
-        {
-            if (_portfolio.Items.Count == 0)
-            {
-                MessageBox.Show("현재 등록된 종목이 없습니다. 먼저 종목을 추가해주세요.", "중요 종목 브리핑", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-
-            using (var dlg = new KeyStockSummaryDialog(_portfolio.Items, code => SelectAndFocusStock(code)))
-            {
-                dlg.ShowDialog(this);
-            }
-        }
-
         private async void ShowMarketThermometerDialog()
         {
             if (_isOpeningThermometer) return;
@@ -1644,16 +1730,37 @@ namespace GateHelper.StockAdvisor
 
         private void ShowScoreHelpDialog() { using (var dlg = new StockScoreHelpDialog()) dlg.ShowDialog(this); }
 
-        private void ShowEarningsRadarDialog() { using (var dlg = new EarningsRadarDialog(_portfolio.Items)) dlg.ShowDialog(this); }
+        private void ShowEarningsRadarDialog()
+        {
+            if (!_enableEarningsRadar)
+            {
+                MessageBox.Show(
+                    "실적발표 기능이 현재 OFF 상태입니다.\n상단의 [실적발표 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
+                    "실적발표 비활성",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+            using (var dlg = new EarningsRadarDialog(_portfolio.Items)) dlg.ShowDialog(this);
+        }
 
         private void ShowMarketCloseReportDialog()
         {
             if (_portfolio == null || _portfolio.Items.Count == 0) { MessageBox.Show("현재 포트폴리오에 등록된 종목이 없습니다.", "장마감 결산", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
-            using (var dlg = new MarketCloseReportDialog(_portfolio.Items, _macroSnapshot)) dlg.ShowDialog(this);
+            using (var dlg = new MarketCloseReportDialog(_portfolio.Items, _macroSnapshot, _enableEarningsRadar)) dlg.ShowDialog(this);
         }
 
         private void ShowMoneyFlowLeaderDialog()
         {
+            if (!_enableMoneyFlowLeader)
+            {
+                MessageBox.Show(
+                    "자금흐름 대장주 기능이 현재 OFF 상태입니다.\n상단의 [자금흐름 OFF] 버튼을 눌러 ON으로 전환한 뒤 이용해 주세요.",
+                    "자금흐름 비활성",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
             var existingCodes = new HashSet<string>(_portfolio.Items.Select(x => x.StockCode.TrimStart('0')), StringComparer.OrdinalIgnoreCase);
             using (var dlg = new MoneyFlowLeaderDialog(existingCodes, AddStockToWatchlist, (code, owner) => ShowStockEvaluatorDialog(code, owner)))
             {

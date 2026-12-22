@@ -18,6 +18,7 @@ namespace GateHelper.StockAdvisor
     {
         private readonly List<StockHoldingItem> _heldItems;
         private readonly GlobalMarketSnapshot _macroSnapshot;
+        private readonly bool _enableEarningsRadar;
 
         // UI 요소
         private Label _lblHeaderTitle;
@@ -26,13 +27,14 @@ namespace GateHelper.StockAdvisor
         private Button _btnCopyClipboard;
         private Button _btnClose;
 
-        public MarketCloseReportDialog(List<StockHoldingItem> items, GlobalMarketSnapshot macroSnapshot)
+        public MarketCloseReportDialog(List<StockHoldingItem> items, GlobalMarketSnapshot macroSnapshot, bool enableEarningsRadar = true)
         {
             // 현재 보유 중인 종목에 한정 (Quantity > 0 및 현재가 유효)
             _heldItems = (items ?? new List<StockHoldingItem>())
                 .Where(x => x.Quantity > 0 && x.CurrentPrice > 0)
                 .ToList();
             _macroSnapshot = macroSnapshot;
+            _enableEarningsRadar = enableEarningsRadar;
 
             InitializeCustomComponent();
             GenerateAndRenderReport();
@@ -223,8 +225,8 @@ namespace GateHelper.StockAdvisor
                     stopNearItems.Add(Tuple.Create(item, stopPrice));
                 }
 
-                // 어닝 D-Day 경보 (3일 이내)
-                if (item.EarningsDaysRemaining.HasValue && item.EarningsDaysRemaining.Value >= 0 && item.EarningsDaysRemaining.Value <= 3)
+                // 어닝 D-Day 경보 (3일 이내, 실적발표 기능 ON 시에만 반영)
+                if (_enableEarningsRadar && item.EarningsDaysRemaining.HasValue && item.EarningsDaysRemaining.Value >= 0 && item.EarningsDaysRemaining.Value <= 3)
                 {
                     earningsNearItems.Add(item);
                 }
@@ -321,7 +323,11 @@ namespace GateHelper.StockAdvisor
             }
 
             // 3. 어닝 레이더
-            if (earningsNearItems.Count > 0)
+            if (!_enableEarningsRadar)
+            {
+                AppendText("• 실적 레이더 : 실적발표 기능 OFF 상태 (상단 토글에서 ON 시 활성화)\n", Color.FromArgb(145, 160, 180), FontStyle.Regular, 9f);
+            }
+            else if (earningsNearItems.Count > 0)
             {
                 AppendText("• 실적 발표 임박 종목 (어닝 변동성 주의)\n", Color.FromArgb(220, 130, 255), FontStyle.Bold, 9.5f);
                 foreach (var e in earningsNearItems)

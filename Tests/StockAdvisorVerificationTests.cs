@@ -1402,6 +1402,57 @@ class StockAdvisorVerificationTests
                     {
                         WatchlistAutoReconcileService.ResetCooldownForTesting();
                     }
+
+                    // ============================================================
+                    // [Suite 14] 실적발표·자금흐름 상단 ON/OFF 토글 (기본 OFF) & 중요종목 브리핑 삭제 검증
+                    // ============================================================
+                    var defaultAppSettings = new GateHelper.AppSettings();
+                    AssertTrue(
+                        !defaultAppSettings.EnableEarningsRadar && !defaultAppSettings.EnableMoneyFlowLeader,
+                        "S14.1 AppSettings defaults EnableEarningsRadar=false and EnableMoneyFlowLeader=false");
+
+                    string tempMetaDir = Path.Combine(Path.GetTempPath(), "sa_test_meta_r24_" + Guid.NewGuid().ToString("N"));
+                    string prevMetaOverride = GateHelper.Util.MetaFolderOverride;
+                    try
+                    {
+                        GateHelper.Util.MetaFolderOverride = tempMetaDir;
+                        var optToSave = new GateHelper.AppSettings { EnableEarningsRadar = true, EnableMoneyFlowLeader = true };
+                        GateHelper.Util_Option.SaveUserOptions(optToSave);
+                        var optReloaded = GateHelper.Util_Option.LoadUserOptions();
+                        AssertTrue(
+                            optReloaded.EnableEarningsRadar && optReloaded.EnableMoneyFlowLeader,
+                            "S14.2 EnableEarningsRadar & EnableMoneyFlowLeader persist cleanly across restart");
+                    }
+                    finally
+                    {
+                        GateHelper.Util.MetaFolderOverride = prevMetaOverride;
+                        if (Directory.Exists(tempMetaDir)) Directory.Delete(tempMetaDir, true);
+                    }
+
+                    var saAsm = typeof(StockAdvisorControl).Assembly;
+                    AssertTrue(
+                        saAsm.GetType("GateHelper.StockAdvisor.KeyStockSummaryDialog") == null &&
+                        typeof(StockAdvisorControl).GetMethod("ShowKeyStockSummaryDialog", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public) == null,
+                        "S14.3 KeyStockSummaryDialog and ShowKeyStockSummaryDialog completely removed from assembly");
+
+                    using (var closeDlgOff = new MarketCloseReportDialog(
+                        new List<StockHoldingItem>
+                        {
+                            new StockHoldingItem
+                            {
+                                StockCode = "005930", StockName = "삼성전자", Quantity = 1, BuyPrice = 70000m, CurrentPrice = 71000m,
+                                EarningsDaysRemaining = 1, EarningsPeriodTitle = "4Q", EarningsAnnouncementDate = new DateTime(2026, 12, 23)
+                            }
+                        },
+                        null,
+                        enableEarningsRadar: false))
+                    {
+                        var rtbField = typeof(MarketCloseReportDialog).GetField("_rtbReport", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                        string rtbText = (rtbField?.GetValue(closeDlgOff) as System.Windows.Forms.RichTextBox)?.Text ?? string.Empty;
+                        AssertTrue(
+                            rtbText.Contains("실적발표 기능 OFF 상태") && !rtbText.Contains("D-1"),
+                            "S14.4 MarketCloseReportDialog suppresses stale EarningsDaysRemaining when EnableEarningsRadar=false");
+                    }
                 }
                 finally
                 {

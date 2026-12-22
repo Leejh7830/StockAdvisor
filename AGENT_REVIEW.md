@@ -16,6 +16,56 @@
 
 ## 최신 핸드오프
 
+### [Round 24] 실적발표·자금흐름 대장주 상단 ON/OFF 토글 + 중요종목 브리핑 삭제 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 요청**: `[사용자 기능 요청] 실적발표·자금흐름 대장주 ON/OFF 토글 + 중요종목 브리핑 삭제 (2026-12-22)` (`8c77cb4`)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. 항목별 설계 판단 (동의 / 근거 / 기능 위험)
+
+1. **상단 토글 2개 & 공통 설정 저장 (`AppSettings.cs`, `StockAdvisorControl.Layout.cs`) — 동의**
+   - **코드 근거**: 메인 폼 상단 좌측(`pnlLeft`, 폭 `452 → 648`)에 `_btnToggleEarnings`(`실적발표 OFF/ON`)와 `_btnToggleMoneyFlow`(`자금흐름 OFF/ON`) 버튼을 배치하고, 기존 `EnableMarketNews`와 동일하게 `AppSettings`(`user_options.json`)에 `EnableEarningsRadar = false`, `EnableMoneyFlowLeader = false`(기본 OFF)로 영구 저장해 KR/US 공통 적용했다.
+   - **기능 위험**: 매우 협소한 창 폭(1150px 미만)에서는 좌측 헤더 폭 증가로 우측 버튼과의 여백이 줄어들 수 있으나, 메인 창 기본 폭(1360px+) 기준 ~240px 이상 여유가 유지된다.
+
+2. **OFF = 완전 정지(리소스 0), 부가 도구 메뉴는 유지 (`StockAdvisorControl.cs`, `StockAdvisorControl.Sync.cs`) — 동의**
+   - **코드 근거**:
+     - 부가 도구 메뉴 `_mnuEarningsRadar`, `_mnuMoneyFlow`는 숨기지 않고 항상 표시하되 OFF 시 `(OFF)` 표기 및 회색 텍스트로 구분. OFF 상태에서 클릭 시 상단 토글을 켜도록 안내하고 다이얼로그 인스턴스 생성·HTTP 호출을 0건으로 차단한다.
+     - 실적발표 OFF 시 초기 실행·`VisibleChanged`·`RefreshEarningsScheduleAsync` 진입부 및 `await` 완료 후 재검사까지 모두 차단해 네이버/DART 실적 조회 HTTP 0건을 보장한다. ON 전환 시 즉시 `RefreshEarningsScheduleAsync()`를 1회 실행해 데이터를 채운다.
+     - 자금흐름 대장주는 원래 백그라운드 타이머 없이 다이얼로그 진입 시에만 `MoneyFlowLeaderService.FetchCoreMoneyFlowAsync`를 호출하므로, OFF 진입 차단만으로 HTTP·메모리·CPU 사용량이 완전 0이 된다.
+   - **기능 위험**: OFF 상태에서 메뉴를 클릭하면 바로 열리지 않고 1회 안내가 뜨지만, "OFF면 기능 정지·메뉴는 그대로 표시"라는 사용자 확인 답변과 100% 일치한다.
+
+3. **실적발표 파생 표시 정리 (`StockAdvisorControl.Detail.cs`, `MarketCloseReportDialog.cs`) — 동의**
+   - **코드 근거**:
+     - `SetEarningsRadarEnabled(false)` 전환 시 메모리 내 모든 종목의 `EarningsDaysRemaining`, `EarningsPeriodTitle`, `EarningsAnnouncementDate`를 즉시 `null`로 초기화해 오래된 D-day가 잔류하지 않게 했다.
+     - 종목 목록/상세 패널(`StockAdvisorControl.Detail.cs:174, 579`)의 `EarningsRadarService.GetUpcomingUsEarnings` 호출을 `_enableEarningsRadar &&`로 가드해 OFF 시 정적 서비스 접근 자체를 차단했다.
+     - 정규장 마감 리포트(`MarketCloseReportDialog.cs`)에 `bool enableEarningsRadar = true` 파라미터를 추가해 OFF 시 `EarningsDaysRemaining`을 무시하고 `"실적발표 기능 OFF 상태 (상단 토글에서 ON 시 활성화)"`로 명시했다(기존 2-인자 생성자 호환 유지).
+   - **기능 위험**: OFF로 껐다가 다시 ON으로 켤 때 네트워크 지연 동안(수 초) D-day 배지가 일시 비어 있다가 비동기 조회 완료 후 복원된다.
+
+4. **중요종목 브리핑 삭제 (`KeyStockSummaryDialog.cs`, `StockAdvisor.Shared.props`, `StockAdvisorControl.cs`, `StockAdvisorControl.Layout.cs`) — 동의**
+   - **코드 근거**: 전체 코드베이스 `Select-String` 점검 결과 `KeyStockSummaryDialog`는 `StockAdvisorControl.cs:1164` (`ShowKeyStockSummaryDialog`) 단 1곳에서만 참조되었으며, 콜백으로 넘기던 `SelectAndFocusStock`은 메인 컨트롤 공용 메서드이므로 그대로 보존했다. `mnuKeyStock`·`ShowKeyStockSummaryDialog`·`KeyStockSummaryDialog.cs` 및 `.Shared.props` 등록을 완전 삭제했다.
+   - **기능 위험**: 없음 (외부 공유 코드 0건 확인).
+
+5. **부수 UI 수정 포함 (로컬 커밋 `35c93f7`)**:
+   - 사용자 UI 캡처 검토에서 발견된 옵션 창 자동 정리 체크박스(`StockAdvisorOptionDialog.cs:158`) 우측 글자 잘림 및 깨진 이모지(`🔄`)를 함께 정리했다.
+
+#### 2. 변경 파일 목록
+- `AppSettings.cs` — `EnableEarningsRadar`, `EnableMoneyFlowLeader` (기본값 `false`) 추가
+- `Modules\StockAdvisor\StockAdvisorControl.Layout.cs` — 상단 `실적발표 OFF/ON`, `자금흐름 OFF/ON` 토글 추가, `mnuKeyStock` 메뉴 제거, `_mnuMoneyFlow` 필드화
+- `Modules\StockAdvisor\StockAdvisorControl.cs` — 토글 로드/저장·스타일 갱신·OFF 클릭 차단·ON 즉시 재조회 구현, `ShowKeyStockSummaryDialog` 제거
+- `Modules\StockAdvisor\StockAdvisorControl.Sync.cs` — `RefreshEarningsScheduleAsync`·`UpdateEarningsRadarButtonBadge` OFF 차단
+- `Modules\StockAdvisor\StockAdvisorControl.Detail.cs` — 174행·579행 `GetUpcomingUsEarnings` OFF 가드
+- `Modules\StockAdvisor\MarketCloseReportDialog.cs` — `enableEarningsRadar` 플래그 연동 및 OFF 시 실적 항목 표시 억제
+- `Modules\StockAdvisor\KeyStockSummaryDialog.cs` *(삭제)* & `StockAdvisor.Shared.props` — 중요종목 브리핑 제거
+- `Modules\StockAdvisor\StockAdvisorOptionDialog.cs` — 자동 정리 체크박스 문구 잘림·깨진 이모지 수정 (`35c93f7`)
+- `Tests\StockAdvisorVerificationTests.cs` — Suite 14 (`S14.1~S14.4`) 추가
+
+#### 3. 빌드 및 테스트 검증 결과
+- **Release Rebuild (`MSBuild /p:Configuration=Release /t:Rebuild`)**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **103 PASSED, 0 FAILED** (`S14.1` 기본 OFF, `S14.2` 영구 저장 왕복, `S14.3` `KeyStockSummaryDialog` 완전 제거, `S14.4` 마감 리포트 OFF 시 오래된 D-day 억제)
+
+---
+
 ### [사용자 기능 요청] 실적발표·자금흐름 대장주 ON/OFF 토글 + 중요종목 브리핑 삭제 (2026-12-22)
 - **작성자**: Muse (사용자 승인 기능 요청 기록)
 - **상태**: 구현 대기 (`waiting_for_antigravity`)

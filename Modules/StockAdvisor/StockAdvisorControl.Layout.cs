@@ -23,11 +23,11 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(12, 8, 12, 8)
             };
 
-            // 좌측: 타이틀, KR/US 마켓 전환 토글 및 시장 상태 신호등 뱃지
+            // 좌측: 타이틀, KR/US 마켓 전환 토글, 시장 상태 신호등·체온계 및 부가기능 ON/OFF 토글
             var pnlLeft = new Panel
             {
                 Dock = DockStyle.Left,
-                Width = 452,
+                Width = 648,
                 BackColor = Color.Transparent
             };
 
@@ -111,11 +111,30 @@ namespace GateHelper.StockAdvisor
             var ttThermo = new ToolTip();
             ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피/S&P500 체온계 · 글로벌 공포탐욕)가 열립니다.");
 
+            // 상단 부가기능 ON/OFF 토글 (실적발표 / 자금흐름 — 기본 OFF, OFF 시 HTTP·리소스 0)
+            _btnToggleEarnings = CreateNeonButton("실적발표 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
+            _btnToggleEarnings.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
+            _btnToggleEarnings.Size = new Size(94, 34);
+            _btnToggleEarnings.Location = new Point(450, 2);
+            _btnToggleEarnings.Click += (s, e) => SetEarningsRadarEnabled(!_enableEarningsRadar);
+
+            _btnToggleMoneyFlow = CreateNeonButton("자금흐름 OFF", Color.FromArgb(22, 26, 36), Color.FromArgb(62, 74, 96), Color.FromArgb(135, 150, 175));
+            _btnToggleMoneyFlow.Font = new Font("Malgun Gothic", 8.2f, FontStyle.Bold);
+            _btnToggleMoneyFlow.Size = new Size(94, 34);
+            _btnToggleMoneyFlow.Location = new Point(550, 2);
+            _btnToggleMoneyFlow.Click += (s, e) => SetMoneyFlowLeaderEnabled(!_enableMoneyFlowLeader);
+
+            var ttAuxToggle = new ToolTip();
+            ttAuxToggle.SetToolTip(_btnToggleEarnings, "실적발표 캘린더·어닝 레이더 ON/OFF (OFF 시 일정 조회·배지·리소스 0)");
+            ttAuxToggle.SetToolTip(_btnToggleMoneyFlow, "자금흐름·섹터/테마 대장주 ON/OFF (OFF 시 수집 정지·리소스 0)");
+
             pnlLeft.Controls.Add(lblHeaderTitle);
             pnlLeft.Controls.Add(_btnMarketKr);
             pnlLeft.Controls.Add(_btnMarketUs);
             pnlLeft.Controls.Add(_lblTrafficLight);
             pnlLeft.Controls.Add(_lblMarketThermometer);
+            pnlLeft.Controls.Add(_btnToggleEarnings);
+            pnlLeft.Controls.Add(_btnToggleMoneyFlow);
 
             // 우측: 핵심 액션 버튼 (가로 1행 나열 FlowLayoutPanel)
             var flpButtons = new FlowLayoutPanel
@@ -203,10 +222,8 @@ namespace GateHelper.StockAdvisor
             mnuMarketClose.Click += (s, e) => ShowMarketCloseReportDialog();
             _mnuEarningsRadar = new ToolStripMenuItem("📅 실적발표 캘린더 && 어닝 레이더");
             _mnuEarningsRadar.Click += (s, e) => ShowEarningsRadarDialog();
-            var mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 && 섹터·테마 대장주");
-            mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
-            var mnuKeyStock = new ToolStripMenuItem("중요 종목 요약 브리핑");
-            mnuKeyStock.Click += (s, e) => ShowKeyStockSummaryDialog();
+            _mnuMoneyFlow = new ToolStripMenuItem("🔥 자금 흐름 && 섹터·테마 대장주");
+            _mnuMoneyFlow.Click += (s, e) => ShowMoneyFlowLeaderDialog();
             var mnuLastCoaching = new ToolStripMenuItem("🤖 마지막 AI 종합진단 다시 보기");
             mnuLastCoaching.Click += (s, e) => ShowLastPortfolioCoachingDialog();
             var mnuOrderCompare = new ToolStripMenuItem("MTS/HTS 자동청산(익절·손절) 설정 대조기");
@@ -226,9 +243,8 @@ namespace GateHelper.StockAdvisor
 
             cmsMoreTools.Items.Add(mnuMarketClose);
             cmsMoreTools.Items.Add(_mnuEarningsRadar);
-            cmsMoreTools.Items.Add(mnuMoneyFlow);
+            cmsMoreTools.Items.Add(_mnuMoneyFlow);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
-            cmsMoreTools.Items.Add(mnuKeyStock);
             cmsMoreTools.Items.Add(mnuLastCoaching);
             cmsMoreTools.Items.Add(mnuOrderCompare);
             cmsMoreTools.Items.Add(new ToolStripSeparator());

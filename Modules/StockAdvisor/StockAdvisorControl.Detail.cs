@@ -171,7 +171,7 @@ namespace GateHelper.StockAdvisor
                         : ((item.IsBrokerOrderSet ? "[HTS 자동청산 설정 완료]" : "[HTS 자동청산 미설정]") +
                            (item.IsReservedBuyOrderSet ? " · [추가매수 예약 걸림]" : ""));
 
-                    var usEarnAlert = _activeMarket == MarketRegion.US
+                    var usEarnAlert = (_enableEarningsRadar && _activeMarket == MarketRegion.US)
                         ? EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3)
                         : null;
                     string earnTag = usEarnAlert != null
@@ -576,7 +576,7 @@ namespace GateHelper.StockAdvisor
             string krwDetailSub = _activeMarket == MarketRegion.US && item.CurrentPrice > 0m
                 ? $" ({MarketFormatHelper.FormatKrwApprox(item.CurrentPrice)})"
                 : string.Empty;
-            var detailEarn = _activeMarket == MarketRegion.US
+            var detailEarn = (_enableEarningsRadar && _activeMarket == MarketRegion.US)
                 ? EarningsRadarService.GetUpcomingUsEarnings(item.StockCode, 3)
                 : null;
             string detailEarnBadge = detailEarn != null
