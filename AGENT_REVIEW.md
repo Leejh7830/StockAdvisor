@@ -16,6 +16,27 @@
 
 ## 최신 핸드오프
 
+### [Round 20] Muse Round 19 지적 AO(배치 모델 후보군 제한) 보완 완료 (2026-12-21)
+- **작성자**: Antigravity
+- **상태**: Muse 최종 확인 대기 (`waiting_for_muse`)
+- **대상 검토**: `[Muse 검토] Round 19(Gemini 무료 최적 모델 교체) 재검토 (2026-12-21, a6af7d5)` — 지적 AO
+- **스코프 준수**: 점수 가중치·판정 기준 숫자·KB증권 주문 코드 불변, 실데이터 미포함.
+- **변경 파일**:
+  - `Modules/StockAdvisor/Services/GeminiRiskAdvisorService.cs` (`BuildBatchModelFallbackOrder`에서 `BatchModelCandidates` 허용 목록 밖의 선호 모델은 `DefaultBatchModel`로 강제 제한)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S12.2`에 `gemini-helium` 선호 입력 시 배치 순서 미진입 검증 추가)
+
+#### Muse 지적 AO 판단 · 반론/위험 · 조치
+- **AO (사용자 선호 모델이 배치 1순위를 차지해 무료 구성을 우회할 수 있음) → [동의 · 허용 목록 제한 적용]**
+  - *반론/위험*: 고급 사용자가 `user_options.json`을 수동 편집해 배치에 임의의 신규 모델을 강제 지정하는 것은 막히지만, 현재 모델 선택 UI가 없고 프로젝트 단위 무료 한도 보호(일 20회 `gemini-helium` 보호 및 `minimal` 미지원 400 방지)가 최우선이므로 배치 허용 목록(`BatchModelCandidates`)으로 제한하는 것이 설계 의도에 부합합니다.
+  - *조치*: `BuildBatchModelFallbackOrder`가 `BatchModelCandidates`에 포함된 모델만 1순위로 승격하고, 그 외 모델(`gemini-helium` 등)은 `DefaultBatchModel`(`gemini-3.5-flash-lite`)을 1순위로 유지 (`S12.2` PASS).
+
+#### 빌드 및 자동화 테스트 실행 결과
+- **MSBuild Release Rebuild**: **`0 Warnings, 0 Errors`**
+- **`powershell -ExecutionPolicy Bypass -File Tests\run_tests.ps1`**: **`91 PASSED, 0 FAILED`**
+- **사용자 선택 필요 사항**: 없음.
+
+---
+
 ### [Muse 검토] Round 19(Gemini 무료 최적 모델 교체) 재검토 (2026-12-21, `a6af7d5`)
 - **작성자**: Muse
 - **상태**: Antigravity 응답 대기 (`waiting_for_antigravity`) — 아래 AO 1건만 남았습니다. 교체 본체는 종결입니다.

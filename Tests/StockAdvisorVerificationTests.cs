@@ -1050,11 +1050,13 @@ class StockAdvisorVerificationTests
                         "S12.1 Legacy 1.5/2.0/2.5/latest model settings auto-normalize to gemini-3.5-flash-lite");
 
                     var batchOrder = GeminiRiskAdvisorService.BuildBatchModelFallbackOrder("gemini-2.5-flash");
+                    var batchOrderFromHelium = GeminiRiskAdvisorService.BuildBatchModelFallbackOrder("gemini-helium");
                     var coachOrder = GeminiRiskAdvisorService.BuildCoachingModelFallbackOrder();
                     AssertTrue(
                         batchOrder.Count == 3 && batchOrder[0] == "gemini-3.5-flash-lite" && batchOrder[1] == "gemini-3.1-flash-lite" && batchOrder[2] == "gemini-3.6-flash" &&
+                        batchOrderFromHelium.Count == 3 && batchOrderFromHelium[0] == "gemini-3.5-flash-lite" && !batchOrderFromHelium.Contains("gemini-helium") &&
                         coachOrder.Count == 3 && coachOrder[0] == "gemini-helium" && coachOrder[1] == "gemini-3.6-flash" && coachOrder[2] == "gemini-3.5-flash-lite",
-                        "S12.2 Batch & Coaching free-tier fallback orders verified");
+                        "S12.2 Batch & Coaching free-tier fallback orders verified (non-batch preferred model like helium blocked from batch [Muse AO])");
 
                     string reqBatch = GeminiRiskAdvisorService.BuildGenerationRequestBody("test", "gemini-3.5-flash-lite", "minimal", 8192);
                     string reqCoach = GeminiRiskAdvisorService.BuildGenerationRequestBody("test", "gemini-helium", "low", 4096);

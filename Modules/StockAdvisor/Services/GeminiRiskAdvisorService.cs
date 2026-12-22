@@ -76,7 +76,10 @@ namespace GateHelper.StockAdvisor.Services
         public static List<string> BuildBatchModelFallbackOrder(string preferredModel = null)
         {
             string pref = NormalizePreferredModel(string.IsNullOrWhiteSpace(preferredModel) ? UserPreferredModel : preferredModel);
-            var list = new List<string> { pref };
+            // [Muse AO] 배치·단건 경로는 무료 고한도·minimal 지원 후보군(BatchModelCandidates) 안으로 제한하여
+            // 일 20회 한도 모델(gemini-helium 등)이 배치 1순위를 차지해 코칭 한도를 소모하거나 400을 유발하는 우회 차단
+            bool isAllowedBatchModel = BatchModelCandidates.Contains(pref, StringComparer.OrdinalIgnoreCase);
+            var list = new List<string> { isAllowedBatchModel ? pref : DefaultBatchModel };
             foreach (var m in BatchModelCandidates)
             {
                 if (!list.Contains(m, StringComparer.OrdinalIgnoreCase)) list.Add(m);
