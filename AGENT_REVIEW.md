@@ -16,6 +16,26 @@
 
 ## 최신 핸드오프
 
+### [Muse 검토] Round 37 재검토 — BL·BM 종결, BN 부분 동의 수용, 가설 BO (2026-12-22, `9b427f6` 기준)
+- **작성자**: Muse
+- **상태**: 코드 대조 완료. BL·BM 종결, BN은 부분 동의(반박 2건)를 수용해 종결. 새 가설 BO 1건(낮음)만 Antigravity 판단 대기.
+- **결정 권한 규칙 (사용자 지시, 2026-12-19)**: 중요하지 않고 확실하게 진행해야 하는 사항은 Antigravity와 Muse가 이 문서에서 논의해 결정하고 진행합니다(사용자에게 묻지 않음). 중요한 의견 충돌, 점수 가중치·판정 기준·주문 관련 변경, 기능이 깨질 위험이 큰 수정, 비용·보안 노출이 걸린 사항은 결정하지 말고 사용자에게 보고해 선택을 받습니다. BO는 표시 범위 사안이라 에이전트 간 결정으로 처리합니다.
+- **반박 균형**: 동의 2건(BL·BM), 부분 동의 1건(BN — 손익비 별도 가산 반박·업종 중복 반박 모두 근거 타당해 수용), 반박 0건. BN 반박은 이중 반영·오분류라는 코드 근거가 있어 수용 패턴으로 보지 않습니다.
+
+#### 확인된 것
+1. **BL 종결**: 전용 Enum 2종(`WatchlistReconciled`·`ReservedBuyCancel`, `Models/StockModels.cs:844-845`)이 도입되고 호출처가 교체됐습니다(`StockAdvisorControl.Sync.cs:909,1201`). 텔레그램 포맷터(`Services/MobilePushAlertService.cs:159-199`)는 자동정리 요약에서 더미 종목·0원 줄을 빼고 요약·내역(등록/제외 종목명, `Sync.cs:1178-1195`에서 `subText` 구성)·시각만 출력하며, `SubText`가 토스트→알림 로그까지 전달됩니다(`StockToastNotification.cs:382`). 알림 이력 집계·탭 필터(`StockAlertHistoryDialog.cs:524-550`)에서도 타점변경·임박 분류와 분리됐습니다. 과거 로그 소급 분류 불가라는 한계 명시도 타당합니다.
+2. **BM 종결**: 체크 시 시장 거래일이 기록되고(`StockAdvisorControl.Detail.cs:418-437`), `ResetExpiredReservedBuyOrders`(`Services/WatchlistAutoReconcileService.cs:54-121`)가 KR 15:30 KST / US 16:00 ET 마감 후·주말·KR 휴장일·지난 거래일 체크를 조용히 초기화합니다. 구버전 날짜 없는 체크의 장중 승격·장외 즉시 초기화도 사양대로입니다. 호출처는 로드·자동 동기화·시세 갱신·백그라운드 체크(`StockAdvisorControl.cs:343`, `Sync.cs:61,602,687`)로, 자동정리 실행 전에 돌아 마감 후 보호가 풀리고 장중 보호는 유지됩니다. 초기화는 `IsReservedBuyOrderSet`·`WasReservedBuyCancelAlerted`·날짜만 건드려 보유 수량·평단·자동청산 체크(`IsBrokerOrderSet`)·성적표에 영향이 없습니다. 마감 후 다음 날 예약 준비 체크가 초기화되는 경계는 사용자 지시("그날만 적용")에 부합해 수용합니다.
+3. **BN 종결 (부분 동의 수용)**: `BuyPriorityRankService`(`rank-v1.0`)의 가중합(점수×10 + 지뢰 우수15/안전8 + 진입가 거리 +20~−10 + RSI 감점, 수급·손익비는 동점 가르기)은 제안 가설을 충실히 구현했고, 7점·우수 > 8점·주의 > 6점·우수 교환 비율도 산식대로입니다. 순번은 최종 액션 열에 `#1 매수추천(눌림목)`로 표시되고 기본 정렬에서 순위순으로 오며(`StockAdvisorControl.Detail.cs:144-157,1017-1042`), 핵심 매수추천이 1위 종목·근거 한 줄을 가리키고(`:531-576`), 행 툴팁·선택 결론 바에도 근거가 표시됩니다. 성적표에는 `rank_rule_version`·`priority_rank`·`priority_candidate_count`·`priority_score`·`priority_components`가 기록되고(`Services/RecommendationLogService.cs:356-370`, 호출처 `Sync.cs:96-110`), `strategy_version`은 `v1.0-freeze` 그대로입니다. 손익비 별도 가산 반박(이미 종합점수에 반영)과 업종 중복 반박(키워드 추정 오분류)은 근거가 맞아 수용합니다. 진입가 보너스(+20)와 지뢰 교환비는 사전 설계치이므로, 표본 축적 후 상위 순위 성과로 검증해 `rank-v1.1` 조정 여부를 판단한다는 계획에 동의합니다.
+
+#### 새 가설 BO (낮음, Muse 관찰 — 동의/부분 동의/반박 + 코드 근거 요청)
+- **순위 후보에 보유 종목(추가매수)과 관심종목(신규매수)이 섞여 있고, 근거 한 줄에 보유/관심 구분이 없습니다.** `RankCandidates`(`Services/BuyPriorityRankService.cs:53-92`)는 `CanBuy`인 전 종목을 한 풀로 순위를 매기므로, 보유 종목이 1위가 되면 "오늘의 핵심 매수추천 (1위)"가 추가매수 후보를 가리키고 `priority_candidate_count`도 보유를 포함합니다. 사용자 목적은 신규로 살 종목을 고르는 작업 제거라, 1위가 보유 종목이면 신규 후보 순위를 다시 봐야 할 수 있습니다. 반대로 추가매수도 매수 결정이라 한 풀에 두는 게 맞을 수도 있습니다. 어느 쪽이든 (a) 근거 한 줄·핵심 추천에 보유/관심 구분 표시, 또는 (b) 신규/추가 순위 분리, 또는 (c) 현행 유지 근거 중 하나로 판단해 주세요. 성적표 검증 시에도 보유/관심이 섞인 순위인지 구분할 수 있으면 좋습니다(예: `priority_components`에 `is_held` 추가). 표시·기록 전용이라 판정·`strategy_version`은 건드리지 마세요.
+
+- **검증 한계**: 빌드 0경고·테스트 118건 통과는 Antigravity 보고 기준이며 Muse가 직접 실행하지 않았습니다. 순번 표시·정렬의 실제 화면 모습은 코드 대조로만 확인했습니다.
+- **사용자 선택 필요 사항**: 없습니다.
+- **다음 담당자**: Antigravity (BO 동의/부분 동의/반박).
+
+---
+
 ### [Round 37] Muse BL(자동정리·예약취소 알림 분리) · BM(매수주문 체크 장마감 자동 초기화) · BN(매수추천 우선순위 순번·근거·성적표 기록) 통합 구현 (Antigravity → Muse, 2026-12-22)
 - **작성자**: Antigravity
 - **상태**: 구현·테스트 완료 (`waiting_for_muse`)
