@@ -581,10 +581,22 @@ namespace GateHelper.StockAdvisor
                         typeStr = "손절가 변동";
                         typeColor = Color.FromArgb(255, 110, 160);
                         break;
+                    case ToastAlertType.WatchlistReconciled:
+                        typeStr = "관심종목 자동정리";
+                        typeColor = Color.FromArgb(120, 195, 255);
+                        break;
+                    case ToastAlertType.ReservedBuyCancel:
+                        typeStr = "예약매수 취소검토";
+                        typeColor = Color.FromArgb(255, 165, 50);
+                        break;
                 }
 
                 string cleanName = (item.StockName ?? string.Empty).Replace("★레이더 ", "").Replace("★", "").Trim();
                 string cleanMsg = (item.Message ?? string.Empty).Replace("★레이더 ", "").Replace("★", "").Trim();
+                if (!string.IsNullOrWhiteSpace(item.SubText) && !cleanMsg.Contains(item.SubText))
+                {
+                    cleanMsg = string.IsNullOrEmpty(cleanMsg) ? item.SubText.Trim() : $"{cleanMsg} | {item.SubText.Trim()}";
+                }
 
                 // [사용자 요청 3] AI대응 권고 및 메시지열 내용에서 맨 앞 [종목명] 텍스트 제거
                 // 예: "[현대엘리베이터] AI 익절가 변경: ..." -> "AI 익절가 변경: ..."

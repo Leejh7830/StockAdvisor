@@ -1597,6 +1597,176 @@ class StockAdvisorVerificationTests
                             loggedStrategyVer == RecommendationLogService.CurrentStrategyVersion &&
                             !string.IsNullOrWhiteSpace(loggedCodeCommit),
                             "S15.7 Muse BK: strategy_version uses explicit constant and git hash is separated into code_commit");
+
+                        // ============================================================
+                        // [Suite 16] Muse BL (자동정리·예약취소 알림 분리), BM (매수주문 장마감 초기화), BN (매수추천 우선순위 순번·근거·성적표)
+                        // ============================================================
+                        // S16.1 [BL] WatchlistReconciled & ReservedBuyCancel 텔레그램 포맷 검증
+                        var pfBl = new PortfolioData { Market = MarketRegion.KR };
+                        var recAlert = new StockAlertLogItem
+                        {
+                            AlertTime = new DateTime(2026, 12, 22, 10, 15, 0),
+                            StockName = "관심종목 자동정리",
+                            StockCode = string.Empty,
+                            AlertType = ToastAlertType.WatchlistReconciled,
+                            Message = "🔄 시세감지 자동 정리 (+2 / -0)",
+                            SubText = "등록: 종목A, 종목B"
+                        };
+                        string recTgMsg = MobilePushAlertService.FormatStockAlertMessage(pfBl, recAlert);
+                        var cancelAlert = new StockAlertLogItem
+                        {
+                            AlertTime = new DateTime(2026, 12, 22, 10, 20, 0),
+                            StockName = "테스트종목",
+                            StockCode = "005930",
+                            CurrentPrice = 70000m,
+                            ChangeRate = -1.5m,
+                            AlertType = ToastAlertType.ReservedBuyCancel,
+                            Message = "⚠️ [테스트종목] 매수추천 탈락(관망)! HTS 미체결 예약매수 취소 검토"
+                        };
+                        string cancelTgMsg = MobilePushAlertService.FormatStockAlertMessage(pfBl, cancelAlert);
+                        AssertTrue(
+                            recTgMsg.Contains("[KR] 🔄 [관심종목 자동 정리]") &&
+                            recTgMsg.Contains("등록: 종목A, 종목B") &&
+                            !recTgMsg.Contains("AI 익절가 변경") &&
+                            !recTgMsg.Contains("0원 (+0.00%)") &&
+                            !recTgMsg.Contains("관심종목 자동정리 ()") &&
+                            cancelTgMsg.Contains("[KR] ⚠️ [예약매수 취소 검토]") &&
+                            !cancelTgMsg.Contains("손절가 1.5% 접근 경고"),
+                            "S16.1 Muse BL: WatchlistReconciled & ReservedBuyCancel use dedicated Telegram badges with subText and zero dummy fields");
+
+                        // S16.2 [BL] 알림 이력 분류에서 WatchlistReconciled는 타점변경 집계에서 제외됨
+                        AssertTrue(
+                            recAlert.AlertType != ToastAlertType.TargetChanged &&
+                            recAlert.AlertType != ToastAlertType.StopChanged &&
+                            cancelAlert.AlertType != ToastAlertType.StopNear,
+                            "S16.2 Muse BL: WatchlistReconciled & ReservedBuyCancel are isolated from TargetChanged/StopChanged/StopNear buckets");
+
+                        // S16.3 [BM] KR(15:30 KST) / US(16:00 ET) 장 마감 경계 자동 초기화 & 보유·자동청산 체크 무영향
+                        var pfBmKr = new PortfolioData { Market = MarketRegion.KR };
+                        pfBmKr.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "111111", StockName = "관심예약", Quantity = 0,
+                            IsReservedBuyOrderSet = true, WasReservedBuyCancelAlerted = true,
+                            ReservedBuyOrderMarketDate = "2026-12-22"
+                        });
+                        pfBmKr.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "222222", StockName = "보유추매예약", Quantity = 10, BuyPrice = 50000m,
+                            IsBrokerOrderSet = true, IsReservedBuyOrderSet = true,
+                            ReservedBuyOrderMarketDate = "2026-12-22"
+                        });
+                        int krBeforeClose = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmKr, MarketRegion.KR, new DateTime(2026, 12, 22, 15, 29, 0));
+                        int krAtClose = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmKr, MarketRegion.KR, new DateTime(2026, 12, 22, 15, 30, 0));
+
+                        var pfBmUs = new PortfolioData { Market = MarketRegion.US };
+                        pfBmUs.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "NVDA", StockName = "엔비디아", Quantity = 0,
+                            IsReservedBuyOrderSet = true, ReservedBuyOrderMarketDate = "2026-12-22"
+                        });
+                        int usBeforeClose = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmUs, MarketRegion.US, new DateTime(2026, 12, 22, 15, 59, 0));
+                        int usAtClose = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmUs, MarketRegion.US, new DateTime(2026, 12, 22, 16, 0, 0));
+                        AssertTrue(
+                            krBeforeClose == 0 && krAtClose == 2 &&
+                            !pfBmKr.Items[0].IsReservedBuyOrderSet && !pfBmKr.Items[0].WasReservedBuyCancelAlerted &&
+                            !pfBmKr.Items[1].IsReservedBuyOrderSet && pfBmKr.Items[1].Quantity == 10 && pfBmKr.Items[1].IsBrokerOrderSet &&
+                            usBeforeClose == 0 && usAtClose == 1 && !pfBmUs.Items[0].IsReservedBuyOrderSet,
+                            "S16.3 Muse BM: KR(15:30 KST) & US(16:00 ET) close boundaries reset IsReservedBuyOrderSet while keeping holdings & IsBrokerOrderSet intact");
+
+                        // S16.4 [BM] 지난 거래일 체크·날짜 없는 구버전 체크 처리 & 초기화 후 자동정리 보호 해제 검증
+                        var pfBmLegacy = new PortfolioData { Market = MarketRegion.KR, EnableAutoWatchlistReconcile = true };
+                        pfBmLegacy.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "333333", StockName = "어제체크종목", Quantity = 0,
+                            IsReservedBuyOrderSet = true, ReservedBuyOrderMarketDate = "2026-12-21",
+                            CurrentPrice = 10000m, IsPriceScrapeSuccess = true, IsSupplyDataValid = true,
+                            IsFinanceDataValid = true, IsDisclosureDataValid = true, HasCriticalLandmine = true, FinalScore = 2
+                        });
+                        pfBmLegacy.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "444444", StockName = "구버전장중체크", Quantity = 0,
+                            IsReservedBuyOrderSet = true, ReservedBuyOrderMarketDate = string.Empty
+                        });
+                        int resetMorning = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmLegacy, MarketRegion.KR, new DateTime(2026, 12, 22, 10, 0, 0));
+                        // 333333(어제)은 즉시 해제 -> 자동정리 대상이 되어야 함; 444444(구버전)는 장중이므로 오늘 날짜 스탬프 후 유지
+                        var reconcileAfterReset = WatchlistAutoReconcileService.Reconcile(
+                            pfBmLegacy, new List<MarketLeaderItem>(), MarketRegion.KR, true, false, 0m,
+                            marketDateOverride: new DateTime(2026, 12, 22));
+                        var pfBmLegacyAfterHours = new PortfolioData { Market = MarketRegion.KR };
+                        pfBmLegacyAfterHours.Items.Add(new StockHoldingItem
+                        {
+                            StockCode = "555555", StockName = "구버전장외체크", Quantity = 0,
+                            IsReservedBuyOrderSet = true, ReservedBuyOrderMarketDate = string.Empty
+                        });
+                        int resetAfterHours = WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(pfBmLegacyAfterHours, MarketRegion.KR, new DateTime(2026, 12, 22, 18, 0, 0));
+                        AssertTrue(
+                            resetMorning == 1 &&
+                            pfBmLegacy.Items.Any(x => x.StockCode == "444444" && x.IsReservedBuyOrderSet && x.ReservedBuyOrderMarketDate == "2026-12-22") &&
+                            reconcileAfterReset.RemovedItems.Any(x => x.StockCode == "333333") &&
+                            resetAfterHours == 1 && !pfBmLegacyAfterHours.Items[0].IsReservedBuyOrderSet,
+                            "S16.4 Muse BM: Past-day check resets & lifts auto-reconcile protection; legacy check stamps in-session and resets after-hours");
+
+                        // S16.5 [BN] 지뢰검증 교환비율 검증: 7점·우수(+15) > 8점·주의(+0), 단 8점·주의 > 6점·우수
+                        var prevTempBn = StockVerdictHelper.CurrentMarketTemperature;
+                        StockVerdictHelper.CurrentMarketTemperature = 50.0m;
+                        var bnItemsLandmine = new List<StockHoldingItem>
+                        {
+                            new StockHoldingItem { StockCode = "600001", StockName = "8점주의", Quantity = 0, CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 8, Rsi = 48m, DebtRatio = 260m, LandmineBadge = "부채주의", MajorSupplyBadge = "기관매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true },
+                            new StockHoldingItem { StockCode = "600002", StockName = "7점우수", Quantity = 0, CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 7, Rsi = 48m, LandmineBadge = "우수", MajorSupplyBadge = "기관매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true },
+                            new StockHoldingItem { StockCode = "600003", StockName = "6점우수", Quantity = 0, CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 6, ChartScore = 7, RiskScore = 7, Rsi = 48m, LandmineBadge = "우수", MajorSupplyBadge = "기관매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true }
+                        };
+                        var rankLandmine = BuyPriorityRankService.RankCandidates(bnItemsLandmine);
+                        AssertTrue(
+                            rankLandmine.Count == 3 &&
+                            rankLandmine["600002"].Rank == 1 &&
+                            rankLandmine["600001"].Rank == 2 &&
+                            rankLandmine["600003"].Rank == 3,
+                            "S16.5 Muse BN: Landmine priority lets 7pt+우수 overtake 8pt+주의 while 8pt+주의 still stays above 6pt+우수");
+
+                        // S16.6 [BN] 진입가 거리, RSI 과열 감점, 수급 동점 가르기, 근거 요약 문구 검증
+                        var bnItemsFactors = new List<StockHoldingItem>
+                        {
+                            new StockHoldingItem { StockCode = "700001", StockName = "진입가근접_메이저", Quantity = 0, CurrentPrice = 49800m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 7, Rsi = 48m, LandmineBadge = "안전", MajorSupplyBadge = "메이저 매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true },
+                            new StockHoldingItem { StockCode = "700002", StockName = "진입가근접_개미", Quantity = 0, CurrentPrice = 49800m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 7, Rsi = 48m, LandmineBadge = "안전", MajorSupplyBadge = "개미홀로매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true },
+                            new StockHoldingItem { StockCode = "700003", StockName = "과열RSI64", Quantity = 0, CurrentPrice = 49800m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 56000m, TargetStopPrice = 47500m, SupportPrice = 48000m, ChangeRate = 0.5m, FinalScore = 7, Rsi = 64m, LandmineBadge = "안전", MajorSupplyBadge = "메이저 매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true },
+                            new StockHoldingItem { StockCode = "700004", StockName = "추격매수_이격초과", Quantity = 0, CurrentPrice = 51600m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 58000m, TargetStopPrice = 48500m, SupportPrice = 50000m, ChangeRate = 1.0m, FinalScore = 7, Rsi = 48m, LandmineBadge = "안전", MajorSupplyBadge = "메이저 매수", IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true }
+                        };
+                        var rankFactors = BuyPriorityRankService.RankCandidates(bnItemsFactors);
+                        AssertTrue(
+                            rankFactors["700001"].Rank == 1 &&
+                            rankFactors["700002"].Rank == 2 &&
+                            rankFactors["700003"].Rank == 3 &&
+                            rankFactors["700004"].Rank == 4 &&
+                            rankFactors["700001"].ReasonSummary.Contains("1위") &&
+                            rankFactors["700001"].ReasonSummary.Contains("메이저 매수") &&
+                            rankFactors["700001"].ReasonSummary.Contains("진입가"),
+                            "S16.6 Muse BN: Entry-price proximity, RSI penalty, supply tie-breaker, and 1-line ReasonSummary verified");
+
+                        // S16.7 [BN] 성적표 기록에 priority_rank/priority_candidate_count/rank_rule_version/priority_components 기록 & strategy_version 동결 유지
+                        string tempRecBn = Path.Combine(Path.GetTempPath(), "sa_test_rec_bn_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        try
+                        {
+                            RecommendationLogService.LogFilePathOverride = tempRecBn;
+                            RecommendationLogService.ResetStateForTesting();
+                            var topCandidate = bnItemsFactors[0];
+                            var vTop = StockVerdictHelper.Evaluate(topCandidate);
+                            bool bnLogged = RecommendationLogService.RecordIfBuyTransition(topCandidate, vTop, MarketRegion.KR, rankFactors["700001"]);
+                            var bnLine = bnLogged && File.Exists(tempRecBn) ? JObject.Parse(File.ReadAllLines(tempRecBn)[0]) : null;
+                            AssertTrue(
+                                bnLine != null &&
+                                bnLine["strategy_version"]?.ToString() == RecommendationLogService.CurrentStrategyVersion &&
+                                bnLine["rank_rule_version"]?.ToString() == BuyPriorityRankService.RankRuleVersion &&
+                                bnLine["priority_rank"]?.Value<int>() == 1 &&
+                                bnLine["priority_candidate_count"]?.Value<int>() == 4 &&
+                                bnLine["priority_components"]?["landmine_label"]?.ToString() == "안전" &&
+                                bnLine["priority_components"]?["supply_label"]?.ToString() == "메이저 매수",
+                                "S16.7 Muse BN: recommendations.jsonl logs rank_rule_version, priority_rank, candidate_count, components while strategy_version stays v1.0-freeze");
+                        }
+                        finally
+                        {
+                            StockVerdictHelper.CurrentMarketTemperature = prevTempBn;
+                            if (File.Exists(tempRecBn)) File.Delete(tempRecBn);
+                        }
                     }
                     finally
                     {

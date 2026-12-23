@@ -51,6 +51,74 @@ namespace GateHelper.StockAdvisor.Services
             }
         }
 
+        /// <summary>
+        /// [Muse BM] 당일 한정 예약매수 체크(IsReservedBuyOrderSet) 장 마감 후 자동 초기화.
+        /// - KR: 15:30 KST 이후 마감 / US: 16:00 ET 이후 마감, 주말·휴장일 포함
+        /// - 체크 거래일(ReservedBuyOrderMarketDate)이 지난 거래일이거나 당일 장 마감 이후면 조용히 초기화
+        /// - 날짜가 비어 있는 구버전 체크는 현재 정규장 중이면 오늘 날짜로 스탬프(당일 유지 후 마감 초기화), 장외면 즉시 초기화
+        /// - 보유종목 수량·평단·자동청산 체크(IsBrokerOrderSet)·성적표는 일절 건드리지 않음
+        /// </summary>
+        public static int ResetExpiredReservedBuyOrders(PortfolioData portfolio, MarketRegion market, DateTime? marketNowOverride = null)
+        {
+            if (portfolio?.Items == null || portfolio.Items.Count == 0) return 0;
+
+            DateTime marketNow = marketNowOverride ?? (market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow);
+            string todayStr = marketNow.ToString("yyyy-MM-dd");
+            bool isWeekendOrHoliday = marketNow.DayOfWeek == DayOfWeek.Saturday ||
+                                      marketNow.DayOfWeek == DayOfWeek.Sunday ||
+                                      (market == MarketRegion.KR && StockVerdictHelper.IsKrxHoliday(marketNow));
+            bool isAfterClose = market == MarketRegion.US
+                ? (marketNow.Hour >= 16)
+                : (marketNow.Hour > 15 || (marketNow.Hour == 15 && marketNow.Minute >= 30));
+            bool isBeforeOpen = market == MarketRegion.US
+                ? (marketNow.Hour < 9 || (marketNow.Hour == 9 && marketNow.Minute < 30))
+                : (marketNow.Hour < 9);
+            bool isRegularSession = !isWeekendOrHoliday && !isBeforeOpen && !isAfterClose;
+
+            int resetCount = 0;
+            foreach (var item in portfolio.Items)
+            {
+                if (item == null || !item.IsReservedBuyOrderSet) continue;
+
+                string savedDate = (item.ReservedBuyOrderMarketDate ?? string.Empty).Trim();
+                bool shouldReset = false;
+
+                if (string.IsNullOrEmpty(savedDate))
+                {
+                    if (isRegularSession)
+                    {
+                        // 구버전(날짜 미기록) 체크가 정규장 중에 로드된 경우 오늘 거래일로 승격해 마감 시점에 정리
+                        item.ReservedBuyOrderMarketDate = todayStr;
+                    }
+                    else
+                    {
+                        // 장외·마감·주말에 발견된 날짜 없는 구버전 체크는 어제 잔재로 간주해 즉시 정리
+                        shouldReset = true;
+                    }
+                }
+                else if (!string.Equals(savedDate, todayStr, StringComparison.Ordinal))
+                {
+                    // 지난 거래일 체크 -> 즉시 초기화
+                    shouldReset = true;
+                }
+                else if (isAfterClose || isWeekendOrHoliday)
+                {
+                    // 당일 체크였으나 해당 시장 정규장이 마감됨 -> 초기화
+                    shouldReset = true;
+                }
+
+                if (shouldReset)
+                {
+                    item.IsReservedBuyOrderSet = false;
+                    item.WasReservedBuyCancelAlerted = false;
+                    item.ReservedBuyOrderMarketDate = string.Empty;
+                    resetCount++;
+                }
+            }
+
+            return resetCount;
+        }
+
         private static string NormalizeCode(string code)
         {
             string trimmed = (code ?? string.Empty).Trim();

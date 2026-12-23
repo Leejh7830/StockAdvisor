@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Text;
 using System.Windows.Forms;
@@ -101,6 +102,9 @@ namespace GateHelper.StockAdvisor
                 prevSelectedCode = prevItem.StockCode;
             }
 
+            // [Muse BN] 매수추천(CanBuy) 자동 우선순위 순번·근거 산출 (표시·정렬 전용, 판정 불변)
+            var buyRanks = BuyPriorityRankService.RankCandidates(_portfolio.Items);
+
             try
             {
                 _lvStocks.BeginUpdate();
@@ -140,11 +144,17 @@ namespace GateHelper.StockAdvisor
                     string profitRateDisplay = item.IsWatchlist ? "- " : $"{item.ProfitRate:+0.00;-0.00;0.00}%";
 
                     string actionDisplay = verdict.BadgeText;
+                    BuyPriorityRankInfo rankInfo = null;
                     if (verdict.CanBuy)
                     {
                         string tbRaw = item.TimingBadge ?? string.Empty;
                         if (tbRaw.Contains("골든") || tbRaw.Contains("눌림목")) actionDisplay = "매수추천(눌림목)";
                         else if (tbRaw.Contains("과매도")) actionDisplay = "매수추천(과매도)";
+
+                        if (buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out rankInfo))
+                        {
+                            actionDisplay = $"#{rankInfo.Rank} {actionDisplay}";
+                        }
                     }
 
                     var lvi = new ListViewItem(new[]
@@ -180,6 +190,10 @@ namespace GateHelper.StockAdvisor
                     string earnTip = usEarnAlert != null
                         ? $"\n📅 [어닝 임박 {usEarnAlert.DDayBadge}] {usEarnAlert.EarningsDate:yyyy-MM-dd} 실적 발표 예정 (장 마감 후 ±10~20% 변동성 주의)"
                         : string.Empty;
+                    if (rankInfo != null)
+                    {
+                        earnTip += $"\n🏆 우선순위: {rankInfo.ReasonSummary}";
+                    }
 
                     // 급한 종목 및 HTS 예약매수 걸림(신규/추가매수 취소 검토 포함) 시각적 하이라이트
                     bool isReservedBuy = item.IsReservedBuyOrderSet;
@@ -289,7 +303,7 @@ namespace GateHelper.StockAdvisor
             if (_sortColumn >= 0 && _sortOrder != SortOrder.None)
             {
                 UpdateColumnHeaderSortArrows();
-                _lvStocks.ListViewItemSorter = new StockListViewComparer(_sortColumn, _sortOrder);
+                _lvStocks.ListViewItemSorter = new StockListViewComparer(_sortColumn, _sortOrder, buyRanks);
                 _lvStocks.Sort();
             }
             UpdateColumnHeaderSortArrows();
@@ -404,9 +418,15 @@ namespace GateHelper.StockAdvisor
         {
             if (itm == null) return;
             itm.IsReservedBuyOrderSet = !itm.IsReservedBuyOrderSet;
-            if (!itm.IsReservedBuyOrderSet)
+            if (itm.IsReservedBuyOrderSet)
+            {
+                DateTime mktNow = _activeMarket == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
+                itm.ReservedBuyOrderMarketDate = mktNow.ToString("yyyy-MM-dd");
+            }
+            else
             {
                 itm.WasReservedBuyCancelAlerted = false;
+                itm.ReservedBuyOrderMarketDate = string.Empty;
             }
             SavePortfolio();
             UpdateUi();
@@ -511,8 +531,9 @@ namespace GateHelper.StockAdvisor
             {
                 _lblDetailTitle.Text = "📊 포트폴리오 리스크 & 시장 요약 브리핑";
 
-                // 매수추천 종목 및 리스크 통계 탐색
+                // 매수추천 종목 및 리스크 통계 탐색 (핵심 매수추천은 우선순위 1위 종목으로 자동 지정)
                 StockHoldingItem topPick = null;
+                BuyPriorityRankInfo topPickRank = null;
                 int dangerCount = 0;
                 int buyCount = 0;
                 int holdCount = 0;
@@ -520,6 +541,7 @@ namespace GateHelper.StockAdvisor
 
                 if (_portfolio?.Items != null)
                 {
+                    var detailRanks = BuyPriorityRankService.RankCandidates(_portfolio.Items);
                     foreach (var p in _portfolio.Items)
                     {
                         if (p.Quantity > 0) holdCount++;
@@ -529,7 +551,15 @@ namespace GateHelper.StockAdvisor
                         if (!p.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(p.StockName) && v.CanBuy)
                         {
                             buyCount++;
-                            if (topPick == null) topPick = p;
+                            if (detailRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(p.StockCode), out var rInfo) && rInfo.Rank == 1)
+                            {
+                                topPick = p;
+                                topPickRank = rInfo;
+                            }
+                            else if (topPick == null)
+                            {
+                                topPick = p;
+                            }
                         }
                         else if (v.BadgeText.Contains("급락") || v.BadgeText.Contains("비중축소") || v.BadgeText.Contains("매수금지") ||
                                  (p.IsPriceScrapeSuccess && p.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent))
@@ -543,7 +573,10 @@ namespace GateHelper.StockAdvisor
                 {
                     if (topPick != null)
                     {
-                        _lblFinalVerdict.Text = $"【 오늘의 핵심 매수추천 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
+                        string reasonLine = topPickRank != null
+                            ? topPickRank.ReasonSummary
+                            : "20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
+                        _lblFinalVerdict.Text = $"【 오늘의 핵심 매수추천 (1위) 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n{reasonLine}";
                         _lblFinalVerdict.BackColor = Color.FromArgb(18, 48, 32);
                         _lblFinalVerdict.ForeColor = Color.FromArgb(100, 255, 180);
                     }
@@ -584,13 +617,22 @@ namespace GateHelper.StockAdvisor
                 : string.Empty;
             _lblDetailTitle.Text = $"{item.StockName} ({item.StockCode}) | {MarketFormatHelper.FormatPrice(item.CurrentPrice, _activeMarket)}{overDetailTag}{krwDetailSub} ({chgSign}{item.ChangeRate:F2}%){orderBadge}{detailEarnBadge}";
 
-            // 2. AI 참모 최종 결론 바 (0.1초 직관 배지 + 1줄 행동 지침)
+            // 2. AI 참모 최종 결론 바 (0.1초 직관 배지 + 우선순위 근거 + 1줄 행동 지침)
             if (_lblFinalVerdict != null)
             {
                 string earnWarnPrefix = detailEarn != null
                     ? $"[어닝임박 {detailEarn.DDayBadge} · 실적발표 변동성 주의] "
                     : string.Empty;
-                _lblFinalVerdict.Text = $"{verdict.TitleText}\n{earnWarnPrefix}{verdict.GuideText}";
+                string rankPrefix = string.Empty;
+                if (verdict.CanBuy && _portfolio?.Items != null)
+                {
+                    var itemRanks = BuyPriorityRankService.RankCandidates(_portfolio.Items);
+                    if (itemRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out var selRank))
+                    {
+                        rankPrefix = $"[우선순위 {selRank.ReasonSummary}] ";
+                    }
+                }
+                _lblFinalVerdict.Text = $"{verdict.TitleText}\n{rankPrefix}{earnWarnPrefix}{verdict.GuideText}";
                 _lblFinalVerdict.BackColor = verdict.BackColor;
                 _lblFinalVerdict.ForeColor = verdict.ForeColor;
             }
@@ -881,7 +923,8 @@ namespace GateHelper.StockAdvisor
 
             UpdateColumnHeaderSortArrows();
 
-            _lvStocks.ListViewItemSorter = new StockListViewComparer(_sortColumn, _sortOrder);
+            var clickRanks = _portfolio?.Items != null ? BuyPriorityRankService.RankCandidates(_portfolio.Items) : null;
+            _lvStocks.ListViewItemSorter = new StockListViewComparer(_sortColumn, _sortOrder, clickRanks);
             _lvStocks.Sort();
         }
 
@@ -914,11 +957,13 @@ namespace GateHelper.StockAdvisor
     {
         public int ColumnIndex { get; set; } = -1;
         public SortOrder Order { get; set; } = SortOrder.None;
+        private readonly Dictionary<string, BuyPriorityRankInfo> _buyRanks;
 
-        public StockListViewComparer(int column, SortOrder order)
+        public StockListViewComparer(int column, SortOrder order, Dictionary<string, BuyPriorityRankInfo> buyRanks = null)
         {
             ColumnIndex = column;
             Order = order;
+            _buyRanks = buyRanks;
         }
 
         public int Compare(object x, object y)
@@ -972,12 +1017,19 @@ namespace GateHelper.StockAdvisor
                 case 11: // 5일 거래량 (수치 정렬)
                     result = itemX.VolumeRatio.CompareTo(itemY.VolumeRatio);
                     break;
-                case 12: // 권고 지침 / 최종 액션 (우선순위 정렬: 매수추천 > 과열주의 > 관망 > 급락주의 > 비중축소/매수금지)
+                case 12: // 권고 지침 / 최종 액션 (우선순위 정렬: 매수추천(#1->#2->#3) > 과열주의 > 관망 > 급락주의 > 비중축소/매수금지)
                     string actX = lviX.SubItems.Count > 12 ? lviX.SubItems[12].Text : string.Empty;
                     string actY = lviY.SubItems.Count > 12 ? lviY.SubItems[12].Text : string.Empty;
                     int prioX = StockVerdictHelper.GetActionPriority(actX);
                     int prioY = StockVerdictHelper.GetActionPriority(actY);
                     result = prioX.CompareTo(prioY);
+                    if (result == 0 && _buyRanks != null &&
+                        _buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(itemX.StockCode), out var rx) &&
+                        _buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(itemY.StockCode), out var ry))
+                    {
+                        // Descending 기본 정렬에서 Rank 1이 최상단에 오도록 역순 비교 (Ascending 시 자연 반전)
+                        result = ry.Rank.CompareTo(rx.Rank);
+                    }
                     if (result == 0)
                     {
                         result = string.Compare(actX, actY, StringComparison.CurrentCultureIgnoreCase);

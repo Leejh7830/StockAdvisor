@@ -462,6 +462,11 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public bool IsReservedBuyOrderSet { get; set; } = false;
 
+        /// <summary>
+        /// [Muse BM] 예약매수 체크가 설정된 해당 시장 거래일 (yyyy-MM-dd, 장 마감 후 자동 초기화 기준)
+        /// </summary>
+        public string ReservedBuyOrderMarketDate { get; set; } = string.Empty;
+
         // --- 객관적 정량 지표 & 4대 점수 체계 ---
         /// <summary>
         /// 차트 점수 (1~10점): 20일 일봉 정배열, 거래량 수급, 추세 기반 (가중치 30%)
@@ -836,8 +841,10 @@ namespace GateHelper.StockAdvisor.Models
         TargetNear,     // [신규] 목표가 1.5% 이내 도달 임박 (분할 익절 준비)
         StopNear,       // [신규] 손절가 1.5% 이내 접근 임박 (리스크 방어 경고)
         BuyNear,        // [신규] 관심종목 매수가 1.5% 이내 접근 임박 (분할 매수 준비)
-        TargetChanged,  // [신규] 앱주문 종목 익절가 변경 감지 (MTS/HTS 정정 권고)
-        StopChanged     // [신규] 앱주문 종목 손절가 변경 감지 (MTS/HTS 정정 권고)
+        TargetChanged,        // [신규] 앱주문 종목 익절가 변경 감지 (MTS/HTS 정정 권고)
+        StopChanged,          // [신규] 앱주문 종목 손절가 변경 감지 (MTS/HTS 정정 권고)
+        WatchlistReconciled,  // [Muse BL] 시세감지 관심종목 자동 정리 요약 알림
+        ReservedBuyCancel     // [Muse BL] 매수추천 탈락에 따른 HTS 예약매수 취소 검토 알림
     }
 
     /// <summary>
@@ -854,6 +861,7 @@ namespace GateHelper.StockAdvisor.Models
         public decimal TriggerPrice { get; set; } = 0m;
         public decimal ChangeRate { get; set; } = 0m;
         public string Message { get; set; } = string.Empty;
+        public string SubText { get; set; } = string.Empty;
         public bool IsRead { get; set; } = false;
     }
 

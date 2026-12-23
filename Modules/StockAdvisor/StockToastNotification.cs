@@ -103,6 +103,14 @@ namespace GateHelper.StockAdvisor
                     accentColor = Color.FromArgb(255, 110, 160); // 핑크 로즈
                     actionStatus = "AI 손절가 변동 알림";
                     break;
+                case ToastAlertType.WatchlistReconciled:
+                    accentColor = Color.FromArgb(120, 195, 255); // 스카이 블루 (요약 알림)
+                    actionStatus = "관심종목 자동 정리";
+                    break;
+                case ToastAlertType.ReservedBuyCancel:
+                    accentColor = Color.FromArgb(255, 165, 50);  // 오렌지 (예약매수 취소 검토)
+                    actionStatus = "예약매수 취소 검토";
+                    break;
                 default:
                     accentColor = Color.FromArgb(0, 216, 255);
                     actionStatus = "가격 알림";
@@ -352,6 +360,12 @@ namespace GateHelper.StockAdvisor
                     case ToastAlertType.StopChanged:
                         defaultMsg = $"[{stockName} AI 권고 손절가 {MarketFormatHelper.Fmt(triggerPrice)}으로 변동]";
                         break;
+                    case ToastAlertType.WatchlistReconciled:
+                        defaultMsg = "시세감지 관심종목 자동 정리 완료";
+                        break;
+                    case ToastAlertType.ReservedBuyCancel:
+                        defaultMsg = $"[{stockName}] 매수추천 탈락 — HTS 예약매수 취소 검토";
+                        break;
                     default:
                         defaultMsg = $"[{stockName} 가격 알림]";
                         break;
@@ -368,6 +382,7 @@ namespace GateHelper.StockAdvisor
                     TriggerPrice = triggerPrice,
                     ChangeRate = changeRate,
                     Message = message ?? defaultMsg,
+                    SubText = subText ?? string.Empty,
                     IsRead = false
                 });
             }

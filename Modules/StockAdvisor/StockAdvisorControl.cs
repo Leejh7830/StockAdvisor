@@ -340,6 +340,10 @@ namespace GateHelper.StockAdvisor
                             itm.EarningsAnnouncementDate = null;
                         }
                     }
+                    if (WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(_portfolio, _activeMarket) > 0)
+                    {
+                        SavePortfolio();
+                    }
                 }
                 else
                 {

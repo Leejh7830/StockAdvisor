@@ -58,6 +58,7 @@ namespace GateHelper.StockAdvisor
                     }
                 }
 
+                WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(_portfolio, _activeMarket);
                 SavePortfolio();
                 UpdateUi();
                 await RefreshMarketThermometerAsync();
@@ -96,11 +97,17 @@ namespace GateHelper.StockAdvisor
             {
                 if (_portfolio == null || _portfolio.Items == null || _portfolio.Items.Count == 0) return;
                 var snapshot = _portfolio.Items.ToList();
+                var buyRanks = BuyPriorityRankService.RankCandidates(snapshot);
                 foreach (var item in snapshot)
                 {
                     if (item == null || item.IsLongTermEtf) continue;
                     var verdict = StockVerdictHelper.Evaluate(item);
-                    RecommendationLogService.RecordIfBuyTransition(item, verdict, _activeMarket);
+                    BuyPriorityRankInfo rankInfo = null;
+                    if (verdict.CanBuy)
+                    {
+                        buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out rankInfo);
+                    }
+                    RecommendationLogService.RecordIfBuyTransition(item, verdict, _activeMarket, rankInfo);
                     if (!verdict.CanBuy)
                     {
                         RecommendationLogService.RecordRejectedIfEligible(item, verdict, _activeMarket);
@@ -592,6 +599,12 @@ namespace GateHelper.StockAdvisor
             if (_portfolio.Items.Count == 0 && !_portfolio.EnableLeaderRadarAutoAlert && !_portfolio.EnableAutoWatchlistReconcile) return;
             if (_isAiDiagnosing || _isRefreshingPrice) return;
 
+            if (WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(_portfolio, _activeMarket) > 0)
+            {
+                SavePortfolio();
+                UpdateUi();
+            }
+
             Form parentForm = this.FindForm();
             bool isMinimizedOrHidden = (parentForm == null || !parentForm.Visible || parentForm.WindowState == FormWindowState.Minimized);
             bool isControlVisible = this.Visible && !isMinimizedOrHidden;
@@ -671,6 +684,7 @@ namespace GateHelper.StockAdvisor
                 // 최소화 백그라운드에서도 시장 체온(공포장 방어 모드)을 최신화한 뒤 가격 터치 판정 수행
                 await RefreshMarketThermometerAsync();
                 await RefreshPricesInternalAsync();
+                WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(_portfolio, _activeMarket);
                 RecordBuyRecommendationsSnapshot();
                 await RunAutoWatchlistReconcileIfEnabledAsync();
                 CheckAndDispatchPriceTouchAlerts();
@@ -892,7 +906,7 @@ namespace GateHelper.StockAdvisor
                                     cancelItem.CurrentPrice,
                                     refBuy,
                                     cancelItem.ChangeRate,
-                                    ToastAlertType.StopNear,
+                                    ToastAlertType.ReservedBuyCancel,
                                     onClickAction: () => SelectAndFocusStock(cancelItem.StockCode),
                                     message: $"⚠️ [{cancelItem.StockName}] 매수추천 탈락({reasonBadge})! HTS 미체결 예약매수 취소 검토"
                                 );
@@ -1184,7 +1198,7 @@ namespace GateHelper.StockAdvisor
                                 0m,
                                 0m,
                                 0m,
-                                ToastAlertType.TargetChanged,
+                                ToastAlertType.WatchlistReconciled,
                                 onClickAction: () => BringHostWindowToFront(),
                                 message: headline,
                                 subText: subText);

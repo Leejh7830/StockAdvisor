@@ -22,6 +22,7 @@
     <Compile Include="Modules\StockAdvisor\Services\OutcomeTrackingService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\RecommendationScorecardService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs" />
+    <Compile Include="Modules\StockAdvisor\Services\BuyPriorityRankService.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">

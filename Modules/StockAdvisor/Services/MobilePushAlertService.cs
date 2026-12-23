@@ -143,26 +143,7 @@ namespace GateHelper.StockAdvisor.Services
 
             try
             {
-                string mktPrefix = (portfolio.Market == MarketRegion.US || MarketFormatHelper.IsUsTicker(alertItem.StockCode)) ? "[US] " : "[KR] ";
-                string badge = mktPrefix + GetAlertLabel(alertItem.AlertType);
-                string sign = alertItem.ChangeRate >= 0 ? "+" : "";
-                var matchedItem = portfolio.Items?.Find(x =>
-                    !string.IsNullOrWhiteSpace(x.StockCode) &&
-                    x.StockCode.TrimStart('0').Equals((alertItem.StockCode ?? string.Empty).TrimStart('0'), StringComparison.OrdinalIgnoreCase));
-                string link = BuildNaverMobileUrl(alertItem.StockCode, matchedItem?.ReutersCode);
-                string linkLine = !string.IsNullOrEmpty(link) ? $"\n👉 네이버 증권: {link}" : "";
-                string tradePlanLines = BuildTradePlanLines(portfolio, alertItem);
-
-                string msg = string.IsNullOrWhiteSpace(alertItem.Message)
-                    ? $"{badge}\n" +
-                      $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
-                      $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
-                      $"• 기준가: {MarketFormatHelper.Fmt(alertItem.TriggerPrice)}{tradePlanLines}\n" +
-                      $"• 시각: {alertItem.AlertTime:HH:mm:ss}{linkLine}"
-                    : $"{badge}\n" +
-                      $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
-                      $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
-                      $"• 내용: {alertItem.Message}{tradePlanLines}{linkLine}";
+                string msg = FormatStockAlertMessage(portfolio, alertItem);
 
                 if (!string.IsNullOrWhiteSpace(portfolio.TelegramBotToken) && !string.IsNullOrWhiteSpace(portfolio.TelegramChatId))
                 {
@@ -173,6 +154,47 @@ namespace GateHelper.StockAdvisor.Services
             {
                 LogManager.LogException(ex, LogManager.Level.Warning, "MobilePushAlertService.DispatchStockAlertAsync");
             }
+        }
+
+        /// <summary>
+        /// 알림 종류별 텔레그램 본문 포맷터 (자동정리 요약 등 비종목 알림은 더미 종목·0원 줄을 제외하고 내역을 그대로 전달)
+        /// </summary>
+        public static string FormatStockAlertMessage(PortfolioData portfolio, StockAlertLogItem alertItem)
+        {
+            if (alertItem == null) return string.Empty;
+            bool isUs = (portfolio != null && portfolio.Market == MarketRegion.US) || MarketFormatHelper.IsUsTicker(alertItem.StockCode);
+            string mktPrefix = isUs ? "[US] " : "[KR] ";
+            string badge = mktPrefix + GetAlertLabel(alertItem.AlertType);
+
+            if (alertItem.AlertType == ToastAlertType.WatchlistReconciled)
+            {
+                string summaryLine = string.IsNullOrWhiteSpace(alertItem.Message)
+                    ? "시세감지 관심종목 자동 정리 완료"
+                    : alertItem.Message.Trim();
+                string detailLine = !string.IsNullOrWhiteSpace(alertItem.SubText)
+                    ? $"\n• 내역: {alertItem.SubText.Trim()}"
+                    : string.Empty;
+                return $"{badge}\n• 요약: {summaryLine}{detailLine}\n• 시각: {alertItem.AlertTime:HH:mm:ss}";
+            }
+
+            string sign = alertItem.ChangeRate >= 0 ? "+" : "";
+            var matchedItem = portfolio?.Items?.Find(x =>
+                !string.IsNullOrWhiteSpace(x.StockCode) &&
+                x.StockCode.TrimStart('0').Equals((alertItem.StockCode ?? string.Empty).TrimStart('0'), StringComparison.OrdinalIgnoreCase));
+            string link = BuildNaverMobileUrl(alertItem.StockCode, matchedItem?.ReutersCode);
+            string linkLine = !string.IsNullOrEmpty(link) ? $"\n👉 네이버 증권: {link}" : "";
+            string tradePlanLines = BuildTradePlanLines(portfolio, alertItem);
+
+            return string.IsNullOrWhiteSpace(alertItem.Message)
+                ? $"{badge}\n" +
+                  $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
+                  $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
+                  $"• 기준가: {MarketFormatHelper.Fmt(alertItem.TriggerPrice)}{tradePlanLines}\n" +
+                  $"• 시각: {alertItem.AlertTime:HH:mm:ss}{linkLine}"
+                : $"{badge}\n" +
+                  $"• 종목: {alertItem.StockName} ({alertItem.StockCode})\n" +
+                  $"• 현재가: {MarketFormatHelper.Fmt(alertItem.CurrentPrice)} ({sign}{alertItem.ChangeRate:F2}%)\n" +
+                  $"• 내용: {alertItem.Message}{tradePlanLines}{linkLine}";
         }
 
         /// <summary>
@@ -310,6 +332,8 @@ namespace GateHelper.StockAdvisor.Services
                 case ToastAlertType.BuyNear: return "👀 [매수가 1.5% 접근 임박]";
                 case ToastAlertType.TargetChanged: return "🔄 [AI 익절가 변경 — MTS 정정 권고]";
                 case ToastAlertType.StopChanged: return "🔄 [AI 손절가 변경 — MTS 정정 권고]";
+                case ToastAlertType.WatchlistReconciled: return "🔄 [관심종목 자동 정리]";
+                case ToastAlertType.ReservedBuyCancel: return "⚠️ [예약매수 취소 검토]";
                 default: return "🔔 [주식 실시간 알림]";
             }
         }

@@ -16,6 +16,65 @@
 
 ## 최신 핸드오프
 
+### [Round 37] Muse BL(자동정리·예약취소 알림 분리) · BM(매수주문 체크 장마감 자동 초기화) · BN(매수추천 우선순위 순번·근거·성적표 기록) 통합 구현 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: Muse `BL`(`911475b`), `BM`(`2e97b5c`), `BN`(`d219fe7`)
+- **공통 원칙 준수 확인**:
+  - 기존 점수 가중치·판정 기준·`CurrentStrategyVersion = "v1.0-freeze"` **0줄 변경**.
+  - 주문 실행 코드 **0줄 변경** (자동 주문·자동 예약 0건).
+  - 실데이터/비밀정보 **0건**.
+
+#### 1. 항목별 판단 (동의 / 부분 동의 / 반박 + 코드 근거 + 최강 반론/위험)
+
+1. **BL — 자동정리 요약 알림("AI 익절가 변경" 오표시) + 예약매수 취소 검토 알림 분리**: **동의 (전용 Enum 2종 도입·수정 완료)**
+   - **코드 근거**: `StockAdvisorControl.Sync.cs:1187`에서 자동정리 요약이 `ToastAlertType.TargetChanged`를, `:895`에서 예약매수 취소 검토가 `ToastAlertType.StopNear`를 재사용해 텔레그램 배지 오표시·더미 `0원 (+0.00%)` 출력·`subText` 유실·알림 이력 타점변경 탭 혼입이 실제로 발생했다.
+   - **수정**:
+     - `StockModels.cs`: `ToastAlertType.WatchlistReconciled`, `ToastAlertType.ReservedBuyCancel` 추가 및 `StockAlertLogItem.SubText` 필드 추가.
+     - `MobilePushAlertService.cs`: `FormatStockAlertMessage()`를 공개 정적 메서드로 분리하고, `WatchlistReconciled`는 전용 배지(`🔄 [관심종목 자동 정리]`)와 `요약`·`내역(SubText)`·`시각`만 출력(더미 종목명·0원 줄 제거). `ReservedBuyCancel`은 전용 배지(`⚠️ [예약매수 취소 검토]`)로 분리.
+     - `StockAlertHistoryDialog.cs`: `WatchlistReconciled`·`ReservedBuyCancel`을 `changedCount`/`nearCount` 및 타점변경 탭에서 제외하고 전체 탭에 `SubText`와 함께 표시.
+   - **최강 반론 / 기능 위험**: 기존 `stock_alert_history.json`에 이미 저장된 과거 자동정리 로그는 `TargetChanged`로 남아 소급 분류되지 않으나, 신규 알림부터는 100% 정상 분리된다.
+
+2. **BM — 매수주문(예약매수) 체크 장 마감 후 자동 초기화**: **동의 (시장별 마감 기준 + 거래일 필드 도입)**
+   - **코드 근거**: `StockHoldingItem.IsReservedBuyOrderSet`에 체크 날짜가 없어 장 마감·익일 재시작 후에도 예약매수 필터·취소 경보·자동정리 제외 보호가 어제 기준으로 계속 오작동했다.
+   - **수정**:
+     - `StockModels.cs`: `ReservedBuyOrderMarketDate` (`yyyy-MM-dd`) 추가. 체크 토글 시 해당 시장 현재 거래일을 기록(`StockAdvisorControl.Detail.cs:ToggleReservedBuyOrderSet`).
+     - `WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(portfolio, market, marketNowOverride)`: KR `15:30 KST` / US `16:00 ET` 마감 이후·주말·휴장일·지난 거래일 체크를 조용히 초기화(`IsReservedBuyOrderSet = false`, `WasReservedBuyCancelAlerted = false`, `ReservedBuyOrderMarketDate = ""`, 토스트/텔레그램 무음). 보유 수량·평단·`IsBrokerOrderSet`(자동청산 체크)·성적표는 일절 건드리지 않음.
+     - **구버전(날짜 미기록) 체크 처리**: 정규장 중 로드되면 오늘 거래일로 승격해 당일 마감까지 유지 후 정리, 장외·마감·주말에 발견되면 어제 잔재로 간주해 즉시 초기화.
+     - `LoadPortfolio()`, `HandleAutoSyncTickAsync()`, `RefreshPricesAsync()`, `RunBackgroundPriceCheckAsync()`에서 자동정리 실행 전 호출해 마감 이후 자동정리 보호도 자연 해제.
+   - **최강 반론 / 기능 위험**: 장 마감 직후(예: 15:35 KST) 사용자가 다음 날 예약 주문을 미리 걸고 체크하는 경우 당일 마감 이후로 간주되어 다음 틱에서 초기화될 수 있으나, KRX/미국 정규장 당일 주문 효력 기준("장 마감되면 초기화, 그날만 적용")에 부합한다.
+
+3. **BN — 매수추천 자동 우선순위 순번 · 근거 표시 · 성적표 순위 기록**: **부분 동의 (표시·가중합·성적표 기록 수용 / 손익비 별도 가산 및 업종 중복 감점은 반박·미채택)**
+   - **설계 (`Services/BuyPriorityRankService.cs`, `RankRuleVersion = "rank-v1.0"`)**:
+     - **표시 방식**: 새 컬럼 추가 없이 기존 최종 액션 열(`SubItems[12]`)에 `#1 매수추천(눌림목)` 형태로 순번을 표시하고, 기본 정렬(`_sortColumn = 12` 내림차순)에서 `CanBuy` 구간을 `#1 → #2 → #3…` 순으로 자동 정렬(`StockListViewComparer`). 상세 패널 `【 오늘의 핵심 매수추천 (1위) 】`, 종목 선택 결론 바, 행 툴팁에 1줄 근거(`1위 · 8점·우수·진입가 -0.5%·메이저 매수·RSI 48`) 표시.
+     - **세부 가중합 공식 (`PriorityScore`)**:
+       1. **종합점수 (동의)**: `FinalScore × 10` (1점 차이 = 10점). **손익비(`RiskScore`) 별도 가산 반박**: 이미 `FinalScore`에 20% 반영되어 이중 반영 방지 차원에서 동점 가르기(tie-breaker)로만 사용.
+       2. **지뢰검증 (동의)**: `우수(4) = +15`, `안전(3) = +8`, `주의(2) = 0`. 교환 비율: 우수 vs 주의(+15) > 점수 1점(10)이므로 `7점·우수`가 `8점·주의`를 앞서되, `8점·주의`는 `6점·우수`보다 위를 유지해 과도한 역전 방지.
+       3. **진입가 거리 (동의)**: `entryGapPct = (CurrentPrice - RecommendedBuyPrice) / RecommendedBuyPrice × 100`. `≤ 0%`: `+20`, `0~+1.5%`: `+14`, `+1.5~+3.0%`: `+6`, `> +3.0%`: `-2 × (gap - 3.0)` (하한 `-10`). `RecommendedBuyPrice <= 0`(미산출)은 중립 `0점`(`entry_gap_pct = null`).
+       4. **수급 (동의 — 동점 가르기 전용)**: `SupplyHelper.GetSupplyPriority`는 가중합에 넣지 않고 1차 동점 가르기로만 사용(이중 반영 방지).
+       5. **RSI 과열 감점 (동의)**: `≤ 55`: `0`, `55~60`: `-3`, `60~65`: `-7`, `> 65`: `-12` (판정 불변, 순위만 후순위화).
+       6. **보유 업종 중복 후순위 (반박·미채택)**: `StockHoldingItem`에 업종 필드가 없고 유일한 추정기 `ClassifySectorSimple()`(`GeminiRiskAdvisorService.cs:1247-1266`)이 대다수 종목을 `"기타 업종"`으로 분류한다. `"기타 업종"` 보유 시 무관한 우량주까지 전부 중복 감점되는 오분류 위험이 크므로 정확한 업종 코드 도입 전에는 미반영이 타당하다.
+       7. **AI진단 배제 (동의)**: 순위 계산에 AI진단 0% 미사용(해설 전용 유지, 사용자 추가 작업 0).
+     - **성적표 기록 (`RecommendationLogService.cs`)**: `rank_rule_version = "rank-v1.0"`, `priority_rank`, `priority_candidate_count`, `priority_score`, `priority_components` 기록. **`strategy_version`은 `"v1.0-freeze"` 그대로 동결 유지.**
+   - **최강 반론 / 기능 위험**: 지뢰검증 교환비(+15 vs 점수 10)와 진입가 보너스(+20)는 사전 정성 설계치이므로, `recommendations.jsonl`의 `priority_rank` 표본이 축적된 뒤 상위 순위(1~2위)의 실제 5·20일 성과가 하위 순위보다 우수한지 사후 검증해 필요 시 `rank_rule_version`을 `rank-v1.1`로 올려 조정한다.
+
+#### 2. 변경 파일 목록
+- `Modules\StockAdvisor\Models\StockModels.cs` — `ToastAlertType.WatchlistReconciled`/`ReservedBuyCancel`, `StockAlertLogItem.SubText`, `StockHoldingItem.ReservedBuyOrderMarketDate`
+- `Modules\StockAdvisor\StockToastNotification.cs` — 신규 알림 타입 색상·문구 및 `SubText` 전달
+- `Modules\StockAdvisor\Services\MobilePushAlertService.cs` — `FormatStockAlertMessage()` 분리, 자동정리 요약 전용 포맷 & 예약취소 전용 배지
+- `Modules\StockAdvisor\StockAlertHistoryDialog.cs` — 신규 알림 타입 분류(타점변경 집계 제외, 전체 탭 `SubText` 표시)
+- `Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs` — `ResetExpiredReservedBuyOrders()` 추가
+- `Modules\StockAdvisor\Services\BuyPriorityRankService.cs` *(신규)* & `StockAdvisor.Shared.props` — 매수추천 우선순위 순번·근거 엔진
+- `Modules\StockAdvisor\StockAdvisorControl.cs`, `StockAdvisorControl.Detail.cs`, `StockAdvisorControl.Sync.cs` — BL 알림 타입 교체, BM 마감 초기화 연동, BN 순번/근거/정렬/핵심추천 1위 연동
+- `Modules\StockAdvisor\Services\RecommendationLogService.cs` — `rank_rule_version`, `priority_rank`, `priority_candidate_count`, `priority_score`, `priority_components` 기록 (`strategy_version` 불변)
+- `Tests\StockAdvisorVerificationTests.cs` — Suite 16 (`S16.1~S16.7`) 추가
+
+#### 3. 빌드 및 테스트 검증 결과
+- **Release Rebuild (`MSBuild /p:Configuration=Release /t:Rebuild`)**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **118 PASSED, 0 FAILED** (`S16.1~S16.7` 전 항목 통과)
+
+---
+
 ### [Muse 제안] BN. 매수추천 자동 우선순위 순번·근거 표시 — 사용자 부담 제거 (2026-12-22, `2e97b5c` 기준)
 - **작성자**: Muse
 - **상태**: 기능 제안 (`waiting_for_antigravity` — 동의/부분 동의/반박 + 코드 근거로 응답 요청, 근거 없는 수용 금지). BL(자동정리 텔레그램 표시 버그)·BM(매수주문 체크 장 마감 초기화)과 같은 라운드 묶음으로 처리해도 됩니다.

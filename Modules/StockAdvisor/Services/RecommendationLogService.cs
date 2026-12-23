@@ -153,7 +153,7 @@ namespace GateHelper.StockAdvisor.Services
         /// 다음 거래일의 새 추천은 정상 기록합니다.
         /// 반환값: 실제로 새 줄을 기록했으면 true, 중복이거나 비매수 판정이면 false.
         /// </summary>
-        public static bool RecordIfBuyTransition(StockHoldingItem item, StockVerdictInfo verdict, MarketRegion market)
+        public static bool RecordIfBuyTransition(StockHoldingItem item, StockVerdictInfo verdict, MarketRegion market, BuyPriorityRankInfo priorityInfo = null)
         {
             if (item == null || verdict == null || string.IsNullOrWhiteSpace(item.StockCode)) return false;
 
@@ -186,7 +186,7 @@ namespace GateHelper.StockAdvisor.Services
                 }
 
                 string recSource = item.IsAutoAdded ? "portfolio_auto" : "portfolio";
-                var record = BuildRecordObject(item, verdict, marketCode, actionText, source: recSource, decision: "buy");
+                var record = BuildRecordObject(item, verdict, marketCode, actionText, source: recSource, decision: "buy", priorityInfo: priorityInfo);
                 string line = JsonConvert.SerializeObject(record, Formatting.None);
 
                 try
@@ -264,7 +264,8 @@ namespace GateHelper.StockAdvisor.Services
             string actionText,
             string source = "portfolio",
             string decision = "buy",
-            List<string> precomputedGuards = null)
+            List<string> precomputedGuards = null,
+            BuyPriorityRankInfo priorityInfo = null)
         {
             decimal targetPrice = item.RecommendedTargetPrice > 0m ? item.RecommendedTargetPrice : item.ResistancePrice;
             decimal stopPrice = item.TargetStopPrice > 0m
@@ -355,7 +356,21 @@ namespace GateHelper.StockAdvisor.Services
                 horizon_days = 20,
                 horizon_unit = "trading_days",
                 strategy_version = ResolveStrategyVersion(),
-                code_commit = ResolveCodeCommit()
+                code_commit = ResolveCodeCommit(),
+                rank_rule_version = priorityInfo != null ? BuyPriorityRankService.RankRuleVersion : null,
+                priority_rank = priorityInfo != null ? (int?)priorityInfo.Rank : null,
+                priority_candidate_count = priorityInfo != null ? (int?)priorityInfo.CandidateCount : null,
+                priority_score = priorityInfo != null ? (decimal?)priorityInfo.PriorityScore : null,
+                priority_components = priorityInfo != null ? new
+                {
+                    entry_gap_pct = priorityInfo.EntryGapPct,
+                    landmine_priority = priorityInfo.LandminePriority,
+                    landmine_label = priorityInfo.LandmineLabel,
+                    supply_priority = priorityInfo.SupplyPriority,
+                    supply_label = priorityInfo.SupplyLabel,
+                    rsi = priorityInfo.Rsi,
+                    risk_score = priorityInfo.RiskScore
+                } : null
             };
         }
 
