@@ -9,6 +9,7 @@ namespace GateHelper.StockAdvisor.Services
     {
         public string StockCode { get; set; } = string.Empty;
         public string StockName { get; set; } = string.Empty;
+        public bool IsHeld { get; set; } = false;
         public int Rank { get; set; } = 0;
         public int CandidateCount { get; set; } = 0;
         public decimal PriorityScore { get; set; } = 0m;
@@ -118,6 +119,7 @@ namespace GateHelper.StockAdvisor.Services
             {
                 StockCode = item.StockCode ?? string.Empty,
                 StockName = item.StockName ?? string.Empty,
+                IsHeld = item.Quantity > 0,
                 FinalScore = item.FinalScore,
                 PriorityScore = totalScore,
                 EntryGapPct = entryGapPct,
@@ -135,11 +137,12 @@ namespace GateHelper.StockAdvisor.Services
 
         private static string BuildReasonSummary(BuyPriorityRankInfo info)
         {
+            string kindTag = info.IsHeld ? "추매" : "신규";
             string gapStr = info.EntryGapPct.HasValue
                 ? $"진입가 {info.EntryGapPct.Value:+0.0;-0.0;0.0}%"
                 : "진입가 미산출";
             string rsiStr = info.Rsi > 0m ? $"RSI {info.Rsi:F0}" : "RSI -";
-            return $"{info.Rank}위 · {info.FinalScore}점·{info.LandmineLabel}·{gapStr}·{info.SupplyLabel}·{rsiStr}";
+            return $"{kindTag} · {info.FinalScore}점·{info.LandmineLabel}·{gapStr}·{info.SupplyLabel}·{rsiStr}";
         }
     }
 }

@@ -151,10 +151,7 @@ namespace GateHelper.StockAdvisor
                         if (tbRaw.Contains("골든") || tbRaw.Contains("눌림목")) actionDisplay = "매수추천(눌림목)";
                         else if (tbRaw.Contains("과매도")) actionDisplay = "매수추천(과매도)";
 
-                        if (buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out rankInfo))
-                        {
-                            actionDisplay = $"#{rankInfo.Rank} {actionDisplay}";
-                        }
+                        buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out rankInfo);
                     }
 
                     var lvi = new ListViewItem(new[]
@@ -576,7 +573,7 @@ namespace GateHelper.StockAdvisor
                         string reasonLine = topPickRank != null
                             ? topPickRank.ReasonSummary
                             : "20일 눌림목 및 퀀트 통과 우량주 - 분할 진입 가이드 확인 권고";
-                        _lblFinalVerdict.Text = $"【 오늘의 핵심 매수추천 (1위) 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n{reasonLine}";
+                        _lblFinalVerdict.Text = $"【 오늘의 핵심 매수추천 】 : {topPick.StockName} ({MarketFormatHelper.FormatPrice(topPick.CurrentPrice, _activeMarket)})\n{reasonLine}";
                         _lblFinalVerdict.BackColor = Color.FromArgb(18, 48, 32);
                         _lblFinalVerdict.ForeColor = Color.FromArgb(100, 255, 180);
                     }
@@ -629,7 +626,7 @@ namespace GateHelper.StockAdvisor
                     var itemRanks = BuyPriorityRankService.RankCandidates(_portfolio.Items);
                     if (itemRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(item.StockCode), out var selRank))
                     {
-                        rankPrefix = $"[우선순위 {selRank.ReasonSummary}] ";
+                        rankPrefix = $"[{selRank.ReasonSummary}] ";
                     }
                 }
                 _lblFinalVerdict.Text = $"{verdict.TitleText}\n{rankPrefix}{earnWarnPrefix}{verdict.GuideText}";

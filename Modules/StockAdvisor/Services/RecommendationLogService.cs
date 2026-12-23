@@ -363,6 +363,7 @@ namespace GateHelper.StockAdvisor.Services
                 priority_score = priorityInfo != null ? (decimal?)priorityInfo.PriorityScore : null,
                 priority_components = priorityInfo != null ? new
                 {
+                    is_held = priorityInfo.IsHeld,
                     entry_gap_pct = priorityInfo.EntryGapPct,
                     landmine_priority = priorityInfo.LandminePriority,
                     landmine_label = priorityInfo.LandmineLabel,

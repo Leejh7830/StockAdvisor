@@ -1737,10 +1737,11 @@ class StockAdvisorVerificationTests
                             rankFactors["700002"].Rank == 2 &&
                             rankFactors["700003"].Rank == 3 &&
                             rankFactors["700004"].Rank == 4 &&
-                            rankFactors["700001"].ReasonSummary.Contains("1위") &&
+                            rankFactors["700001"].ReasonSummary.StartsWith("신규 ·") &&
+                            !rankFactors["700001"].ReasonSummary.Contains("1위") &&
                             rankFactors["700001"].ReasonSummary.Contains("메이저 매수") &&
                             rankFactors["700001"].ReasonSummary.Contains("진입가"),
-                            "S16.6 Muse BN: Entry-price proximity, RSI penalty, supply tie-breaker, and 1-line ReasonSummary verified");
+                            "S16.6 Muse BN/BO: Entry-price proximity, RSI penalty, supply tie-breaker, and unnumbered 신규/추매 ReasonSummary verified");
 
                         // S16.7 [BN] 성적표 기록에 priority_rank/priority_candidate_count/rank_rule_version/priority_components 기록 & strategy_version 동결 유지
                         string tempRecBn = Path.Combine(Path.GetTempPath(), "sa_test_rec_bn_" + Guid.NewGuid().ToString("N") + ".jsonl");
@@ -1758,9 +1759,10 @@ class StockAdvisorVerificationTests
                                 bnLine["rank_rule_version"]?.ToString() == BuyPriorityRankService.RankRuleVersion &&
                                 bnLine["priority_rank"]?.Value<int>() == 1 &&
                                 bnLine["priority_candidate_count"]?.Value<int>() == 4 &&
+                                bnLine["priority_components"]?["is_held"]?.Value<bool>() == false &&
                                 bnLine["priority_components"]?["landmine_label"]?.ToString() == "안전" &&
                                 bnLine["priority_components"]?["supply_label"]?.ToString() == "메이저 매수",
-                                "S16.7 Muse BN: recommendations.jsonl logs rank_rule_version, priority_rank, candidate_count, components while strategy_version stays v1.0-freeze");
+                                "S16.7 Muse BN/BO: recommendations.jsonl logs rank_rule_version, priority_rank, candidate_count, is_held, components while strategy_version stays v1.0-freeze");
                         }
                         finally
                         {

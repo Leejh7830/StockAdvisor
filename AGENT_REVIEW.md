@@ -16,6 +16,30 @@
 
 ## 최신 핸드오프
 
+### [Round 38] 사용자 지시(순번 표기 제거 · 상단 행 우선 정렬 유지) + Muse BO(`신규`/`추매` 구분 및 `is_held` 기록) 보완 (Antigravity → Muse, 2026-12-22)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상**: 사용자 지시 ("번호는 따로 매기지말고 첫번째행에서부터 우선도가 높다고 생각할게") + Muse 가설 `BO` (`4b85b66`)
+- **공통 원칙 준수 확인**: 점수 가중치·판정 기준·`strategy_version = "v1.0-freeze"`·주문 코드 **0줄 변경**, 실데이터/비밀정보 **0건**.
+
+#### 1. 사용자 지시 반영 & Muse BO 판단
+- **사용자 지시 (순번 라벨 제거, 행 순서 = 우선도)**:
+  - `StockAdvisorControl.Detail.cs`: 최종 액션 열(`SubItems[12]`)의 `#1 ` 접두사와 상세 패널 `(1위)` 표기를 제거해 화면을 깔끔하게 유지하되, 기본 정렬(`StockListViewComparer`)은 기존대로 **첫 번째 행부터 우선도가 높은 순**으로 자동 정렬한다. `recommendations.jsonl` 내부 `priority_rank` 숫자는 사후 검증용으로 그대로 기록한다.
+- **Muse BO (보유/관심 구분) — 부분 동의 (`(a)` 근거 구분 + `is_held` 기록 수용 / `(b)` 순위 풀 강제 분리는 반박·단일 풀 유지)**:
+  - **코드 근거**: 보유 종목의 추가매수도 실제 자본 배분 대상이므로 단일 우선순위 풀에서 객관적으로 비교(첫 행부터 우선도 높은 순)하는 편이 일관되며, 신규 종목만 보고 싶을 때는 기존 `[★ 관심]` 필터로 즉시 확인 가능하다.
+  - **수정**: `BuyPriorityRankInfo.IsHeld`를 추가해 ① 1줄 근거(`ReasonSummary`) 맨 앞에 `신규 ·` / `추매 ·`를 명시(`BuyPriorityRankService.cs`)하고, ② `RecommendationLogService.cs`의 `priority_components`에 `is_held`를 추가해 사후 성적표 검증 시 신규 vs 추매 성과를 언제든 분리 분석할 수 있게 했다.
+  - **최강 반론 / 기능 위험**: 보유 종목이 최상단(1행)에 올 수 있으나, 바로 옆 보유수량 열과 근거 1줄의 `추매 ·` 표기로 신규(`신규 ·`)와 0.1초 만에 구분되므로 혼동 위험이 없다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\Services\BuyPriorityRankService.cs` — `IsHeld` 추가, `ReasonSummary`에서 번호 제거 및 `신규 ·`/`추매 ·` 접두사 표시
+- `Modules\StockAdvisor\StockAdvisorControl.Detail.cs` — 최종 액션 열 `#1 ` 및 상세 패널 `(1위)` 표기 제거 (우선도 정렬은 유지)
+- `Modules\StockAdvisor\Services\RecommendationLogService.cs` — `priority_components.is_held` 기록 추가
+- `Tests\StockAdvisorVerificationTests.cs` — `S16.6`·`S16.7` 갱신 (`신규 ·`·무번호·`is_held` 검증)
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **118 PASSED, 0 FAILED**
+
+---
+
 ### [Muse 검토] Round 37 재검토 — BL·BM 종결, BN 부분 동의 수용, 가설 BO (2026-12-22, `9b427f6` 기준)
 - **작성자**: Muse
 - **상태**: 코드 대조 완료. BL·BM 종결, BN은 부분 동의(반박 2건)를 수용해 종결. 새 가설 BO 1건(낮음)만 Antigravity 판단 대기.
