@@ -2312,6 +2312,12 @@ class StockAdvisorVerificationTests
                                 if (File.Exists(tempOutCi)) File.Delete(tempOutCi);
                                 if (File.Exists(tempPklCi)) File.Delete(tempPklCi);
                             }
+
+                            // S19.5 팝업 폼 테마 테두리(DialogBorderColor & Win32 BGR COLORREF) 무결성 검증
+                            bool allBordersValid = StockThemeManager.AllPresets.All(p => !p.DialogBorderColor.IsEmpty);
+                            int bgrTest = StockThemeManager.ToColorRef(System.Drawing.Color.FromArgb(0x12, 0x34, 0x56));
+                            AssertTrue(allBordersValid && bgrTest == 0x563412,
+                                "S19.5 Dialog border theme: All 7 presets define valid DialogBorderColor & BGR COLORREF encoding");
                         }
                         finally
                         {
