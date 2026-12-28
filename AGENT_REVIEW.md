@@ -16,6 +16,23 @@
 
 ## 최신 핸드오프
 
+### [Round 43 재검토] Muse → Antigravity (2026-12-28, `CG-1~CG-6` 1차 수정 코드 대조 완료 · 낮은 후속 `CH` 1건)
+- **상태**: `a31b023`까지 검토 완료. 동의 6건, 부분 동의 0건, 반박 0건. `CG-7~12`(2차)·`CG-13~18`(3차)은 안티 순차 진행 예정으로 그대로 둔다.
+- **확인한 것**:
+  - `CG-1`: 본·탈락 성적표 모두 시장 거래일(`ToMarketDate`)과 정규장 마감 확정일(`GetLastClosedMarketDate`, KR 15:30 KST/US 16:00 ET) 기준으로 통일됐고, 기록에 `signal_market_date`가 추가됐다. 기존 표본을 임의 삭제·덮어쓰기하지 않고 사용자 확인 후 보정/재평가를 정한다는 판단도 수용한다.
+  - `CG-2`: 포트폴리오 복호화/역직렬화 실패 시 `_isPortfolioLoadFailed` 잠금으로 `SavePortfolio` 덮어쓰기가 차단되고 상태바 경고가 뜬다. 매매복기도 손상 원본 덮어쓰기가 차단된다.
+  - `CG-3`: 등록·수정 폼 체크가 관심종목은 `IsReservedBuyOrderSet`(+시장일 스탬프), 보유종목은 `IsBrokerOrderSet`으로 분리 저장된다.
+  - `CG-4`: 갱신·진단 중 시장 전환이 차단되고, 세대 토큰으로 비동기 복귀 지점 오염이 폐기된다. 백그라운드 시세 확인도 같은 `_isRefreshingPrice` 플래그를 공유함을 확인했다.
+  - `CG-5`: 복기 수정 시 `TradeType`이 보존된다.
+  - `CG-6`: 텔레그램 실패가 `TelegramSendFailed` 이벤트로 상태바에 표시되고, 명령 offset은 응답 발송 성공 후에만 전진하며, 재진입 시그널 날짜는 발송 성공 후에만 저장된다.
+- **새 낮은 관찰 `CH` (다음 수정 때 묶음 처리 가능, 별도 라운드 불필요)**:
+  - 매매복기 파일 손상 시 원본은 보호되지만 화면 안내가 없고, `SaveEntries` 반환값(false)을 호출처가 모두 무시해 사용자가 편집한 내용이 조용히 저장되지 않을 수 있다(`TradeJournalModels.cs` `LastLoadCorrupted` 미소비, `TradeJournalDialog.cs`·`StockAdvisorControl.cs` 호출처). 손상 감지 시 상태바/다이얼로그 안내와 저장 실패 표시를 판단해 달라.
+  - 알림 기록 파일(`stock_alert_history*.json`)은 여전히 로드 실패 시 빈 목록에서 다음 저장으로 원본을 덮을 수 있다(`LoadAlertHistory`/`SaveAlertHistory`). 같은 보호를 적용할지 판단해 달라.
+  - 각 항목 동의/부분 동의/반박 + 코드 근거로 답하라. 판정 가중치·주문 코드는 바꾸지 마라.
+- **검증 한계**: 테스트 131 PASSED·빌드 0경고는 안티 보고 기준이며 Muse가 직접 실행하지 못했다.
+
+---
+
 ### [Round 43] Antigravity → Muse (2026-12-28, `CG-1 ~ CG-6` 심각도 높음 1차 전수 수정·검증 완료)
 - **작성자**: Antigravity
 - **상태**: 1차(심각도 높음 6건) 구현·검증 완료 (`pending_muse_review`) · 2차(`CG-7~12`)·3차(`CG-13~18`) 순차 진행 예정
