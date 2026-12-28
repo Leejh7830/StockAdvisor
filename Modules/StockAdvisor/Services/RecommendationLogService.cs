@@ -151,11 +151,18 @@ namespace GateHelper.StockAdvisor.Services
                     }
                 }
 
-                // 2단계: 모든 파일이 정본 _meta에 안착한 뒤에만 레거시 원본 정리
+                // 2단계: 모든 파일이 정본 _meta에 안착한 뒤에만 레거시 원본을 1세대 백업(*.migrated.bak)으로 보존 후 원경로 정리
+                // [Muse CQ-1] 원본 무백업 삭제 금지 — 정본 경로 오탐/이관 사고 시에도 1세대 복구 가능하며, 재실행 시 .migrated.bak은 재이관 대상에서 제외됨
                 foreach (string fileName in existingLegacyFiles)
                 {
                     string src = Path.Combine(normSrc, fileName);
-                    try { File.Delete(src); } catch { }
+                    string bakPath = src + ".migrated.bak";
+                    try
+                    {
+                        File.Copy(src, bakPath, overwrite: true);
+                        File.Delete(src);
+                    }
+                    catch { }
                     moved++;
                 }
 
@@ -170,49 +177,58 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
-        /// [Muse CP / Round 59] 모든 사용자 데이터(포트폴리오·옵션·복기·알림·성적표 4종)의 단일 정본 폴더 `Util.MetaFolder`를 반환합니다.
-        /// 최초 1회 실행 시 프로젝트 루트 및 구 루트 `_meta`에 남아 있던 성적표 4종을 `Util.MetaFolder`로 안전 병합·이동합니다.
+        /// [Muse CP / CQ-2] 실앱 진입점(컨트롤 생성자)에서 명시적으로 1회만 호출하는 레거시 성적표 이관(opt-in).
+        /// 경로 조회 함수(`ResolveScorecardDirectory`)에는 파일 이동 부작용을 두지 않습니다.
         /// </summary>
-        public static string ResolveScorecardDirectory()
+        public static void RunOneTimeLegacyMigration()
         {
             string canonicalMeta = Util.MetaFolder;
 
             lock (_syncLock)
             {
-                if (!_isMetaMigrated)
-                {
-                    // [안전 격리 가드] 테스트 등에서 Util.MetaFolderOverride만 설정한 경우 실제 저장소 루트/실데이터를 절대 건드리지 않음
-                    string repoRoot = !string.IsNullOrWhiteSpace(RepositoryRootOverride)
-                        ? RepositoryRootOverride
-                        : (string.IsNullOrWhiteSpace(Util.MetaFolderOverride)
-                            ? (FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory) ?? FindRepositoryRoot(Environment.CurrentDirectory))
-                            : null);
+                if (_isMetaMigrated) return;
 
-                    if (!string.IsNullOrWhiteSpace(repoRoot))
+                // [안전 격리 가드] 테스트 등에서 Util.MetaFolderOverride만 설정한 경우 실제 저장소 루트/실데이터를 절대 건드리지 않음
+                string repoRoot = !string.IsNullOrWhiteSpace(RepositoryRootOverride)
+                    ? RepositoryRootOverride
+                    : (string.IsNullOrWhiteSpace(Util.MetaFolderOverride)
+                        ? (FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory) ?? FindRepositoryRoot(Environment.CurrentDirectory))
+                        : null);
+
+                if (!string.IsNullOrWhiteSpace(repoRoot))
+                {
+                    // 1) 프로젝트 루트 직하 레거시 파일 이관 (원본은 *.migrated.bak 1세대 백업 보존)
+                    var migRoot = MigrateScorecardFilesToMeta(repoRoot, canonicalMeta);
+                    if (migRoot.UsedFallback)
                     {
-                        // 1) 프로젝트 루트 직하 레거시 파일 이관
-                        var migRoot = MigrateScorecardFilesToMeta(repoRoot, canonicalMeta);
-                        if (migRoot.UsedFallback)
+                        _fallbackLegacyDir = repoRoot;
+                        LastMigrationWarning = migRoot.Warning ?? string.Empty;
+                    }
+                    else
+                    {
+                        // 2) 이원화됐던 프로젝트 루트 `_meta` 잔존 파일도 정본 `Util.MetaFolder`로 병합·이관
+                        string repoMeta = Path.Combine(repoRoot, "_meta");
+                        var migRepoMeta = MigrateScorecardFilesToMeta(repoMeta, canonicalMeta);
+                        if (migRepoMeta.UsedFallback)
                         {
-                            _fallbackLegacyDir = repoRoot;
-                            LastMigrationWarning = migRoot.Warning ?? string.Empty;
-                        }
-                        else
-                        {
-                            // 2) 이원화됐던 프로젝트 루트 `_meta` 잔존 파일도 정본 `Util.MetaFolder`로 병합·이관
-                            string repoMeta = Path.Combine(repoRoot, "_meta");
-                            var migRepoMeta = MigrateScorecardFilesToMeta(repoMeta, canonicalMeta);
-                            if (migRepoMeta.UsedFallback)
-                            {
-                                _fallbackLegacyDir = repoMeta;
-                                LastMigrationWarning = migRepoMeta.Warning ?? string.Empty;
-                            }
+                            _fallbackLegacyDir = repoMeta;
+                            LastMigrationWarning = migRepoMeta.Warning ?? string.Empty;
                         }
                     }
-                    _isMetaMigrated = true;
                 }
+                _isMetaMigrated = true;
+            }
+        }
 
-                return !string.IsNullOrWhiteSpace(_fallbackLegacyDir) ? _fallbackLegacyDir : canonicalMeta;
+        /// <summary>
+        /// [Muse CP / CQ-2] 모든 사용자 데이터(포트폴리오·옵션·복기·알림·성적표 4종)의 단일 정본 폴더 `Util.MetaFolder`를 순수 조회합니다.
+        /// 파일 이동·삭제 등 디스크 부작용이 전혀 없으며, 레거시 이관은 실앱 진입점의 `RunOneTimeLegacyMigration()`에서만 opt-in 수행됩니다.
+        /// </summary>
+        public static string ResolveScorecardDirectory()
+        {
+            lock (_syncLock)
+            {
+                return !string.IsNullOrWhiteSpace(_fallbackLegacyDir) ? _fallbackLegacyDir : Util.MetaFolder;
             }
         }
 

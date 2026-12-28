@@ -165,8 +165,8 @@ namespace GateHelper.StockAdvisor
             _enableUsAlerts = initOpts.EnableUsAlerts;
             LoadPortfolio();
             LoadAlertHistory();
-            // [Muse CP] 성적표 4종 _meta 자동 이동 1회 수행 (실패 시 기존 경로 유지 + 상태바 경고 표시)
-            RecommendationLogService.ResolveScorecardDirectory();
+            // [Muse CP / CQ-2] 성적표 4종 _meta 자동 이동을 실앱 진입점에서 명시적(opt-in) 1회 수행 (실패 시 기존 경로 유지 + 상태바 경고 표시)
+            RecommendationLogService.RunOneTimeLegacyMigration();
             if (!string.IsNullOrWhiteSpace(RecommendationLogService.LastMigrationWarning) && _lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
             {
                 _lblLastUpdated.Text = RecommendationLogService.LastMigrationWarning;

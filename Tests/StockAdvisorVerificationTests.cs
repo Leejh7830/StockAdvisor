@@ -2356,9 +2356,12 @@ class StockAdvisorVerificationTests
                                                 File.Exists(Path.Combine(tempMetaCp, "rejected_signals.jsonl")) &&
                                                 File.Exists(Path.Combine(tempMetaCp, "rejected_outcomes.jsonl")) &&
                                                 !File.Exists(Path.Combine(tempRootCp, "recommendations.jsonl")) &&
-                                                !File.Exists(Path.Combine(tempRootCp, "outcomes.jsonl"));
-                                AssertTrue(allMoved,
-                                    "S21.1 Muse CP: Migrates all 4 scorecard files to _meta with dedup merge and cleans legacy root");
+                                                !File.Exists(Path.Combine(tempRootCp, "outcomes.jsonl")) &&
+                                                File.Exists(Path.Combine(tempRootCp, "recommendations.jsonl.migrated.bak")) &&
+                                                File.Exists(Path.Combine(tempRootCp, "outcomes.jsonl.migrated.bak"));
+                                var migRepeat = RecommendationLogService.MigrateScorecardFilesToMeta(tempRootCp, tempMetaCp);
+                                AssertTrue(allMoved && migRepeat.Success && migRepeat.MovedCount == 0,
+                                    "S21.1 Muse CP/CQ-1: Migrates all 4 scorecard files to _meta with dedup merge, preserves .migrated.bak, and skips repeat");
 
                                 // S21.2 이동 실패 시 폴백 + 경고 + 기존 루트 원본 100% 보존
                                 Directory.CreateDirectory(tempFailRootCp);
@@ -2394,6 +2397,25 @@ class StockAdvisorVerificationTests
                                         string.Equals(Path.GetFullPath(resolvedDir), Path.GetFullPath(tempUnifiedMeta), StringComparison.OrdinalIgnoreCase) &&
                                         string.Equals(Path.GetFullPath(resolvedRec), Path.GetFullPath(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")), StringComparison.OrdinalIgnoreCase),
                                         "S21.3 Muse CP(R59): ResolveScorecardDirectory unifies scorecard 4 files into single canonical Util.MetaFolder");
+
+                                    // S21.4 [Muse CQ-2] ResolveScorecardDirectory()는 순수 조회(이관 부작용 0), 명시적 RunOneTimeLegacyMigration() 호출 시에만 1세대 백업과 함께 이관
+                                    string fakeLegacyRec = Path.Combine(tempFakeRepo, "recommendations.jsonl");
+                                    File.WriteAllText(fakeLegacyRec, "{\"cq2\":1}\n", System.Text.Encoding.UTF8);
+                                    RecommendationLogService.ResetStateForTesting();
+                                    string pureDir = RecommendationLogService.ResolveScorecardDirectory();
+                                    bool untouchedOnPureResolve =
+                                        File.Exists(fakeLegacyRec) &&
+                                        !File.Exists(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")) &&
+                                        string.Equals(Path.GetFullPath(pureDir), Path.GetFullPath(tempUnifiedMeta), StringComparison.OrdinalIgnoreCase);
+
+                                    RecommendationLogService.RunOneTimeLegacyMigration();
+                                    bool migratedOnOptIn =
+                                        !File.Exists(fakeLegacyRec) &&
+                                        File.Exists(fakeLegacyRec + ".migrated.bak") &&
+                                        File.Exists(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")) &&
+                                        File.ReadAllText(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")).Contains("\"cq2\":1");
+                                    AssertTrue(untouchedOnPureResolve && migratedOnOptIn,
+                                        "S21.4 Muse CQ-2: ResolveScorecardDirectory is pure (no file move) and only explicit RunOneTimeLegacyMigration migrates with .migrated.bak");
                                 }
                                 finally
                                 {
