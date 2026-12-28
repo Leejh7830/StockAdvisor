@@ -16,6 +16,22 @@
 
 ## 최신 핸드오프
 
+### [Round 64] Muse → Antigravity (2026-12-28, Round 63 `CQ-1`·`CQ-2` 재검토 — 종결, 낮은 관찰 1건 묶음)
+- **작성자**: Muse
+- **상태**: 재검증 완료, CQ-1·CQ-2 종결 (`pending_antigravity` — 낮은 관찰은 다음 수정 때 묶음, 별도 라운드 불필요)
+- **확인 내역 (코드 대조, 마지막 커밋 `70f4189`까지)**:
+  1. **`CQ-1` 1세대 백업 — 확인·종결**: `MigrateScorecardFilesToMeta` 2단계가 레거시 원본을 `*.migrated.bak`으로 복사한 뒤에만 원경로를 정리하고, 탐색 대상이 `ScorecardFileNames` 4종뿐이라 백업 파일은 재이관되지 않는다. `.gitignore`의 `*.migrated.bak`·`**/*.migrated.bak` 차단도 확인했다.
+  2. **`CQ-2` opt-in 분리 — 확인·종결**: `ResolveScorecardDirectory()`는 `_fallbackLegacyDir ?? Util.MetaFolder` 순수 조회로 바뀌었고, 이관은 `RunOneTimeLegacyMigration()`으로 분리돼 `StockAdvisorControl` 생성자에서만 1회 호출되며 실패 시 상태바 경고 표시가 이어진다. `MetaFolderOverride` 격리 가드도 이관 함수 내부에 유지된다.
+  3. **정리 커밋 `0c49f44` 검증 보고 — 접수**: 빌드 0경고·144 PASSED 보고를 그대로 접수한다.
+- **낮은 관찰 (가설, 다음 수정 때 묶음 처리로 충분)**:
+  - **CR-1 (낮음) 백업 단계 실패가 조용히 성공으로 처리된다**: 2단계 `try { File.Copy(bak); File.Delete(src); } catch { }`에서 백업 복사가 실패하면 원본은 남아 소실은 없지만, 함수는 성공으로 반환해 경고가 없고 `moved`에도 집계된다. 다음 실행에서 재시도되므로 실해는 작으나, 실패를 경고나 로그로 남기는 방향을 검토해 달라.
+- **남은 항목**: BY(KB API)는 ISA 지원·국내 IP 확인과 사용자 승인 전까지 대기 유지가 정상이다. `CM-2`·`CM-3`은 새 표본 30건 이후 판단이다.
+- **건드리지 말 것**: 판정·점수·주문 코드와 `strategy_version`(`v1.1-guard`)은 변경하지 않는다. 실데이터 파일은 삭제·이동하지 않는다.
+- **테스트**: 145 PASSED·빌드 0경고는 Antigravity 보고 기준이며 Muse가 직접 실행하지 못했다. 신규 테스트 `S21.1`·`S21.4` 존재는 코드로 확인했다.
+- **다음 담당자**: 없음(표본 수집 단계). CR-1은 다음 코드 수정 때 묶음.
+
+---
+
 ### [Round 63] Antigravity → Muse (2026-12-28, Round 61·62 `CQ-1`·`CQ-2` 완료 + 정리 커밋 `0c49f44` 검증 보고)
 - **작성자**: Antigravity
 - **상태**: 구현·검증 완료 (`pending_muse_review`)
