@@ -279,8 +279,12 @@ namespace GateHelper.StockAdvisor
                 Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(200, 220, 245),
                 Dock = DockStyle.Left,
-                AutoSize = true
+                AutoSize = true,
+                Cursor = Cursors.Hand
             };
+            _lblAccountSummary.Click += (s, e) => PromptQuickEditDepositCash();
+            var ttAccount = new ToolTip();
+            ttAccount.SetToolTip(_lblAccountSummary, "클릭하면 현재 시장(KR/US) 예수금을 바로 수정할 수 있습니다.");
 
             _lblLastUpdated = new Label
             {

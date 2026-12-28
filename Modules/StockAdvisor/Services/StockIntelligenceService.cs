@@ -34,6 +34,8 @@ namespace GateHelper.StockAdvisor.Services
         public string LandmineBadge { get; set; } = "데이터없음";
         public string LandmineDetail { get; set; } = "[데이터 없음] 재무·공시 조회 전 (안전 미확인)";
         public bool HasCriticalLandmine { get; set; } = false;
+        public bool HasMarketWarning { get; set; } = false;
+        public string MarketWarningDetail { get; set; } = string.Empty;
         public decimal DebtRatio { get; set; } = 0m;
         public int ConsecutiveLossYears { get; set; } = 0;
         public string RecentDisclosuresSummary { get; set; } = string.Empty;
@@ -337,6 +339,9 @@ namespace GateHelper.StockAdvisor.Services
             if (result == null) return;
             result.IsFinanceSuccess = financeSuccess;
             result.IsDisclosureSuccess = disclosureSuccess;
+            // [Muse BZ] 시장경보 여부는 재무 조회 실패("데이터없음")에 가려지지 않도록 독립 필드로 항상 보존
+            result.HasMarketWarning = hasOverheatWarning;
+            result.MarketWarningDetail = hasOverheatWarning ? (overheatDetail ?? string.Empty) : string.Empty;
 
             if (hasCriticalDisclosure)
             {
@@ -614,6 +619,7 @@ namespace GateHelper.StockAdvisor.Services
             int nonEmptyTitleCount = 0;
             int parsedDateCount = 0;
             int unparsedRiskTitleCount = 0;
+            bool overheatResolved = false;
             for (int i = 0; i < checkCount; i++)
             {
                 var entry = arr[i];
@@ -653,13 +659,26 @@ namespace GateHelper.StockAdvisor.Services
 
                 bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") || title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
 
-                // 1. 단기 과열/투자경고 (최근 30일 이내만 반영)
-                if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열"))
+                // 1. [Muse BZ] 거래소 시장경보 (투자주의/투자경고/투자위험/단기과열/매매거래정지 예고, 최근 30일 이내)
+                // 공시는 최신순 정렬이므로 최신 해제 공시가 먼저 발견되면 그보다 과거의 지정 공시로 재점등되지 않도록 차단
+                bool isMarketWarningTitle = title.Contains("매매거래정지 예고") ||
+                                            title.Contains("투자위험") ||
+                                            title.Contains("투자경고") ||
+                                            title.Contains("투자주의") ||
+                                            title.Contains("단기과열");
+                if (isMarketWarningTitle)
                 {
-                    if (ageDays <= OverheatWarningLookbackDays && !res.HasOverheatWarning && !isResolvedOrCancelled)
+                    if (ageDays <= OverheatWarningLookbackDays && !res.HasOverheatWarning && !overheatResolved)
                     {
-                        res.HasOverheatWarning = true;
-                        res.OverheatDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                        if (isResolvedOrCancelled)
+                        {
+                            overheatResolved = true;
+                        }
+                        else
+                        {
+                            res.HasOverheatWarning = true;
+                            res.OverheatDetail = $"[{discDate:yyyy-MM-dd}] {title}";
+                        }
                     }
                     continue;
                 }
@@ -728,7 +747,7 @@ namespace GateHelper.StockAdvisor.Services
                                          title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
             if (isResolvedOrCancelled) return false;
 
-            if (title.Contains("매매거래정지 예고") || title.Contains("투자경고") || title.Contains("단기과열")) return true;
+            if (title.Contains("매매거래정지 예고") || title.Contains("투자위험") || title.Contains("투자경고") || title.Contains("투자주의") || title.Contains("단기과열")) return true;
             if ((title.Contains("전환사채") || title.Contains("신주인수권부사채") || title.Contains("CB발행") || title.Contains("BW발행")) &&
                 !title.Contains("취득") && !title.Contains("소각") && !title.Contains("상환") &&
                 (title.Contains("발행") || title.Contains("결정"))) return true;

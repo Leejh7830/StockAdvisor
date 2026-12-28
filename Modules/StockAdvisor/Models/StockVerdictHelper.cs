@@ -629,6 +629,44 @@ namespace GateHelper.StockAdvisor.Models
                     return info;
                 }
 
+                // [Muse BZ] 시장경보(투자주의/투자경고/투자위험/단기과열) 관망 가드 (관심 신규매수 + 보유 추가매수 모두 관망, 보유 매도/손절 불변)
+                if (IsMarketWarningActive(item))
+                {
+                    string warnDetail = !string.IsNullOrWhiteSpace(item.MarketWarningDetail)
+                        ? item.MarketWarningDetail
+                        : (item.LandmineBadge ?? "시장경보");
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "관망(경보)";
+                    info.TitleText = item.IsWatchlist
+                        ? "[ 시장경보 지정 종목 : 신규 매수 보류 · 관망 ]"
+                        : "[ 시장경보 지정 종목 : 추가 매수 보류 · 기존 보유 유지 ]";
+                    info.GuideText = $"거래소 시장경보({warnDetail}) 지정 중입니다. 단기 변동성·거래정지 위험이 크므로 경보 해제 확인 전까지 {(item.IsWatchlist ? "신규 진입" : "추가 매수")}을 보류합니다.";
+                    info.BuyPriceText = $"• 매수가: [시장경보 진입 보류] (해제 후 기준선: {buy1Str})";
+                    info.BackColor = Color.FromArgb(44, 30, 20);
+                    info.ForeColor = Color.FromArgb(255, 185, 90);
+                    info.BorderColor = Color.FromArgb(200, 120, 40);
+                    info.ListBadgeColor = Color.FromArgb(255, 175, 70);
+                    info.CanBuy = false;
+                    return info;
+                }
+
+                // [Muse CB] 손절 후 재진입 대기 규칙 (당일 손절 종목 재추천 차단 · 익일 손절가 회복 시에만 재진입 허용)
+                if (IsStopLossCooldownActive(item))
+                {
+                    string slPriceStr = item.LastStopLossPrice > 0m ? MarketFormatHelper.FormatPrice(item.LastStopLossPrice, market) : "손절가";
+                    info.Type = ActionVerdictType.HoldOrWatch;
+                    info.BadgeText = "손절후대기";
+                    info.TitleText = "[ 손절 후 재진입 대기 : 당일 재매수 차단 ]";
+                    info.GuideText = $"최근({item.LastStopLossDate}) 손절 청산된 종목입니다. 손절 직후 재진입 왕복을 막기 위해 당일은 대기하며, 다음 거래일 {slPriceStr} 회복 및 점수 유지 시 재진입을 검토하세요.";
+                    info.BuyPriceText = $"• 매수가: [손절 후 대기] (회복 기준: {slPriceStr} 초과)";
+                    info.BackColor = Color.FromArgb(38, 30, 42);
+                    info.ForeColor = Color.FromArgb(215, 180, 255);
+                    info.BorderColor = Color.FromArgb(145, 105, 200);
+                    info.ListBadgeColor = Color.FromArgb(205, 170, 250);
+                    info.CanBuy = false;
+                    return info;
+                }
+
                 // [미국장 실적발표(어닝) D-3 신규 매수 차단 안전벨트 — 0ms, HTTP 0건]
                 // 미보유 US 종목이 실적 발표 D-3~D-Day 구간이면 어닝 갭(±10~15%) 도박성 진입을 막기 위해 신규 매수 보류(보유 종목 손절/익절 유지)
                 if (!isHeld && market == MarketRegion.US)
@@ -896,6 +934,52 @@ namespace GateHelper.StockAdvisor.Models
             {
                 isHighAltitudeDrop = true;
             }
+        }
+
+        /// <summary>
+        /// [Muse BZ] 시장경보(투자주의/투자경고/투자위험/단기과열) 활성 여부 단일 판정 헬퍼
+        /// </summary>
+        public static bool IsMarketWarningActive(StockHoldingItem item)
+        {
+            if (item == null) return false;
+            if (item.HasMarketWarning) return true;
+            string badge = item.LandmineBadge ?? string.Empty;
+            return badge.Contains("과열경고") ||
+                   badge.Contains("투자경고") ||
+                   badge.Contains("투자위험") ||
+                   badge.Contains("투자주의") ||
+                   badge.Contains("단기과열");
+        }
+
+        /// <summary>
+        /// [Muse CB] 손절 후 재진입 대기 활성 여부 판정 헬퍼.
+        /// - 당일 손절(LastStopLossDate == today): 무조건 차단
+        /// - 익일~5일 이내: CurrentPrice <= LastStopLossPrice이면 아직 손절가 미회복으로 차단 (초과 회복 시 허용)
+        /// - 5일 초과 경과: 자동 만료 (영구 봉인 방지)
+        /// </summary>
+        public static bool IsStopLossCooldownActive(StockHoldingItem item, DateTime? marketNowOverride = null)
+        {
+            if (item == null || !item.IsWatchlist || string.IsNullOrWhiteSpace(item.LastStopLossDate)) return false;
+            if (!DateTime.TryParseExact(item.LastStopLossDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime slDate))
+            {
+                return false;
+            }
+
+            MarketRegion market = MarketFormatHelper.DetectMarket(item.StockCode);
+            DateTime utcNow = (UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow);
+            DateTime mktNow = marketNowOverride ?? TimeZoneInfo.ConvertTimeFromUtc(utcNow, market == MarketRegion.US ? UsEasternTimeZone : KstTimeZone);
+            double elapsedDays = (mktNow.Date - slDate.Date).TotalDays;
+            if (elapsedDays < 0 || elapsedDays > 5.0) return false;
+
+            // 당일 손절: 무조건 재진입 차단
+            if (elapsedDays == 0) return true;
+
+            // 다음 거래일 이후: 손절가 회복(현재가 > 손절가) 시 재진입 허용, 미회복 시 대기 유지
+            if (item.LastStopLossPrice > 0m && item.CurrentPrice > 0m && item.CurrentPrice <= item.LastStopLossPrice)
+            {
+                return true;
+            }
+            return false;
         }
 
         /// <summary>

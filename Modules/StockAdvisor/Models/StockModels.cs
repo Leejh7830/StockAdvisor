@@ -467,6 +467,26 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public string ReservedBuyOrderMarketDate { get; set; } = string.Empty;
 
+        /// <summary>
+        /// [Muse BZ] 거래소 시장경보(투자주의/투자경고/투자위험/단기과열/거래정지 예고) 지정 중 여부
+        /// </summary>
+        public bool HasMarketWarning { get; set; } = false;
+
+        /// <summary>
+        /// [Muse BZ] 시장경보 상세 사유 (최근 지정 공시 제목)
+        /// </summary>
+        public string MarketWarningDetail { get; set; } = string.Empty;
+
+        /// <summary>
+        /// [Muse CB] 최근 손절 청산 거래일 (yyyy-MM-dd, 당일 재매수 차단 및 익일 손절가 회복 확인 기준)
+        /// </summary>
+        public string LastStopLossDate { get; set; } = string.Empty;
+
+        /// <summary>
+        /// [Muse CB] 최근 손절 청산 가격 (다음 거래일 종가/현재가 회복 기준)
+        /// </summary>
+        public decimal LastStopLossPrice { get; set; } = 0m;
+
         // --- 객관적 정량 지표 & 4대 점수 체계 ---
         /// <summary>
         /// 차트 점수 (1~10점): 20일 일봉 정배열, 거래량 수급, 추세 기반 (가중치 30%)
@@ -831,6 +851,17 @@ namespace GateHelper.StockAdvisor.Models
 
         // 상단 시장뉴스 / 글로벌 매크로 수집 활성화 여부 (OFF 시 네트워크 요청 0건)
         public bool EnableMarketNews { get; set; } = true;
+
+        /// <summary>
+        /// [Muse CB] 손절 청산 종목별 재진입 대기 기록 (전량 청산 후 당일 재등록 시에도 유지)
+        /// </summary>
+        public Dictionary<string, StopLossCooldownRecord> StopLossCooldowns { get; set; } = new Dictionary<string, StopLossCooldownRecord>(StringComparer.OrdinalIgnoreCase);
+    }
+
+    public class StopLossCooldownRecord
+    {
+        public string StopLossDate { get; set; } = string.Empty;
+        public decimal StopLossPrice { get; set; } = 0m;
     }
 
     public enum ToastAlertType

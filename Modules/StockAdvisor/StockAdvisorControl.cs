@@ -339,6 +339,16 @@ namespace GateHelper.StockAdvisor
                             itm.EarningsPeriodTitle = null;
                             itm.EarningsAnnouncementDate = null;
                         }
+                        // [Muse CB] 포트폴리오 손절 쿨다운 기록 동기화 (전량 청산 후 재등록된 종목에도 적용)
+                        if (_portfolio.StopLossCooldowns != null)
+                        {
+                            string normSl = BuyPriorityRankService.NormalizeCode(itm.StockCode);
+                            if (_portfolio.StopLossCooldowns.TryGetValue(normSl, out var slRec) && slRec != null && !string.IsNullOrWhiteSpace(slRec.StopLossDate))
+                            {
+                                itm.LastStopLossDate = slRec.StopLossDate;
+                                itm.LastStopLossPrice = slRec.StopLossPrice;
+                            }
+                        }
                     }
                     if (WatchlistAutoReconcileService.ResetExpiredReservedBuyOrders(_portfolio, _activeMarket) > 0)
                     {
@@ -1104,7 +1114,26 @@ namespace GateHelper.StockAdvisor
                     _portfolio.DepositCash += sellProceeds;
                 }
 
-                // 3. 포트폴리오 수량 차감 또는 전량 청산 제거
+                // 3. [Muse CB] 손절선 준수 청산 시 재진입 대기 기록 저장 (전량 청산 후 당일 재등록/재추천 왕복 차단)
+                if (string.Equals(dlg.ExitReason, "손절선 준수", StringComparison.OrdinalIgnoreCase))
+                {
+                    DateTime mktNow = _activeMarket == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
+                    string slDateStr = mktNow.ToString("yyyy-MM-dd");
+                    string normSl = BuyPriorityRankService.NormalizeCode(item.StockCode);
+                    if (_portfolio.StopLossCooldowns == null)
+                    {
+                        _portfolio.StopLossCooldowns = new Dictionary<string, StopLossCooldownRecord>(StringComparer.OrdinalIgnoreCase);
+                    }
+                    _portfolio.StopLossCooldowns[normSl] = new StopLossCooldownRecord
+                    {
+                        StopLossDate = slDateStr,
+                        StopLossPrice = sellPrice
+                    };
+                    item.LastStopLossDate = slDateStr;
+                    item.LastStopLossPrice = sellPrice;
+                }
+
+                // 4. 포트폴리오 수량 차감 또는 전량 청산 제거
                 if (isFullSell)
                 {
                     _portfolio.Items.Remove(item);
@@ -1359,6 +1388,77 @@ namespace GateHelper.StockAdvisor
             using (var dlg = new BrokerOrderComparisonDialog(_portfolio))
             {
                 dlg.ShowDialog(this);
+            }
+        }
+
+        private void PromptQuickEditDepositCash()
+        {
+            if (_portfolio == null) return;
+            bool isUs = _activeMarket == MarketRegion.US;
+            string unit = isUs ? "USD ($)" : "원";
+            using (var dlg = new Form
+            {
+                Text = isUs ? "미국장(US) 가용 예수금 바로 수정" : "국내장(KR) 가용 예수금 바로 수정",
+                Size = new Size(380, 185),
+                StartPosition = FormStartPosition.CenterParent,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false,
+                MinimizeBox = false,
+                BackColor = Color.FromArgb(20, 24, 34),
+                ForeColor = Color.White,
+                Font = new Font("Malgun Gothic", 9.2f)
+            })
+            {
+                var lbl = new Label
+                {
+                    Text = $"현재 {_activeMarket} 가용 예수금 ({unit}):",
+                    Location = new Point(18, 20),
+                    AutoSize = true,
+                    ForeColor = Color.FromArgb(190, 215, 245)
+                };
+                var num = new NumericUpDown
+                {
+                    Location = new Point(18, 48),
+                    Size = new Size(326, 28),
+                    Minimum = 0m,
+                    Maximum = 999999999999m,
+                    DecimalPlaces = isUs ? 2 : 0,
+                    ThousandsSeparator = true,
+                    Increment = isUs ? 100m : 100000m,
+                    Value = Math.Max(0m, Math.Min(999999999999m, _portfolio.DepositCash)),
+                    BackColor = Color.FromArgb(28, 34, 48),
+                    ForeColor = Color.White
+                };
+                var btnOk = new Button
+                {
+                    Text = "저장",
+                    DialogResult = DialogResult.OK,
+                    Location = new Point(180, 96),
+                    Size = new Size(80, 32),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(20, 72, 54),
+                    ForeColor = Color.FromArgb(120, 255, 190)
+                };
+                var btnCancel = new Button
+                {
+                    Text = "취소",
+                    DialogResult = DialogResult.Cancel,
+                    Location = new Point(266, 96),
+                    Size = new Size(78, 32),
+                    FlatStyle = FlatStyle.Flat,
+                    BackColor = Color.FromArgb(36, 42, 56),
+                    ForeColor = Color.LightGray
+                };
+                dlg.AcceptButton = btnOk;
+                dlg.CancelButton = btnCancel;
+                dlg.Controls.AddRange(new Control[] { lbl, num, btnOk, btnCancel });
+
+                if (dlg.ShowDialog(this.FindForm()) == DialogResult.OK)
+                {
+                    _portfolio.DepositCash = num.Value;
+                    SavePortfolio();
+                    UpdateUi();
+                }
             }
         }
 

@@ -24,9 +24,9 @@ namespace GateHelper.StockAdvisor.Services
         /// <summary>
         /// [Muse BK] 명시적 판정 로직 버전 상수.
         /// 점수 가중치·손절 공식·매수 판정 기준·안전벨트가 실제로 변경될 때만 수동으로 인상합니다.
-        /// 문서·UI·유지보수 커밋으로 인해 성적표 표본 집계가 쪼개지는 현상을 방지합니다.
+        /// v1.0-freeze -> v1.1-guard (Round 39): BZ 시장경보 관망 가드 + CB 손절 후 재진입 대기 규칙 도입.
         /// </summary>
-        public const string CurrentStrategyVersion = "v1.0-freeze";
+        public const string CurrentStrategyVersion = "v1.1-guard";
 
         private static string _cachedCodeCommit = null;
 
@@ -230,6 +230,8 @@ namespace GateHelper.StockAdvisor.Services
             if (!item.IsFinanceDataValid) appliedGuards.Add("finance_data_missing");
             if (!item.IsDisclosureDataValid) appliedGuards.Add("disclosure_data_missing");
             if (item.HasCriticalLandmine) appliedGuards.Add("critical_landmine");
+            if (StockVerdictHelper.IsMarketWarningActive(item)) appliedGuards.Add("market_warning_guard");
+            if (StockVerdictHelper.IsStopLossCooldownActive(item)) appliedGuards.Add("stop_loss_cooldown_guard");
             if (item.ChangeRate <= StockVerdictHelper.PlungeThresholdPercent) appliedGuards.Add("sharp_drop_guard");
             if (item.Rsi >= 68.0m || (item.TimingBadge != null && item.TimingBadge.Contains("과열"))) appliedGuards.Add("rsi_overheat_guard");
             else if (item.Rsi >= 65.0m && item.Quantity == 0) appliedGuards.Add("rsi_pre_overheat_guard");
@@ -357,6 +359,7 @@ namespace GateHelper.StockAdvisor.Services
                 horizon_unit = "trading_days",
                 strategy_version = ResolveStrategyVersion(),
                 code_commit = ResolveCodeCommit(),
+                is_post_stoploss_reentry = !string.IsNullOrWhiteSpace(item.LastStopLossDate),
                 rank_rule_version = priorityInfo != null ? BuyPriorityRankService.RankRuleVersion : null,
                 priority_rank = priorityInfo != null ? (int?)priorityInfo.Rank : null,
                 priority_candidate_count = priorityInfo != null ? (int?)priorityInfo.CandidateCount : null,

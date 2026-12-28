@@ -245,11 +245,19 @@ namespace GateHelper.StockAdvisor.Services
 
             foreach (var leader in addTargets)
             {
+                string normLeaderCode = NormalizeCode(leader.StockCode);
                 string cdKey = BuildCooldownKey(market, leader.StockCode, marketDate);
                 bool inCooldown;
                 lock (_lock)
                 {
                     inCooldown = _removedTodayKeys.Contains(cdKey);
+                }
+                // [Muse CB] 당일 손절 청산된 종목은 같은 날 자동 재등록 차단
+                if (!inCooldown && portfolio.StopLossCooldowns != null &&
+                    portfolio.StopLossCooldowns.TryGetValue(normLeaderCode, out var slRec) &&
+                    slRec != null && string.Equals(slRec.StopLossDate, marketDate.ToString("yyyy-MM-dd"), StringComparison.Ordinal))
+                {
+                    inCooldown = true;
                 }
                 if (inCooldown)
                 {

@@ -95,12 +95,13 @@ namespace GateHelper.StockAdvisor
             if (_lblFilterSummary != null) _lblFilterSummary.Text = $"보유 {holdingCount}종목 | 관심 {watchlistCount}종목 | 앱 주문설정 {orderSetCount}건";
             UpdateFilterButtonStyles();
 
-            // 3. 리스트뷰 갱신 (기존 사용자가 직접 선택한 종목이 있을 때만 선택 복원, 최초 열림 시에는 미선택 상태 유지)
+            // 3. 리스트뷰 갱신 (기존 사용자가 직접 선택한 종목 및 스크롤 위치[BT] 복원)
             string prevSelectedCode = null;
             if (_lvStocks.SelectedItems.Count > 0 && _lvStocks.SelectedItems[0].Tag is StockHoldingItem prevItem)
             {
                 prevSelectedCode = prevItem.StockCode;
             }
+            string prevTopCode = (_lvStocks.TopItem?.Tag as StockHoldingItem)?.StockCode;
 
             // [Muse BN] 매수추천(CanBuy) 자동 우선순위 순번·근거 산출 (표시·정렬 전용, 판정 불변)
             var buyRanks = BuyPriorityRankService.RankCandidates(_portfolio.Items);
@@ -319,6 +320,20 @@ namespace GateHelper.StockAdvisor
                 _lblAccountSummary.Text = $"[KR] 총 자산: {MarketFormatHelper.FormatPrice(totalAccount, _activeMarket)} (평가 {MarketFormatHelper.FormatPrice(totalEval, _activeMarket)} + 예수금 {MarketFormatHelper.FormatPrice(depositCash, _activeMarket)})  |  매수: {MarketFormatHelper.FormatPrice(totalBuy, _activeMarket)}  |  손익: {MarketFormatHelper.FormatSignedAmount(totalProfit, _activeMarket)} ({totalRate:+0.00;-0.00}%)";
             }
             _lblAccountSummary.ForeColor = totalProfit >= 0 ? Color.FromArgb(255, 110, 110) : Color.FromArgb(100, 175, 255);
+
+            // [BT] 자동 갱신·토글 전 보던 스크롤 위치(TopItem 종목코드 기준) 복원
+            if (!string.IsNullOrEmpty(prevTopCode) && _lvStocks.Items.Count > 0)
+            {
+                string normTop = prevTopCode.TrimStart('0');
+                foreach (ListViewItem lvi in _lvStocks.Items)
+                {
+                    if (lvi.Tag is StockHoldingItem itm && itm.StockCode.TrimStart('0').Equals(normTop, StringComparison.OrdinalIgnoreCase))
+                    {
+                        try { _lvStocks.TopItem = lvi; } catch { }
+                        break;
+                    }
+                }
+            }
 
             // 사용자가 기존에 선택했던 종목이 있으면 선택 유지, 없으면 첫 행 자동 클릭/포커스 없이 깔끔한 미선택 상태 유지
             ListViewItem restoredLvi = null;
@@ -597,11 +612,18 @@ namespace GateHelper.StockAdvisor
             // AI 참모 최종 투자 결론 및 행동 판정 산출
             StockVerdictInfo verdict = StockVerdictHelper.Evaluate(item);
 
-            // 1. 종목명 및 현재가 (전일대비 등락률 표시 및 증권앱 주문설정 뱃지 연동)
+            // 1. 종목명 및 현재가 (전일대비 등락률 표시 및 증권앱 주문설정 뱃지 연동 — [BS/CA-3] 보유=자동청산, 관심=예약매수 분리)
             string chgSign = item.ChangeRate > 0 ? "+" : "";
-            string orderBadge = item.IsBrokerOrderSet
-                ? (item.IsWatchlist ? "  [✓예약매수]" : "  [✓자동청산]")
-                : "  [앱주문 미설정]";
+            string orderBadge;
+            if (!item.IsWatchlist)
+            {
+                orderBadge = item.IsBrokerOrderSet ? "  [✓자동청산]" : "  [자동청산 미설정]";
+                if (item.IsReservedBuyOrderSet) orderBadge += " [✓추매예약]";
+            }
+            else
+            {
+                orderBadge = item.IsReservedBuyOrderSet ? "  [✓예약매수]" : string.Empty;
+            }
             string overDetailTag = (_activeMarket == MarketRegion.US && item.IsOverMarketSession) ? " [시간외]" : string.Empty;
             string krwDetailSub = _activeMarket == MarketRegion.US && item.CurrentPrice > 0m
                 ? $" ({MarketFormatHelper.FormatKrwApprox(item.CurrentPrice)})"
@@ -634,8 +656,11 @@ namespace GateHelper.StockAdvisor
                 _lblFinalVerdict.ForeColor = verdict.ForeColor;
             }
 
-            // 3. 핵심 가격 타점 (목표가 / 손절가 / 권고 매수가 단일 3단 표시)
+            // 3. 핵심 가격 타점 (목표가 / 손절가 / 권고 매수가 단일 3단 표시 — [CA-4] % 기준 명시)
             // 기준가: 보유 종목은 내 평단가, 미보유 관심종목은 권고 매수가(미산출 시 현재가) 기준으로 수익/손절률 산출
+            string pctBaseLabel = (!item.IsWatchlist && item.BuyPrice > 0m)
+                ? "평단 대비"
+                : (item.RecommendedBuyPrice > 0m ? "진입가 대비" : "현재가 대비");
             decimal pctBasePrice = (!item.IsWatchlist && item.BuyPrice > 0m)
                 ? item.BuyPrice
                 : (item.RecommendedBuyPrice > 0m ? item.RecommendedBuyPrice : item.CurrentPrice);
@@ -652,7 +677,7 @@ namespace GateHelper.StockAdvisor
                 ? ((stopPrice - pctBasePrice) / pctBasePrice * 100m) : 0m;
             string stopStr = stopPrice > 0 ? $"{MarketFormatHelper.FormatPrice(stopPrice, _activeMarket)} ({stopDown:+0.0;-0.0;0.0}%)" : "-";
 
-            // 보수적 권장 매수 수량 자동 계산 (매수추천일 때만 산출, 그 외는 일괄 0주 매수 금지 고정)
+            // [CA-2] 보수적 권장 매수 수량 자동 계산 (매수추천 외 0주 사유를 실제 판정 상태와 일치시켜 표시)
             string sizingLine;
             if (verdict.CanBuy)
             {
@@ -674,9 +699,22 @@ namespace GateHelper.StockAdvisor
                     _activeMarket);
                 sizingLine = sizing.SummaryText;
             }
-            else
+            else if (verdict.Type == ActionVerdictType.AvoidOrReduce)
             {
                 sizingLine = "• 권장 수량: 0주 (매수 금지 종목)";
+            }
+            else if (verdict.Type == ActionVerdictType.TakeProfit)
+            {
+                sizingLine = "• 권장 수량: 0주 (익절·과열 구간)";
+            }
+            else if (item.IsLongTermEtf)
+            {
+                sizingLine = "• 권장 수량: 0주 (장기 ETF 모드)";
+            }
+            else
+            {
+                string watchReason = string.IsNullOrWhiteSpace(verdict.BadgeText) ? "관망" : verdict.BadgeText;
+                sizingLine = $"• 권장 수량: 0주 ({watchReason} — 진입 조건 미충족)";
             }
 
             // 현재가 기준 남은 거리(%) 즉시 표시 (암산 없이 MTS 대응 시점 파악)
@@ -722,9 +760,12 @@ namespace GateHelper.StockAdvisor
 
             _lblDetailPriceTargets.Text =
                 $"{verdict.BuyPriceText}\n" +
-                $"• 목표가: {targetStr}   |   손절가: {stopStr}\n" +
+                $"• 목표가: {targetStr}   |   손절가: {stopStr}   ({pctBaseLabel})\n" +
                 $"{distanceLine}\n" +
                 $"{sizingLine}";
+
+            // [BX] 결론·타점 바 고정 높이 잘림 방지 (내용에 맞춰 동적 확장, 좁은 창 리포트 공간 보호 위해 상한 클램프)
+            AdjustDetailBannerHeights();
 
             // 4. 진단 스펙 & 수급 지뢰 요약 (권고 액션은 상단 결론 바가 전담하므로 중복 제거)
             var supplyInfo = SupplyHelper.GetSupplyInfo(item);
@@ -751,6 +792,28 @@ namespace GateHelper.StockAdvisor
             {
                 RenderRichPreDiagnosisReport(item);
             }
+        }
+
+        private void AdjustDetailBannerHeights()
+        {
+            try
+            {
+                if (_lblFinalVerdict != null && !_lblFinalVerdict.IsDisposed)
+                {
+                    int w = Math.Max(220, _lblFinalVerdict.ClientSize.Width - _lblFinalVerdict.Padding.Horizontal - 4);
+                    var sz = TextRenderer.MeasureText(_lblFinalVerdict.Text ?? string.Empty, _lblFinalVerdict.Font, new Size(w, 0), TextFormatFlags.WordBreak);
+                    int targetH = Math.Max(64, Math.Min(110, sz.Height + _lblFinalVerdict.Padding.Vertical + 10));
+                    if (_lblFinalVerdict.Height != targetH) _lblFinalVerdict.Height = targetH;
+                }
+                if (_lblDetailPriceTargets != null && !_lblDetailPriceTargets.IsDisposed)
+                {
+                    int w = Math.Max(220, _lblDetailPriceTargets.ClientSize.Width - _lblDetailPriceTargets.Padding.Horizontal - 4);
+                    var sz = TextRenderer.MeasureText(_lblDetailPriceTargets.Text ?? string.Empty, _lblDetailPriceTargets.Font, new Size(w, 0), TextFormatFlags.WordBreak);
+                    int targetH = Math.Max(82, Math.Min(116, sz.Height + _lblDetailPriceTargets.Padding.Vertical + 10));
+                    if (_lblDetailPriceTargets.Height != targetH) _lblDetailPriceTargets.Height = targetH;
+                }
+            }
+            catch { }
         }
 
         private void RenderEmptyReport(StockHoldingItem topPick, int holdCount, int watchCount, int dangerCount, int buyCount)
@@ -843,7 +906,7 @@ namespace GateHelper.StockAdvisor
                 ? diag.DiagnosisSource
                 : (diag.IsFallbackRule ? "자체 정량 룰 엔진" : "AI 주식 참모 심층 진단");
             Color srcColor = diag.IsFallbackRule ? Color.FromArgb(255, 205, 100) : Color.FromArgb(140, 190, 240);
-            AppendText($"  [{srcLabel}]  {diag.DiagnosedAt:yyyy-MM-dd HH:mm}\n", RtbHeaderBoldFont, srcColor);
+            AppendText($"  [{srcLabel}]  {diag.DiagnosedAt:yyyy-MM-dd HH:mm}  (현재 실시간 14일 RSI: {item.Rsi:F1})\n", RtbHeaderBoldFont, srcColor);
             AppendText("--------------------------------------------------------------------------------\n\n", RtbDividerFont, Color.FromArgb(60, 75, 100));
 
             // 1. 거시 지표 및 정보 신뢰도 (1~2줄 압축 요약)

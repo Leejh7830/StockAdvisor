@@ -881,7 +881,7 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         diag.Group = PositionGroup.GroupB;
                         diag.RecommendedAction = "[과열주의] 단기 과열 구간 — 20일선 눌림목 대기";
-                        diag.ReasonSummary = $"현재 RSI({item.Rsi:F1}) 과열 구간으로 추격 매수를 자제하세요. 20일 지지선({MarketFormatHelper.Fmt(item.RecommendedBuyPrice)}) 눌림목 조정 시 분할 진입이 유리합니다.";
+                        diag.ReasonSummary = $"진단 시점 RSI({item.Rsi:F1}) 과열 구간으로 추격 매수를 자제하세요. 20일 지지선({MarketFormatHelper.Fmt(item.RecommendedBuyPrice)}) 눌림목 조정 시 분할 진입이 유리합니다.";
                     }
                     else if (fScore >= 6 && item.Rsi > 0m && item.Rsi <= 36.5m && rScore >= 7 && item.ChangeRate > -4.0m)
                     {

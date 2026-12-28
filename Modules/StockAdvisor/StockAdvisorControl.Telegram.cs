@@ -427,11 +427,19 @@ namespace GateHelper.StockAdvisor
 
             if (cmd == "/추천" || cmd == "추천")
             {
+                // [Muse BZ] 메인 화면 우선순위(BuyPriorityRankService)와 100% 동일한 순서로 정렬
+                var buyRanks = BuyPriorityRankService.RankCandidates(itemsSnapshot);
                 var picks = itemsSnapshot
                     .Where(x => !x.IsLongTermEtf && !MarketLeaderRadarService.IsEtfStock(x.StockName))
-                    .Select(x => new { Item = x, Verdict = StockVerdictHelper.Evaluate(x) })
+                    .Select(x =>
+                    {
+                        var v = StockVerdictHelper.Evaluate(x);
+                        buyRanks.TryGetValue(BuyPriorityRankService.NormalizeCode(x.StockCode), out var rInfo);
+                        return new { Item = x, Verdict = v, RankInfo = rInfo };
+                    })
                     .Where(x => x.Verdict.CanBuy)
-                    .OrderByDescending(x => x.Item.FinalScore)
+                    .OrderBy(x => x.RankInfo != null ? x.RankInfo.Rank : int.MaxValue)
+                    .ThenByDescending(x => x.Item.FinalScore)
                     .ThenBy(x => x.Item.Rsi)
                     .ToList();
 
@@ -465,9 +473,11 @@ namespace GateHelper.StockAdvisor
                     string stopStr = stopPrice > 0
                         ? (basePrice > 0 ? $"{MarketFormatHelper.Fmt(stopPrice)} ({(stopPrice - basePrice) / basePrice * 100m:+0.0;-0.0}%)" : $"{MarketFormatHelper.Fmt(stopPrice)}")
                         : "미산출";
-                    string holdTag = itm.IsWatchlist ? "관심" : "보유";
+                    string holdTag = itm.IsWatchlist ? "신규" : "추매";
+                    string mineTag = LandmineHelper.GetSimplifiedBadge(itm).Text;
+                    string warnTag = StockVerdictHelper.IsMarketWarningActive(itm) ? "/⚠경보" : string.Empty;
 
-                    lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.FinalScore}점/{holdTag}]");
+                    lines.Add($"{idx}. {itm.StockName} ({itm.StockCode}) [{itm.FinalScore}점/{holdTag}/{mineTag}{warnTag}]");
                     lines.Add($"   • 현재가: {MarketFormatHelper.Fmt(itm.CurrentPrice)} ({pickChgSign}{itm.ChangeRate:F2}%)");
                     lines.Add($"   • 매수추천가: {buyStr}");
                     lines.Add($"   • 이익목표가: {targetStr}");

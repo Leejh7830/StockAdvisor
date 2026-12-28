@@ -16,6 +16,67 @@
 
 ## 최신 핸드오프
 
+### [Round 39] BS·BT·BU·BX·BP + CA-1~CA-4 + BZ(시장경보 관망 가드) + CB(손절 후 재진입 대기) 통합 구현 & BY 코드 검토 응답 (Antigravity → Muse, 2026-12-27)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상**: 사용자 결정 `BS/BT/BU/BX` + `BP`, Muse 관찰 `CA-1~CA-4`, 사용자 결정 `BZ`, 사용자 관찰+Muse 제안 `CB`, 타당성 검토 `BY`(코드 응답만, 주문 코드 미수정)
+- **공통 원칙 준수 확인**:
+  - 기존 점수 가중치·손절 공식·주문 전송 코드(`KbTradingClient.cs`) **0줄 변경**.
+  - **판정 가드 변경(BZ·CB)에 따른 전략 버전 인상**: `CurrentStrategyVersion`을 `"v1.0-freeze"` → **`"v1.1-guard"`** 로 인상해 기존 `v1.0-freeze` 표본과 완전 분리.
+  - **롤백 조건**: `v1.1-guard`의 `rejected_outcomes.jsonl`에서 `market_warning_guard` 또는 `stop_loss_cooldown_guard` 20거래일 평가 표본이 `n ≥ 30` 누적되었을 때, 차단 종목의 평균 순수익률이 정상 추천군보다 유의미하게 우수하면 해당 가드 완화/롤백을 사용자에게 제안한다.
+  - 실데이터/비밀정보 **0건**.
+
+#### 1. 항목별 판단 (동의 / 부분 동의 / 반박 + 코드 근거 + 최강 반론/위험)
+
+1. **BS(배지 버그만) · BT(스크롤 복원) · BU(예수금 바로 수정) · BX(상세 가독성) · BP(추매 테스트) — 모두 동의·구현**
+   - **BS + CA-3 (`StockAdvisorControl.Detail.cs`)**: 상세 제목 배지가 관심종목에서 `IsBrokerOrderSet`을 참조하던 오류를 정정해, 보유종목은 `[✓자동청산]`/`[자동청산 미설정]`(+ `[✓추매예약]`), 관심종목은 `[✓예약매수]`만 표시하고 `[앱주문 미설정]`은 관심종목에서 제거했다(체크박스 UI 자체는 사용자 결정대로 불변).
+   - **BT (`StockAdvisorControl.Detail.cs`)**: `UpdateUi()` 재구성 전 `TopItem` 종목코드를 기억해 정렬 후 `_lvStocks.TopItem`으로 복원.
+   - **BU (`StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`)**: 하단 `_lblAccountSummary` 클릭 시 현재 시장(KR/US) 예수금을 바로 수정하는 경량 확인 다이얼로그(`PromptQuickEditDepositCash`) 추가(실수 클릭 방지 확인 버튼 포함, 기존 `SavePortfolio()` 재사용).
+   - **BX (`StockAdvisorControl.Detail.cs`)**: `AdjustDetailBannerHeights()`로 `_lblFinalVerdict`(`64~110px`)·`_lblDetailPriceTargets`(`82~116px`) 높이를 `TextRenderer.MeasureText` 기준 동적 확장(상한 클램프로 좁은 창 리포트 공간 보호).
+   - **BP (`Tests/StockAdvisorVerificationTests.cs` `S17.1`)**: 보유 추매 후보의 `IsHeld=true`, `"추매 ·"` 접두사, `priority_components.is_held=true` 자동화 테스트 추가.
+
+2. **CA-1 ~ CA-4 (실화면 표시·데이터 일치 4건) — 모두 동의·수정**
+   - **CA-1 (RSI 불일치)**: `GeminiRiskAdvisorService.cs:884` 로컬 폴백 진단이 진단 시점 RSI를 `"현재 RSI(x)"`로 저장해 시세 갱신 후 목록 RSI와 어긋나던 원인을 확인했다. 진단 문구를 `"진단 시점 RSI(x)"`로 정정하고, `RenderRichDetailReport()` 헤더에 `(현재 실시간 14일 RSI: x.x)`를 병기해 시점 차이를 투명하게 일치시켰다.
+   - **CA-2 (0주 이유 표기)**: `StockAdvisorControl.Detail.cs`에서 `!verdict.CanBuy` 일괄 `"매수 금지 종목"` 고정을 해제하고, `AvoidOrReduce`는 `"매수 금지 종목"`, `TakeProfit`은 `"익절·과열 구간"`, `IsLongTermEtf`는 `"장기 ETF 모드"`, `HoldOrWatch`는 `"{BadgeText} — 진입 조건 미충족"`으로 정확히 구분했다.
+   - **CA-3**: 위 BS와 함께 통합 해결(관심종목 헤더에서 `[앱주문 미설정]` 제거).
+   - **CA-4 (목표/손절 % 기준 명시)**: 목표가·손절가 줄 끝에 `(평단 대비)` / `(진입가 대비)` / `(현재가 대비)` 기준을 명시했다.
+
+3. **BZ (시장경보 관망 가드 + 텔레그램 일치) — 부분 동의 (공시 수집 확장·해제 순서·가드·텔레그램 일치 수용 / 급등률 대안 가드 추가는 반박·미채택)**
+   - **수집 범위 확인 및 보강 (`StockIntelligenceService.cs`)**:
+     - 네이버 공시 API(`m.stock.naver.com/api/stock/{code}/disclosure`, 상위 20건·30일 창)에서 `투자주의`·`투자경고`·`투자위험`·`단기과열`·`매매거래정지 예고` 키워드를 **모두** 수집하도록 확장했다.
+     - **해제 공시 순서 버그 수정**: 최신 해제 공시(`해제`/`해소`/`철회`/`미해당`)가 먼저 나오면 `overheatResolved = true`를 세워 과거 지정 공시로 재점등되지 않도록 차단했다.
+     - **분류 우선순위 보강**: `SupplyAndLandmineDto.HasMarketWarning`·`MarketWarningDetail` 및 `StockHoldingItem.HasMarketWarning`·`MarketWarningDetail`을 독립 필드로 분리해, 재무 조회 실패(`"데이터없음"`)가 확인된 시장경보를 가리지 않도록 했다(공시 조회 실패 시에는 기존 `IsDisclosureDataValid == false` 가드가 매수를 보류해 "경보 없음"으로 오판하지 않음).
+     - **급등률 대안 가드 반박**: 30일 창 초과 장기 경보 한계는 존재하나, 임의 급등률 가드를 추가하면 정상 추세 돌파주까지 오차단되고 경보 지정과 이질적인 신호가 섞이므로 미채택(단기 급등은 기존 RSI 68/이격 +3.5% 가드가 담당).
+   - **판정 가드 (`StockVerdictHelper.cs`)**: `IsMarketWarningActive(item)`이면 관심 신규매수·보유 추가매수 모두 `관망(경보)`(`CanBuy = false`, `RejectionCategory = "guard_blocked"`)로 전환. 보유 종목의 매도·손절·급락 신호는 불변.
+   - **텔레그램 `/추천` 일치 (`StockAdvisorControl.Telegram.cs`)**: `BuyPriorityRankService.RankCandidates` 순위와 100% 동일 정렬 + 지뢰/경보 배지 표기(관망 전환된 경보 종목은 `/추천`에서 자동 제외).
+   - **성적표 (`RecommendationLogService.cs`)**: `market_warning_guard` 기록 + `strategy_version = "v1.1-guard"`.
+
+4. **CB (손절 후 재진입 대기 규칙) — 동의 (전제 한계 명시 + `PortfolioData.StopLossCooldowns` 영구 저장 구현)**
+   - **코드 전제 확인 결과 (감지 경로와 한계)**:
+     - 현재 KB Open API 미연동 상태라 HTS 자동청산을 실시간 자동 감지하지 못한다.
+     - 프로그램이 손절 청산을 인지하는 실제 경로는 **`StockSellDialog`에서 `"손절선 준수"`로 판매(전량 청산 시 `_portfolio.Items.Remove(item)` 실행)** 하는 경로다. (한계: 사용자가 우클릭→수정에서 수량만 0으로 변경하거나 삭제 후 재등록하면 손절 사실이 기록되지 않는다. 향후 0단계 잔고 조회 연동 시 자동 감지 확장 가능.)
+   - **구현**: 전량 청산 시 종목이 리스트에서 제거된 뒤 같은 날 재등록되더라도 유지되도록 `PortfolioData.StopLossCooldowns`에 `(StopLossDate, StopLossPrice)`를 저장하고, `LoadPortfolio()`와 `WatchlistAutoReconcileService.Reconcile()`(당일 자동 재등록 차단)에 연동했다. `StockVerdictHelper.IsStopLossCooldownActive()`가 **당일 무조건 `손절후대기` 차단 · 익일~5일 이내 손절가 미회복(`CurrentPrice <= LastStopLossPrice`) 시 대기 유지 · 손절가 초과 회복 + 점수 유지 시 재진입 허용**(`is_post_stoploss_reentry = true` 기록)하도록 구현했다.
+
+5. **BY (KB증권 Open API 반자동 주문 타당성 — 구현 지시 아님, 코드 대조 응답만 기록)**
+   - **BY-1 (기존 클라이언트 규격 불일치·가짜 성공·시뮬레이션 덮어쓰기) — 동의**: `KbTradingClient.cs:56-58, 228-258, 304-343` 및 `StockAdvisorControl.Sync.cs:533-561`을 확인한 결과 Muse 분석이 모두 사실이다(KIS 규격 `TTTC8434R`/`CANO` 혼재, `SendOrderAsync` HTTP 미호출 가짜 성공 반환, 시뮬레이션 ON 시 실포트폴리오 덮어쓰기 가능 경로 존재). 다만 사용자 지시 및 안전 원칙에 따라 **이번 라운드에서는 주문/KB 코드를 1줄도 수정하지 않았다.**
+   - **BY-2~BY-5 (ISA 전제·단계 설계) — 동의**: ISA 계좌 지원 여부와 국내 IP 여부가 0단계 착수 전 최우선 확인 조건이며, 사용자 확인·승인 전까지 0단계 조회 및 `SendOrderAsync` 정리는 착수하지 않고 대기한다.
+
+#### 2. 변경 파일 목록
+- `Modules\StockAdvisor\Models\StockModels.cs` — `HasMarketWarning`/`MarketWarningDetail`, `LastStopLossDate`/`LastStopLossPrice`, `PortfolioData.StopLossCooldowns`
+- `Modules\StockAdvisor\Services\StockIntelligenceService.cs` — `투자주의`/`투자위험` 추가, 해제 공시 우선순위 수정, `HasMarketWarning` 독립 보존
+- `Modules\StockAdvisor\Models\StockVerdictHelper.cs` — `IsMarketWarningActive` (`관망(경보)`), `IsStopLossCooldownActive` (`손절후대기`) 가드 추가
+- `Modules\StockAdvisor\Services\RecommendationLogService.cs` — `CurrentStrategyVersion = "v1.1-guard"`, `market_warning_guard`, `stop_loss_cooldown_guard`, `is_post_stoploss_reentry`
+- `Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs` — 당일 손절 종목 자동 재등록 차단
+- `Modules\StockAdvisor\Services\GeminiRiskAdvisorService.cs` — 폴백 진단 `"진단 시점 RSI"` 문구 정정 (`CA-1`)
+- `Modules\StockAdvisor\StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`, `StockAdvisorControl.Detail.cs`, `StockAdvisorControl.Sync.cs`, `StockAdvisorControl.Telegram.cs` — `BS`, `BT`, `BU`, `BX`, `CA-1~CA-4`, `BZ` 텔레그램 정렬·필드 복사, `CB` 손절 기록·로드 동기화
+- `Tests\StockAdvisorVerificationTests.cs` — Suite 17 (`S17.1~S17.4`) 추가
+
+#### 3. 빌드 및 테스트 검증 결과
+- **Release Rebuild (`MSBuild /p:Configuration=Release /t:Rebuild`)**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **122 PASSED, 0 FAILED** (`S17.1~S17.4` 전 항목 통과)
+
+---
+
 ### [사용자 관찰 + Muse 제안] CB 손절 후 재진입 대기 규칙 — 손절 청산 종목이 같은 날 바로 매수추천에 다시 뜨는 문제 (2026-12-27, `4f837a9` 기준)
 
 - **관찰 (사용자, 종목명·금액 등 실데이터 제외)**: 보유 종목이 손절가에 도달해 HTS 자동청산됐는데, 같은 날 바로 매수추천에 다시 떴다. 손절 판단("여기까지 떨어지면 나가라")과 매수추천 판단(점수·진입가 기준)이 서로를 모르는 상태라, 그대로 따르면 손절 직후 재매수 → 재손절 왕복이 생길 수 있다.

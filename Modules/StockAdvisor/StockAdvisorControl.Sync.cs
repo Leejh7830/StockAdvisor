@@ -297,6 +297,8 @@ namespace GateHelper.StockAdvisor
                             item.LandmineBadge = intel.LandmineBadge;
                             item.LandmineDetail = intel.LandmineDetail;
                             item.HasCriticalLandmine = intel.HasCriticalLandmine;
+                            item.HasMarketWarning = intel.HasMarketWarning;
+                            item.MarketWarningDetail = intel.MarketWarningDetail;
                             item.DebtRatio = intel.DebtRatio;
                             item.ConsecutiveLossYears = intel.ConsecutiveLossYears;
                             item.RecentDisclosuresSummary = intel.RecentDisclosuresSummary;

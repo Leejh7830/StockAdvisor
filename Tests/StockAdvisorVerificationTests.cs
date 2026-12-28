@@ -1769,6 +1769,170 @@ class StockAdvisorVerificationTests
                             StockVerdictHelper.CurrentMarketTemperature = prevTempBn;
                             if (File.Exists(tempRecBn)) File.Delete(tempRecBn);
                         }
+
+                        // ============================================================
+                        // [Suite 17] Muse BP (추매 is_held), BZ (시장경보 관망 가드 · 해제 순서 · v1.1-guard), CB (손절 후 재진입 대기)
+                        // ============================================================
+                        var prevTempR39 = StockVerdictHelper.CurrentMarketTemperature;
+                        StockVerdictHelper.CurrentMarketTemperature = 50.0m;
+                        string tempRecR39 = Path.Combine(Path.GetTempPath(), "sa_test_rec_r39_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        string tempRejR39 = Path.Combine(Path.GetTempPath(), "sa_test_rej_r39_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                        try
+                        {
+                            // S17.1 [Muse BP] 보유종목(추가매수) 추매 표기 & priority_components.is_held == true 검증
+                            var heldAddItem = new StockHoldingItem
+                            {
+                                StockCode = "800001", StockName = "보유추매우량", Quantity = 5, BuyPrice = 49000m,
+                                CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 58000m,
+                                TargetStopPrice = 47000m, SupportPrice = 48000m, ChangeRate = 0.5m,
+                                FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 45m,
+                                LandmineBadge = "안전", MajorSupplyBadge = "메이저 매수",
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var bpRanks = BuyPriorityRankService.RankCandidates(new[] { heldAddItem });
+                            RecommendationLogService.LogFilePathOverride = tempRecR39;
+                            RecommendationLogService.RejectedLogFilePathOverride = tempRejR39;
+                            RecommendationLogService.ResetStateForTesting();
+                            var vHeldAdd = StockVerdictHelper.Evaluate(heldAddItem);
+                            bool bpLogged = RecommendationLogService.RecordIfBuyTransition(heldAddItem, vHeldAdd, MarketRegion.KR, bpRanks["800001"]);
+                            var bpLine = bpLogged && File.Exists(tempRecR39) ? JObject.Parse(File.ReadAllLines(tempRecR39)[0]) : null;
+                            AssertTrue(
+                                bpRanks["800001"].IsHeld &&
+                                bpRanks["800001"].ReasonSummary.StartsWith("추매 ·") &&
+                                bpLine != null && bpLine["priority_components"]?["is_held"]?.Value<bool>() == true &&
+                                bpLine["strategy_version"]?.ToString() == "v1.1-guard",
+                                "S17.1 Muse BP/BZ: Held add-buy shows '추매 ·', logs priority_components.is_held=true and strategy_version='v1.1-guard'");
+
+                            // S17.2 [Muse BZ] 투자주의/투자위험 수집, 해제 공시 우선순위, 30일 창 경계, 재무 실패 시 경보 보존 검증
+                            var refDateBz = new DateTime(2026, 12, 27);
+                            var arrCaution = JArray.Parse(@"[
+                                { ""title"": ""투자주의종목 지정"", ""datetime"": ""2026-12-20T09:00:00"" }
+                            ]");
+                            var arrDanger = JArray.Parse(@"[
+                                { ""title"": ""투자위험종목 지정 예고"", ""datetime"": ""2026-12-22T09:00:00"" }
+                            ]");
+                            var arrReleased = JArray.Parse(@"[
+                                { ""title"": ""투자경고종목 지정해제 및 재지정 예고"", ""datetime"": ""2026-12-24T09:00:00"" },
+                                { ""title"": ""투자경고종목 지정"", ""datetime"": ""2026-12-10T09:00:00"" }
+                            ]");
+                            var arrExpired31 = JArray.Parse(@"[
+                                { ""title"": ""투자경고종목 지정"", ""datetime"": ""2026-11-20T09:00:00"" }
+                            ]");
+                            var rCaution = StockIntelligenceService.ParseDisclosures(arrCaution, refDateBz);
+                            var rDanger = StockIntelligenceService.ParseDisclosures(arrDanger, refDateBz);
+                            var rReleased = StockIntelligenceService.ParseDisclosures(arrReleased, refDateBz);
+                            var rExpired = StockIntelligenceService.ParseDisclosures(arrExpired31, refDateBz);
+
+                            var intelDtoBz = new SupplyAndLandmineDto();
+                            StockIntelligenceService.ApplyLandmineClassification(
+                                intelDtoBz,
+                                financeSuccess: false,
+                                disclosureSuccess: true,
+                                hasCriticalDisclosure: false,
+                                criticalBadge: null,
+                                criticalDetail: null,
+                                hasOverheatWarning: true,
+                                overheatDetail: "[2026-12-20] 투자경고종목 지정",
+                                hasShareholderFriendly: false,
+                                shareholderDetail: null);
+                            AssertTrue(
+                                rCaution.HasOverheatWarning &&
+                                rDanger.HasOverheatWarning &&
+                                !rReleased.HasOverheatWarning &&
+                                !rExpired.HasOverheatWarning &&
+                                intelDtoBz.HasMarketWarning && intelDtoBz.LandmineBadge == "데이터없음",
+                                "S17.2 Muse BZ: 투자주의/위험 parsed, newer 해제 prevents older re-trigger, >30d ignored, finance-fail preserves HasMarketWarning");
+
+                            // S17.3 [Muse BZ] 시장경보 가드: 관심 신규매수 & 보유 추매 모두 관망(경보), 보유 손절/급락 신호 불변 + rejected_signals 기록
+                            var warnWatch = new StockHoldingItem
+                            {
+                                StockCode = "800002", StockName = "경보관심주", Quantity = 0,
+                                CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 58000m,
+                                TargetStopPrice = 47000m, SupportPrice = 48000m, ChangeRate = 0.5m,
+                                FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 48m,
+                                HasMarketWarning = true, MarketWarningDetail = "[2026-12-25] 투자경고종목 지정",
+                                LandmineBadge = "과열경고", MajorSupplyBadge = "메이저 매수",
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var warnHeldAdd = new StockHoldingItem
+                            {
+                                StockCode = "800003", StockName = "경보보유추매", Quantity = 3, BuyPrice = 49000m,
+                                CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 58000m,
+                                TargetStopPrice = 47000m, SupportPrice = 48000m, ChangeRate = 0.5m,
+                                FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 48m,
+                                HasMarketWarning = true, LandmineBadge = "과열경고", MajorSupplyBadge = "메이저 매수",
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var warnHeldPlunge = new StockHoldingItem
+                            {
+                                StockCode = "800004", StockName = "경보보유급락", Quantity = 3, BuyPrice = 55000m,
+                                CurrentPrice = 50000m, TargetStopPrice = 51000m, SupportPrice = 52000m, ChangeRate = -5.5m,
+                                FinalScore = 7, Rsi = 45m, HasMarketWarning = true, LandmineBadge = "과열경고",
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var vWarnWatch = StockVerdictHelper.Evaluate(warnWatch);
+                            var vWarnHeldAdd = StockVerdictHelper.Evaluate(warnHeldAdd);
+                            var vWarnHeldPlunge = StockVerdictHelper.Evaluate(warnHeldPlunge);
+                            bool rejWarnLogged = RecommendationLogService.RecordRejectedIfEligible(warnWatch, vWarnWatch, MarketRegion.KR);
+                            var rejWarnObj = rejWarnLogged && File.Exists(tempRejR39) ? JObject.Parse(File.ReadAllLines(tempRejR39)[0]) : null;
+                            AssertTrue(
+                                !vWarnWatch.CanBuy && vWarnWatch.BadgeText == "관망(경보)" && vWarnWatch.RejectionCategory == "guard_blocked" &&
+                                !vWarnHeldAdd.CanBuy && vWarnHeldAdd.BadgeText == "관망(경보)" &&
+                                (vWarnHeldPlunge.Type == ActionVerdictType.AvoidOrReduce || vWarnHeldPlunge.BadgeText.Contains("급락") || vWarnHeldPlunge.BadgeText.Contains("손절")) &&
+                                rejWarnObj != null && rejWarnObj["guards"] != null && rejWarnObj["guards"].ToString().Contains("market_warning_guard"),
+                                "S17.3 Muse BZ: Market warning turns watchlist & held add-buy to 관망(경보), preserves held sell/plunge, logs market_warning_guard");
+
+                            // S17.4 [Muse CB] 손절 후 재진입 대기: 당일 차단 + 자동등록 차단, 익일 손절가 이하 대기, 익일 손절가 회복 시 재진입 & is_post_stoploss_reentry 기록
+                            var prevUtcCb = StockVerdictHelper.UtcNowProvider;
+                            StockVerdictHelper.UtcNowProvider = () => new DateTime(2026, 12, 22, 2, 0, 0, DateTimeKind.Utc); // KST 2026-12-22 11:00
+                            var slItem = new StockHoldingItem
+                            {
+                                StockCode = "800005", StockName = "손절후종목", Quantity = 0,
+                                CurrentPrice = 48000m, RecommendedBuyPrice = 48000m, RecommendedTargetPrice = 55000m,
+                                TargetStopPrice = 45500m, SupportPrice = 46000m, ChangeRate = 0.5m,
+                                FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 46m,
+                                LandmineBadge = "안전", MajorSupplyBadge = "메이저 매수",
+                                LastStopLossDate = "2026-12-22", LastStopLossPrice = 47500m,
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                            };
+                            var vSlSameDay = StockVerdictHelper.Evaluate(slItem);
+
+                            // 당일 손절 종목은 자동정리 재등록에서도 차단
+                            var pfCb = new PortfolioData { EnableAutoWatchlistReconcile = true };
+                            pfCb.StopLossCooldowns["800005"] = new StopLossCooldownRecord { StopLossDate = "2026-12-22", StopLossPrice = 47500m };
+                            var resCbAuto = WatchlistAutoReconcileService.Reconcile(
+                                pfCb,
+                                new List<MarketLeaderItem> { new MarketLeaderItem { StockCode = "800005", StockName = "손절후종목", CurrentPrice = 48000m, ChangeRate = 0.5m, IsScanned = true, CanBuy = true, Grade = PositionGrade.A, FinalScore = 8 } },
+                                MarketRegion.KR, true, false, 0m,
+                                marketDateOverride: new DateTime(2026, 12, 22));
+
+                            // 다음 거래일(12-23): 손절가 이하(47000) -> 여전히 대기
+                            StockVerdictHelper.UtcNowProvider = () => new DateTime(2026, 12, 23, 2, 0, 0, DateTimeKind.Utc);
+                            slItem.CurrentPrice = 47000m;
+                            var vSlNextDayBelow = StockVerdictHelper.Evaluate(slItem);
+
+                            // 다음 거래일(12-23): 손절가 초과 회복(48500 > 47500) -> 재진입 허용 + is_post_stoploss_reentry == true 기록
+                            slItem.CurrentPrice = 48500m;
+                            var vSlNextDayRecovered = StockVerdictHelper.Evaluate(slItem);
+                            bool slReentryLogged = RecommendationLogService.RecordIfBuyTransition(slItem, vSlNextDayRecovered, MarketRegion.KR);
+                            var slReentryLines = File.Exists(tempRecR39) ? File.ReadAllLines(tempRecR39) : new string[0];
+                            var slReentryObj = slReentryLogged && slReentryLines.Length >= 2 ? JObject.Parse(slReentryLines[slReentryLines.Length - 1]) : null;
+                            StockVerdictHelper.UtcNowProvider = prevUtcCb;
+
+                            AssertTrue(
+                                !vSlSameDay.CanBuy && vSlSameDay.BadgeText == "손절후대기" &&
+                                resCbAuto.AddedItems.Count == 0 && resCbAuto.SkippedCooldownCount == 1 &&
+                                !vSlNextDayBelow.CanBuy && vSlNextDayBelow.BadgeText == "손절후대기" &&
+                                vSlNextDayRecovered.CanBuy &&
+                                slReentryObj != null && slReentryObj["is_post_stoploss_reentry"]?.Value<bool>() == true,
+                                "S17.4 Muse CB: Same-day stop-loss blocks re-buy & auto-add; next-day below stop stays blocked; recovery allows re-entry & logs flag");
+                        }
+                        finally
+                        {
+                            StockVerdictHelper.CurrentMarketTemperature = prevTempR39;
+                            if (File.Exists(tempRecR39)) File.Delete(tempRecR39);
+                            if (File.Exists(tempRejR39)) File.Delete(tempRejR39);
+                        }
                     }
                     finally
                     {
