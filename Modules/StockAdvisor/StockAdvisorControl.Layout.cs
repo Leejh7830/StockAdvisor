@@ -216,6 +216,8 @@ namespace GateHelper.StockAdvisor
             mnuTradeJournal.Click += (s, e) => ShowTradeJournalDialog();
             var mnuScorecard = new ToolStripMenuItem("📊 추천 성적표 (정량 추천 성과)");
             mnuScorecard.Click += (s, e) => ShowRecommendationScorecardDialog();
+            var mnuPickleReview = new ToolStripMenuItem("🥒 피클 보조 검토 연동 (CSV 내보내기/붙여넣기)");
+            mnuPickleReview.Click += (s, e) => ShowPickleReviewDialog();
             var mnuImport = new ToolStripMenuItem("증권사 계좌 잔고 가져오기 (엑셀/CSV)");
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
             var mnuKbSec = new ToolStripMenuItem("[미사용] KB증권 Open API 실시간 잔고 연동 설정");
@@ -248,6 +250,7 @@ namespace GateHelper.StockAdvisor
             cmsMoreTools.Items.Add(mnuAllocationChart);
             cmsMoreTools.Items.Add(mnuTradeJournal);
             cmsMoreTools.Items.Add(mnuScorecard);
+            cmsMoreTools.Items.Add(mnuPickleReview);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuImport);
             cmsMoreTools.Items.Add(mnuKbSec);

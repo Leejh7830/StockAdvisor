@@ -23,6 +23,8 @@ namespace GateHelper.StockAdvisor
         private Label _lblRejSummary;
         private ListView _lvRec;
         private ListView _lvRej;
+        private ListView _lvPickle;
+        private Label _lblEmptyPickle;
 
         private static readonly Font TitleFont = new Font("Malgun Gothic", 11f, FontStyle.Bold);
         private static readonly Font BoldFont = new Font("Malgun Gothic", 9f, FontStyle.Bold);
@@ -250,8 +252,48 @@ namespace GateHelper.StockAdvisor
             tabRej.Controls.Add(_lblEmptyRej);
             tabRej.Controls.Add(_lblRejSummary);
 
+            var tabPickle = new TabPage("🥒 피클 보조 검토 비교 (통과/보류/탈락)")
+            {
+                BackColor = Color.FromArgb(16, 20, 28),
+                ForeColor = Color.White,
+                Padding = new Padding(8)
+            };
+
+            var lblPickleGuide = new Label
+            {
+                Text = "ℹ️ 피클 의견(통과/보류/탈락)별 5·20거래일 분리 성과 비교입니다. (기록·검증 전용 · 매수 게이트 미적용 · 표본 n≥30 기준 확인)",
+                ForeColor = Color.FromArgb(175, 205, 230),
+                Font = RegularFont,
+                Dock = DockStyle.Top,
+                Height = 24
+            };
+
+            _lvPickle = CreateStyledListView();
+            _lvPickle.Columns.Add("평가 기간", 88, HorizontalAlignment.Center);
+            _lvPickle.Columns.Add("피클 판정", 90, HorizontalAlignment.Center);
+            _lvPickle.Columns.Add("표본 수 (종목/신호일)", 160, HorizontalAlignment.Center);
+            _lvPickle.Columns.Add("승률", 88, HorizontalAlignment.Right);
+            _lvPickle.Columns.Add("평균 순수익률", 115, HorizontalAlignment.Right);
+            _lvPickle.Columns.Add("목표 도달률", 100, HorizontalAlignment.Right);
+            _lvPickle.Columns.Add("표본 충분성 (n≥30)", 180, HorizontalAlignment.Center);
+
+            _lblEmptyPickle = new Label
+            {
+                Text = "아직 피클 검토의견과 연결된 평가 완료 표본이 없습니다.\n[부가 도구 → 피클 보조 검토 연동]에서 피클 CSV를 붙여넣어 저장하면 성과 평가 후 자동 집계됩니다.",
+                ForeColor = Color.FromArgb(160, 175, 195),
+                Font = BoldFont,
+                TextAlign = ContentAlignment.MiddleCenter,
+                Dock = DockStyle.Fill,
+                Visible = false
+            };
+
+            tabPickle.Controls.Add(_lvPickle);
+            tabPickle.Controls.Add(_lblEmptyPickle);
+            tabPickle.Controls.Add(lblPickleGuide);
+
             tabs.TabPages.Add(tabRec);
             tabs.TabPages.Add(tabRej);
+            tabs.TabPages.Add(tabPickle);
 
             this.Controls.Add(tabs);
             this.Controls.Add(pnlToolbar);
@@ -287,6 +329,49 @@ namespace GateHelper.StockAdvisor
             BindSummary(data);
             BindRecommendations(data);
             BindRejectedSignals(data);
+            BindPickleComparison(marketFilter);
+        }
+
+        private void BindPickleComparison(string marketFilter)
+        {
+            if (_lvPickle == null) return;
+            _lvPickle.BeginUpdate();
+            _lvPickle.Items.Clear();
+
+            string mkt = string.Equals(marketFilter, "ALL", StringComparison.OrdinalIgnoreCase) ? null : marketFilter;
+            var rows = PickleReviewService.SummarizeByPickleVerdict(marketFilter: mkt);
+            bool empty = rows.Count == 0;
+            _lblEmptyPickle.Visible = empty;
+            _lvPickle.Visible = !empty;
+
+            foreach (var s in rows)
+            {
+                var lvi = new ListViewItem($"{s.HorizonDays}거래일") { UseItemStyleForSubItems = false };
+                lvi.ForeColor = Color.FromArgb(190, 215, 240);
+                lvi.Font = BoldFont;
+
+                var subV = lvi.SubItems.Add(s.PickleVerdict);
+                subV.Font = BoldFont;
+                subV.ForeColor = s.PickleVerdict == "통과"
+                    ? Color.FromArgb(80, 235, 145)
+                    : (s.PickleVerdict == "탈락" ? Color.FromArgb(255, 105, 115) : (s.PickleVerdict == "보류" ? Color.FromArgb(255, 205, 90) : Color.FromArgb(160, 175, 195)));
+
+                lvi.SubItems.Add($"n={s.SampleCount} ({s.UniqueTickers}종목/{s.UniqueSignalDays}일)").ForeColor = Color.White;
+                lvi.SubItems.Add($"{s.WinRatePct:F1}%").ForeColor = Color.FromArgb(190, 225, 255);
+
+                var subRet = lvi.SubItems.Add($"{s.AvgNetReturnPct:+0.00;-0.00;0.00}%");
+                subRet.Font = BoldFont;
+                subRet.ForeColor = s.AvgNetReturnPct >= 0m ? Color.FromArgb(255, 110, 120) : Color.FromArgb(100, 180, 255);
+
+                lvi.SubItems.Add($"{s.TargetHitRatePct:F1}%").ForeColor = Color.FromArgb(160, 235, 195);
+
+                var subReady = lvi.SubItems.Add(s.MeetsMinSampleThreshold ? "✅ 충족 (≥30)" : $"⚠️ 표본 부족 ({s.SampleCount}/30)");
+                subReady.ForeColor = s.MeetsMinSampleThreshold ? Color.FromArgb(80, 235, 145) : Color.FromArgb(255, 205, 90);
+
+                _lvPickle.Items.Add(lvi);
+            }
+
+            _lvPickle.EndUpdate();
         }
 
         private void BindSummary(ScorecardLoadResult data)

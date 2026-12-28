@@ -1986,6 +1986,14 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void ShowPickleReviewDialog()
+        {
+            using (var dlg = new PickleReviewDialog(_portfolio?.Items, _activeMarket))
+            {
+                dlg.ShowDialog(this);
+            }
+        }
+
         private void ShowScoreHelpDialog() { using (var dlg = new StockScoreHelpDialog()) dlg.ShowDialog(this); }
 
         private void ShowEarningsRadarDialog()

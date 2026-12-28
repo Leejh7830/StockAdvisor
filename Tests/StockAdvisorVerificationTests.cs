@@ -2207,6 +2207,111 @@ class StockAdvisorVerificationTests
                                 WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(cg16Item, 65500m, MarketRegion.KR) &&
                                 !WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(cg16Item, 66000m, MarketRegion.KR),
                                 "S18.9 Muse CG-16: ShouldRecordImplicitStopLossAtPrice detects stop-level exit price regardless of exit reason label");
+
+                            // ============================================================
+                            // [Suite 19] Muse CI — 피클 보조 검토 연동 (CSV 내보내기 · 붙여넣기 · 성적표 분리 비교)
+                            // ============================================================
+                            var prevTempCi = StockVerdictHelper.CurrentMarketTemperature;
+                            string tempRecCi = Path.Combine(Path.GetTempPath(), "stockadvisor_test_recci_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempOutCi = Path.Combine(Path.GetTempPath(), "stockadvisor_test_outci_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempPklCi = Path.Combine(Path.GetTempPath(), "stockadvisor_test_pklci_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            try
+                            {
+                                StockVerdictHelper.CurrentMarketTemperature = 36.5m;
+
+                                // S19.1 추천목록 CSV 내보내기 (출처 헤더 + 매수추천만 + 숫자 점수 + YYYY-MM-DD)
+                                var ciBuyItem = new StockHoldingItem
+                                {
+                                    StockCode = "005930", StockName = "삼성전자", Quantity = 0,
+                                    CurrentPrice = 70000m, RecommendedBuyPrice = 70000m, RecommendedTargetPrice = 80000m,
+                                    TargetStopPrice = 65000m, SupportPrice = 67000m, ChangeRate = 0.5m,
+                                    FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 45m,
+                                    LandmineBadge = "우수", MajorSupplyBadge = "외인연속매수", TimingBadge = "눌림목",
+                                    IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                                };
+                                var ciHoldItem = new StockHoldingItem
+                                {
+                                    StockCode = "035720", StockName = "카카오", Quantity = 0,
+                                    CurrentPrice = 40000m, FinalScore = 4, Rsi = 55m,
+                                    IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = true, IsDisclosureDataValid = true
+                                };
+                                string exportedCsv = PickleReviewService.ExportRecommendationsCsv(
+                                    new[] { ciBuyItem, ciHoldItem },
+                                    MarketRegion.KR,
+                                    new DateTimeOffset(2026, 12, 28, 9, 30, 0, TimeSpan.FromHours(9)));
+                                var expLines = exportedCsv.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+                                AssertTrue(
+                                    expLines.Length == 4 &&
+                                    expLines[0] == "# 출처: StockAdvisor 주력 추천목록" &&
+                                    expLines[1] == "# 생성: 2026-12-28 09:30 KST" &&
+                                    expLines[2] == "종목코드,종목명,판정,점수,기준일,근거" &&
+                                    expLines[3].StartsWith("005930,삼성전자,") &&
+                                    expLines[3].Contains(",8,2026-12-28,"),
+                                    "S19.1 Muse CI: ExportRecommendationsCsv outputs source/timestamp headers and CanBuy-only CSV rows with numeric score & YYYY-MM-DD");
+
+                                // S19.2 출처 불일치 경고(주력 내보내기를 붙여넣은 경우) + 구형(출처 줄 없음) 호환
+                                var wrongSrcParsed = PickleReviewService.ParsePickleCsv(exportedCsv, tempRecCi);
+                                var legacyParsed = PickleReviewService.ParsePickleCsv(
+                                    "종목코드,종목명,판정,점수,기준일,근거\n005930,삼성전자,통과,85,2026-12-28,실적양호\n", tempRecCi);
+                                AssertTrue(
+                                    wrongSrcParsed.HasUnexpectedSourceWarning &&
+                                    !legacyParsed.HasUnexpectedSourceWarning &&
+                                    legacyParsed.Rows.Count == 1 && legacyParsed.Rows[0].Verdict == "통과",
+                                    "S19.2 Muse CI: Detects StockAdvisor export pasted by mistake and accepts legacy headerless CSV");
+
+                                // S19.3 매칭 + 미매칭 보존 + 형식오류 분리(전체 저장 차단 안 함) + 중복 방지
+                                File.WriteAllLines(tempRecCi, new[]
+                                {
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:5930:2026-12-28T09:30:00+09:00\",\"ts\":\"2026-12-28T09:30:00+09:00\",\"signal_market_date\":\"2026-12-28\",\"ticker\":\"005930\",\"name\":\"삼성전자\",\"market\":\"KR\",\"price_at_signal\":70000}",
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:660:2026-12-28T09:30:00+09:00\",\"ts\":\"2026-12-28T09:30:00+09:00\",\"signal_market_date\":\"2026-12-28\",\"ticker\":\"000660\",\"name\":\"SK하이닉스\",\"market\":\"KR\",\"price_at_signal\":200000}"
+                                }, System.Text.Encoding.UTF8);
+
+                                string pickleCsv =
+                                    "# 출처: 피클 보조 검토의견\n" +
+                                    "# 생성: 2026-12-28 09:35 KST\n" +
+                                    "종목코드,종목명,판정,점수,기준일,근거\n" +
+                                    "005930,삼성전자,통과,88,2026-12-28,수급·실적 우수\n" +
+                                    "000660,SK하이닉스,탈락,42,2026-12-28,단기 과열\n" +
+                                    "999999,미등록종목,보류,60,2026-12-28,성적표에 없지만 보존\n" +
+                                    "035420,NAVER,알수없음,abc,2026/12/28,형식오류행\n";
+
+                                var parsedPkl = PickleReviewService.ParsePickleCsv(pickleCsv, tempRecCi);
+                                var save1 = PickleReviewService.SavePickleReviews(parsedPkl, tempPklCi);
+                                var save2 = PickleReviewService.SavePickleReviews(parsedPkl, tempPklCi);
+                                AssertTrue(
+                                    !parsedPkl.HasUnexpectedSourceWarning &&
+                                    parsedPkl.MatchedCount == 2 &&
+                                    parsedPkl.UnmatchedCount == 1 &&
+                                    parsedPkl.FormatErrorCount == 1 &&
+                                    save1.SavedCount == 3 && save1.FormatErrorSkippedCount == 1 &&
+                                    save2.SavedCount == 0 && save2.DuplicateSkippedCount == 3,
+                                    "S19.3 Muse CI: Matches recs, preserves unmatched rows, isolates format errors without blocking save, and deduplicates re-paste");
+
+                                // S19.4 성적표 피클 통과/탈락/미검토 분리 성과 집계
+                                File.WriteAllLines(tempOutCi, new[]
+                                {
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:5930:2026-12-28T09:30:00+09:00\",\"ts\":\"2026-12-28T09:30:00+09:00\",\"ticker\":\"005930\",\"market\":\"KR\",\"horizon_days\":5,\"net_return_pct\":6.00,\"hit_target\":true}",
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:660:2026-12-28T09:30:00+09:00\",\"ts\":\"2026-12-28T09:30:00+09:00\",\"ticker\":\"000660\",\"market\":\"KR\",\"horizon_days\":5,\"net_return_pct\":-3.00,\"hit_target\":false}",
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:35720:2026-12-28T09:30:00+09:00\",\"ts\":\"2026-12-28T09:30:00+09:00\",\"ticker\":\"035720\",\"market\":\"KR\",\"horizon_days\":5,\"net_return_pct\":1.50,\"hit_target\":false}"
+                                }, System.Text.Encoding.UTF8);
+
+                                var pklSums = PickleReviewService.SummarizeByPickleVerdict(tempOutCi, tempPklCi, "KR");
+                                var sumPass = pklSums.FirstOrDefault(s => s.PickleVerdict == "통과" && s.HorizonDays == 5);
+                                var sumFail = pklSums.FirstOrDefault(s => s.PickleVerdict == "탈락" && s.HorizonDays == 5);
+                                var sumNone = pklSums.FirstOrDefault(s => s.PickleVerdict == "미검토" && s.HorizonDays == 5);
+                                AssertTrue(
+                                    sumPass != null && sumPass.SampleCount == 1 && sumPass.AvgNetReturnPct == 6.00m && sumPass.WinRatePct == 100.0m && !sumPass.MeetsMinSampleThreshold &&
+                                    sumFail != null && sumFail.SampleCount == 1 && sumFail.AvgNetReturnPct == -3.00m && sumFail.WinRatePct == 0.0m &&
+                                    sumNone != null && sumNone.SampleCount == 1 && sumNone.AvgNetReturnPct == 1.50m,
+                                    "S19.4 Muse CI: SummarizeByPickleVerdict separates 통과/탈락/미검토 outcomes accurately with min-sample guard");
+                            }
+                            finally
+                            {
+                                StockVerdictHelper.CurrentMarketTemperature = prevTempCi;
+                                if (File.Exists(tempRecCi)) File.Delete(tempRecCi);
+                                if (File.Exists(tempOutCi)) File.Delete(tempOutCi);
+                                if (File.Exists(tempPklCi)) File.Delete(tempPklCi);
+                            }
                         }
                         finally
                         {

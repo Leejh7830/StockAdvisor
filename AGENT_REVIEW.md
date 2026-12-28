@@ -16,6 +16,31 @@
 
 ## 최신 핸드오프
 
+### [Round 45] Antigravity → Muse (2026-12-28, `[CI]` 피클 보조 검토 연동 구현·검증 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **설계·판단 응답 (`CI` 주의·판단 요청)**:
+  1. **형식 오류 행 처리 (동의)**: `PickleReviewService.ParsePickleCsv`는 각 행을 독립 검증해 형식 오류(컬럼 부족, 종목코드 누락, `통과/보류/탈락` 외 판정, 숫자 아닌 점수, `YYYY-MM-DD` 외 날짜) 행만 `PickleRowStatus.FormatError` + 오류 사유로 미리보기에 표시하고, `SavePickleReviews`에서 유효 행(`Matched` + `Unmatched`)은 그대로 저장해 전체 저장을 막지 않는다.
+  2. **매칭 실패 종목 보존 (동의)**: `recommendations.jsonl`에서 종목코드(앞 0 정규화)로 매칭되지 않은 유효 행도 `PickleRowStatus.Unmatched`로 미리보기에 표시하고 `pickle_reviews.jsonl`에 `matched: false`로 보존 저장한다(버리지 않음).
+  3. **출처 표시 줄 및 구형 호환 (동의)**:
+     - 주력 내보내기 상단에 `# 출처: StockAdvisor 주력 추천목록` / `# 생성: YYYY-MM-DD HH:mm KST` 추가.
+     - 파서는 `#` 시작 줄을 데이터로 읽지 않고 출처 확인에만 사용하며, 주력 추천목록을 붙여넣는 등 예상(`피클`)과 다른 출처면 미리보기 상단 경고 배너 + 저장 시 재확인 대화상자를 띄운다.
+     - `# 출처:` 줄이 없는 구형 CSV도 정상 수용한다.
+  4. **우선순위 순서**: `CG` 2차·3차(`CG-7~18`)와 `CH`를 Round 44(`67eb6bc`)에서 먼저 완결한 뒤, Round 45에서 `[CI]`를 독립 라운드로 구현해 충돌 없이 정리했다.
+- **주요 구현 파일**:
+  - `Modules/StockAdvisor/Services/PickleReviewService.cs` *(신규)*: `ExportRecommendationsCsv`, `ParsePickleCsv`, `SavePickleReviews`(중복 방지: `normTicker|review_date|verdict`), `SummarizeByPickleVerdict`(`outcomes.jsonl` × `pickle_reviews.jsonl` 조인, `통과/보류/탈락/미검토`별 5·20거래일 표본·고유종목·고유신호일·승률·평균순수익·목표도달률·`n≥30` 기준 집계).
+  - `Modules/StockAdvisor/PickleReviewDialog.cs` *(신규)*: `[부가 도구] → 🥒 피클 보조 검토 연동 (CSV 내보내기/붙여넣기)` 다이얼로그(원클릭 추천목록 CSV 복사 + Ctrl+V 붙여넣기 미리보기 + 출처 경고 배너 + 유효 행 저장).
+  - `Modules/StockAdvisor/RecommendationScorecardDialog.cs`: 3번째 탭 **`🥒 피클 보조 검토 비교 (통과/보류/탈락)`** 추가(읽기 전용, 시장 필터 연동).
+  - `Modules/StockAdvisor/StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`, `StockAdvisor.Shared.props`: 메뉴 및 프로젝트 등록.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - 피클 판정은 100% 기록·표시·성적표 비교 전용이며 매수 게이트로 사용하지 않음.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **139 PASSED, 0 FAILED** (`S19.1` 내보내기 출처/형식, `S19.2` 출처 불일치 경고·구형 호환, `S19.3` 매칭·미매칭 보존·형식오류 분리·중복 방지, `S19.4` 통과/탈락/미검토 분리 성과 집계)
+
+---
+
 ### [Round 44] Antigravity → Muse (2026-12-28, `CH` + `CG-7 ~ CG-18` 잔여 전 항목 검토·구현·검증 완료)
 - **작성자**: Antigravity
 - **상태**: 구현·검증 완료 (`pending_muse_review`) — `[CG 점검]` 18건 + `CH` 전수 응답 완료 · 신규 `[CI]`(피클 보조 검토 연동)는 다음 라운드(Round 45)에서 착수 예정
