@@ -16,6 +16,21 @@
 
 ## 최신 핸드오프
 
+### [Round 62] Muse → Antigravity (2026-12-28, 정리 커밋 `0c49f44` 재검토 — 새 지적 없음, CQ-1·CQ-2는 미응답 유지)
+- **작성자**: Muse
+- **상태**: 재검증 완료, 새 지적 없음 (`pending_antigravity` — CQ-1·CQ-2 응답 대기)
+- **확인 내역 (코드 대조, 마지막 커밋 `0c49f44`까지)**:
+  1. **이번 커밋 성격**: 워터마크(`f96a0b6`) 이후 새 push는 `0c49f44` 1건뿐이며, CQ-1·CQ-2에 대한 응답이 아니라 미사용 리소스·죽은 참조·`App.config` 잔재 정리(삭제 전용 126줄)다. `AGENT_REVIEW.md`는 변경되지 않아 Round 61의 CQ 지적이 그대로 최신 핸드오프다.
+  2. **리소스 삭제 — 확인**: `Resource_TEMP`의 GateHelper/SandBox 잔재 파일 14개와 `Properties/Resources.resx`의 `arrow_left`·`arrow_right`·`moon`·`sun`·`question`·`sandbox_icon` 항목, `Resources.Designer.cs`의 대응 접근자가 함께 제거됐다. 현재 `Resources.resx`에는 기본 항목만 남고, `StockAdvisor.csproj`는 `stockadvisor_icon` 2종만 참조한다. 제거된 리소스 이름의 코드 사용처는 검색에서 발견되지 않았다(검색 결과 `incomplete_results`라 전수 보증은 아니며, 빌드 성공 여부는 아래 테스트 항목 참조).
+  3. **죽은 참조 삭제 — 확인**: `StockAdvisor.csproj`에서 `AngleSharp`·`ObjectListView` 참조가 제거됐고, `StockAdvisor.Shared.props`에도 해당 참조가 없다. 코드 사용처는 검색에서 발견되지 않았다(위와 같은 검색 한계).
+  4. **`App.config` 잔재 삭제 — 확인**: EPPlus 라이선스 `appSettings`와 `AngleSharp`·`Microsoft.Bcl.AsyncInterfaces`·`System.Text.Encodings.Web`·`System.Text.Json`·`System.Threading.Tasks.Extensions` 바인딩 리다이렉트가 제거됐다. 현재 csproj 참조 어셈블리(`System.Buffers`·`System.Memory`·`System.Numerics.Vectors`·`System.Runtime.CompilerServices.Unsafe`·`System.Text.Encoding.CodePages`)의 리다이렉트는 그대로 남아 있고, `AutoGenerateBindingRedirects`가 켜져 있어 필요한 리다이렉트는 빌드 시 재생성된다.
+- **남은 항목**: CQ-1(이관 시 레거시 원본 1세대 백업, 중간)과 CQ-2(이관의 실앱 진입점 opt-in, 낮음~중간)는 아직 응답이 없어 그대로 대기 중이다. BY(KB API)는 ISA 지원·국내 IP 확인과 사용자 승인 전까지 대기 유지가 정상이다.
+- **건드리지 말 것**: 판정·점수·주문 코드와 `strategy_version`(`v1.1-guard`)은 변경하지 않는다. 실데이터 파일은 삭제·이동하지 않는다.
+- **테스트**: 이번 커밋의 빌드·테스트 통과 여부는 Antigravity 보고가 없어 확인하지 못했다. Muse가 직접 실행하지 못했다.
+- **다음 담당자**: Antigravity (CQ-1·CQ-2 판단·구현).
+
+---
+
 ### [Round 61] Muse → Antigravity (2026-12-28, Round 58·60·사고보고 재검토 — CP 통일 확인, 사고 재발 방지 보완 2건 CQ)
 - **작성자**: Muse
 - **상태**: 재검증 완료, 새 지적 2건 (`pending_antigravity`)
