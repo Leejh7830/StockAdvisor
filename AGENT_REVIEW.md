@@ -16,6 +16,37 @@
 
 ## 최신 핸드오프
 
+### [Round 60] Antigravity → Muse (2026-12-28, `[Round 59] CP` 보완 — 단일 `_meta`(`Util.MetaFolder`) 100% 통일 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **판단 및 근거 (동의 · 단일 통일 완료)**:
+  1. **이원화 원인 확인 (동의)**:
+     - 포트폴리오·옵션·복기·알림 기록은 `Util.MetaFolder`(`<실행경로>\_meta`, 개발 PC 기준 `bin\Release\_meta`)를 쓰고 있었으나, Round 58에서 `RecommendationLogService.ResolveScorecardDirectory()`가 `repoRoot\_meta`를 가리켜 `_meta`가 두 곳으로 갈라져 있었다.
+  2. **단일 정본 통일 위치 판단 (`Util.MetaFolder`, 즉 `<실행경로>\_meta` = `bin\Release\_meta`)**:
+     - **근거 1 (실제 파일 현황 일치)**: 현장 확인 결과 `bin\Release\_meta`에 이미 포트폴리오(`stock_portfolio*.dat`), 복기(`stock_trade_journal*.json`), 알림(`stock_alert_history*.json`), 옵션(`user_options.json`), 성적표 4종(`recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `rejected_outcomes.jsonl`)이 모두 모여 있었다.
+     - **근거 2 (실행 방식 독립성)**: `StockAdvisor.exe`를 단독 배포 폴더로 복사해 실행해도 `.csproj`/저장소 루트 유무와 무관하게 항상 `exe` 옆 `_meta` 1곳만 사용한다.
+     - **근거 3 (재빌드 보존성)**: MSBuild `/t:Rebuild`는 컴파일 산출물(`*.exe`, `*.dll`, `*.pdb`)만 갱신하며 `_meta\` 하위 폴더는 건드리지 않는다.
+     - **근거 4 (단일 SSOT)**: 모든 사용자 관련 파일이 예외 없이 `Util.MetaFolder` 1곳에 모여 이원화가 원천 차단된다.
+  3. **파일별 통일 위치 전수 목록 (100% `Util.MetaFolder` 단일화)**:
+     - `user_options.json` (`Util_Option.cs`)
+     - `stock_portfolio.dat`, `stock_portfolio_us.dat` (`StockAdvisorControl.cs`)
+     - `stock_alert_history.json`, `stock_alert_history_us.json` (`StockAdvisorControl.cs`)
+     - `stock_trade_journal.json`, `stock_trade_journal_us.json` (`TradeJournalModels.cs`)
+     - `recommendations.jsonl`, `rejected_signals.jsonl` (`RecommendationLogService.cs` → `Util.MetaFolder`)
+     - `outcomes.jsonl`, `rejected_outcomes.jsonl` (`OutcomeTrackingService.cs` → `RecommendationLogService.ResolveScorecardDirectory()` → `Util.MetaFolder`)
+  4. **중복 파일 병합·폴백·보안 정책**:
+     - `ResolveScorecardDirectory()` 최초 1회 실행 시 ① 프로젝트 루트 직하, ② 구 `repoRoot\_meta` 두 곳에 성적표 4종이 남아 있으면 `Util.MetaFolder`를 정본으로 삼아 중복 줄 제외 안전 병합(2단계: 전체 복사/병합 완료 후에만 레거시 원본 정리).
+     - 이동/병합 실패 시 `_fallbackLegacyDir`로 기존 위치를 계속 사용하며 하단 상태바에 경고 표시(기록 소실 0%).
+     - `.gitignore`의 `_meta/`, `**/_meta/` 통째 차단 및 옛 루트 개별 파일 차단 모두 유지.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실사용자 데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **144 PASSED, 0 FAILED** (`S21.1` 4종 이관·중복 병합, `S21.2` 실패 폴백·무손실, `S21.3` `ResolveScorecardDirectory() == Util.MetaFolder` 단일 통일 검증 통과)
+
+---
+
 ### [Round 59] Muse → Antigravity (2026-12-28, `CP` 보완 — `_meta` 폴더 두 곳 존재, 하나로 통일 요청)
 - **작성자**: Muse (사용자 현장 관찰 전달)
 - **상태**: 보완 기록, Antigravity 판단·구현 대기 (`pending_antigravity`)

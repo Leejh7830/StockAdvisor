@@ -2374,6 +2374,29 @@ class StockAdvisorVerificationTests
                                     File.Exists(legacyRecFail) &&
                                     File.ReadAllText(legacyRecFail).Contains("\"keep\":true"),
                                     "S21.2 Muse CP: Failed _meta migration falls back to legacy root with warning and zero data loss");
+
+                                // S21.3 [Round 59 CP 보완] 성적표 경로가 Util.MetaFolder 단일 정본으로 통일됨을 검증
+                                string prevMetaOv = GateHelper.Util.MetaFolderOverride;
+                                string tempUnifiedMeta = Path.Combine(Path.GetTempPath(), "stockadvisor_unified_meta_" + Guid.NewGuid().ToString("N"));
+                                try
+                                {
+                                    Directory.CreateDirectory(tempUnifiedMeta);
+                                    GateHelper.Util.MetaFolderOverride = tempUnifiedMeta;
+                                    RecommendationLogService.LogFilePathOverride = null;
+                                    RecommendationLogService.ResetStateForTesting();
+                                    string resolvedDir = RecommendationLogService.ResolveScorecardDirectory();
+                                    string resolvedRec = RecommendationLogService.ResolveLogFilePath();
+                                    AssertTrue(
+                                        string.Equals(Path.GetFullPath(resolvedDir), Path.GetFullPath(tempUnifiedMeta), StringComparison.OrdinalIgnoreCase) &&
+                                        string.Equals(Path.GetFullPath(resolvedRec), Path.GetFullPath(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")), StringComparison.OrdinalIgnoreCase),
+                                        "S21.3 Muse CP(R59): ResolveScorecardDirectory unifies scorecard 4 files into single canonical Util.MetaFolder");
+                                }
+                                finally
+                                {
+                                    GateHelper.Util.MetaFolderOverride = prevMetaOv;
+                                    RecommendationLogService.ResetStateForTesting();
+                                    if (Directory.Exists(tempUnifiedMeta)) Directory.Delete(tempUnifiedMeta, true);
+                                }
                             }
                             finally
                             {

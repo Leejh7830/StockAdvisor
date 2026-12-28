@@ -22,7 +22,7 @@ namespace GateHelper.StockAdvisor.Services
         private static bool _isSeeded = false;
         private static bool _isRejectedSeeded = false;
         private static bool _isMetaMigrated = false;
-        private static bool _fallbackToLegacyRoot = false;
+        private static string _fallbackLegacyDir = null;
         public static string LastMigrationWarning { get; private set; } = string.Empty;
 
         public static readonly string[] ScorecardFileNames = new[]
@@ -69,44 +69,61 @@ namespace GateHelper.StockAdvisor.Services
                 _isSeeded = false;
                 _isRejectedSeeded = false;
                 _isMetaMigrated = false;
-                _fallbackToLegacyRoot = false;
+                _fallbackLegacyDir = null;
                 LastMigrationWarning = string.Empty;
                 MarketDateProvider = null;
             }
         }
 
         /// <summary>
-        /// [Muse CP] 기존 프로젝트 루트에 흩어져 있던 성적표 4종 파일을 프로젝트 루트 `_meta` 폴더로 1회 자동 이동합니다.
-        /// 이동 실패 시 기록 소실·분산을 막기 위해 기존 경로를 계속 사용하도록 폴백하고 경고 메시지를 남깁니다.
+        /// [Muse CP / Round 59] 기존 프로젝트 루트 또는 이원화된 루트 `_meta`에 흩어져 있던 성적표 4종을
+        /// 단일 정본 `Util.MetaFolder`(실행경로 `_meta`)로 1회 자동 이동·병합합니다.
+        /// 동일 파일이 양쪽에 있으면 정본 줄을 보존하고 없는 줄만 중복 없이 병합하며,
+        /// 이동 실패 시 기록 소실·분산을 막기 위해 기존 경로를 계속 사용하도록 폴백하고 경고를 남깁니다.
         /// </summary>
-        public static (bool Success, bool UsedFallback, int MovedCount, string Warning) MigrateScorecardFilesToMeta(string legacyRootDir, string metaDir)
+        public static (bool Success, bool UsedFallback, int MovedCount, string Warning) MigrateScorecardFilesToMeta(string legacySourceDir, string canonicalMetaDir)
         {
             int moved = 0;
             try
             {
-                if (string.IsNullOrWhiteSpace(legacyRootDir) || string.IsNullOrWhiteSpace(metaDir))
+                if (string.IsNullOrWhiteSpace(legacySourceDir) || string.IsNullOrWhiteSpace(canonicalMetaDir))
                 {
-                    return (false, true, 0, "경로가 비어 있어 기존 루트 경로를 유지합니다.");
+                    return (false, true, 0, "경로가 비어 있어 기존 경로를 유지합니다.");
                 }
 
-                // 기존 루트에 옮길 파일이 하나라도 있는지 확인
+                string normSrc = Path.GetFullPath(legacySourceDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                string normDst = Path.GetFullPath(canonicalMetaDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(normSrc, normDst, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (true, false, 0, string.Empty);
+                }
+
+                // 옮길 레거시 파일이 하나라도 있는지 확인
                 var existingLegacyFiles = new List<string>();
-                foreach (string fileName in ScorecardFileNames)
+                if (Directory.Exists(normSrc))
                 {
-                    string src = Path.Combine(legacyRootDir, fileName);
-                    if (File.Exists(src)) existingLegacyFiles.Add(fileName);
+                    foreach (string fileName in ScorecardFileNames)
+                    {
+                        string src = Path.Combine(normSrc, fileName);
+                        if (File.Exists(src)) existingLegacyFiles.Add(fileName);
+                    }
                 }
 
-                if (!Directory.Exists(metaDir))
+                if (existingLegacyFiles.Count == 0)
                 {
-                    Directory.CreateDirectory(metaDir);
+                    return (true, false, 0, string.Empty);
                 }
 
-                // 1단계: 모든 대상 파일을 _meta로 안전 복사/병합 (중간 실패 시 기존 루트 파일 100% 무손실 보존)
+                if (!Directory.Exists(normDst))
+                {
+                    Directory.CreateDirectory(normDst);
+                }
+
+                // 1단계: 모든 대상 파일을 정본 _meta로 안전 복사/중복제외 병합 (중간 실패 시 원본 100% 무손실 보존)
                 foreach (string fileName in existingLegacyFiles)
                 {
-                    string src = Path.Combine(legacyRootDir, fileName);
-                    string dst = Path.Combine(metaDir, fileName);
+                    string src = Path.Combine(normSrc, fileName);
+                    string dst = Path.Combine(normDst, fileName);
                     if (!File.Exists(dst))
                     {
                         File.Copy(src, dst, overwrite: false);
@@ -129,10 +146,10 @@ namespace GateHelper.StockAdvisor.Services
                     }
                 }
 
-                // 2단계: 모든 파일이 _meta에 안착한 뒤에만 기존 루트 파일 정리
+                // 2단계: 모든 파일이 정본 _meta에 안착한 뒤에만 레거시 원본 정리
                 foreach (string fileName in existingLegacyFiles)
                 {
-                    string src = Path.Combine(legacyRootDir, fileName);
+                    string src = Path.Combine(normSrc, fileName);
                     try { File.Delete(src); } catch { }
                     moved++;
                 }
@@ -141,29 +158,51 @@ namespace GateHelper.StockAdvisor.Services
             }
             catch (Exception ex)
             {
-                string warn = $"⚠️ 성적표 파일 _meta 자동 이동 실패 ({ex.Message}) — 기록 소실 방지를 위해 기존 루트 경로를 계속 사용합니다.";
+                string warn = $"⚠️ 성적표 파일 _meta 통일 이동 실패 ({ex.Message}) — 기록 소실 방지를 위해 기존 경로를 계속 사용합니다.";
                 LogManager.LogException(ex, LogManager.Level.Warning, "RecommendationLogService.MigrateScorecardFilesToMeta");
                 return (false, true, moved, warn);
             }
         }
 
+        /// <summary>
+        /// [Muse CP / Round 59] 모든 사용자 데이터(포트폴리오·옵션·복기·알림·성적표 4종)의 단일 정본 폴더 `Util.MetaFolder`를 반환합니다.
+        /// 최초 1회 실행 시 프로젝트 루트 및 구 루트 `_meta`에 남아 있던 성적표 4종을 `Util.MetaFolder`로 안전 병합·이동합니다.
+        /// </summary>
         public static string ResolveScorecardDirectory()
         {
-            string repoRoot = FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory)
-                              ?? FindRepositoryRoot(Environment.CurrentDirectory)
-                              ?? AppDomain.CurrentDomain.BaseDirectory;
-            string metaDir = Path.Combine(repoRoot, "_meta");
+            string canonicalMeta = Util.MetaFolder;
 
             lock (_syncLock)
             {
                 if (!_isMetaMigrated)
                 {
-                    var mig = MigrateScorecardFilesToMeta(repoRoot, metaDir);
-                    _fallbackToLegacyRoot = mig.UsedFallback;
-                    LastMigrationWarning = mig.Warning ?? string.Empty;
+                    string repoRoot = FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory)
+                                      ?? FindRepositoryRoot(Environment.CurrentDirectory);
+                    if (!string.IsNullOrWhiteSpace(repoRoot))
+                    {
+                        // 1) 프로젝트 루트 직하 레거시 파일 이관
+                        var migRoot = MigrateScorecardFilesToMeta(repoRoot, canonicalMeta);
+                        if (migRoot.UsedFallback)
+                        {
+                            _fallbackLegacyDir = repoRoot;
+                            LastMigrationWarning = migRoot.Warning ?? string.Empty;
+                        }
+                        else
+                        {
+                            // 2) 이원화됐던 프로젝트 루트 `_meta` 잔존 파일도 정본 `Util.MetaFolder`로 병합·이관
+                            string repoMeta = Path.Combine(repoRoot, "_meta");
+                            var migRepoMeta = MigrateScorecardFilesToMeta(repoMeta, canonicalMeta);
+                            if (migRepoMeta.UsedFallback)
+                            {
+                                _fallbackLegacyDir = repoMeta;
+                                LastMigrationWarning = migRepoMeta.Warning ?? string.Empty;
+                            }
+                        }
+                    }
                     _isMetaMigrated = true;
                 }
-                return _fallbackToLegacyRoot ? repoRoot : metaDir;
+
+                return !string.IsNullOrWhiteSpace(_fallbackLegacyDir) ? _fallbackLegacyDir : canonicalMeta;
             }
         }
 
