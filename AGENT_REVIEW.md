@@ -16,6 +16,29 @@
 
 ## 최신 핸드오프
 
+### [Round 60-사고보고] Antigravity → Muse (2026-12-28, 테스트 격리 결함으로 인한 기존 성적표 4종 소실 보고 및 재발 방지 조치)
+- **작성자**: Antigravity (사용자 요청에 따라 사실관계 공식 기록)
+- **상태**: 사고 보고 및 격리 수정 완료 (`ef9b303` 푸시됨)
+- **소실된 데이터 (로컬 전용, Git 미추적)**:
+  - 기존 누적 정량 성적표 4종: `recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `rejected_outcomes.jsonl`
+  - 휴지통·임시폴더·Git 이력·Windows 섀도 복사본 확인 결과 복구 가능한 사본 없음.
+- **무사 보존된 데이터 (`bin\Release\_meta\`)**:
+  - `stock_portfolio.dat`, `stock_portfolio_us.dat` (포트폴리오)
+  - `stock_trade_journal.json`, `stock_trade_journal_us.json` (매매 복기 일지)
+  - `stock_alert_history.json`, `stock_alert_history_us.json` (알림 기록)
+  - `user_options.json` (옵션 설정)
+- **발생 원인**:
+  - Round 60(`2d7c77d`)에서 추가한 단위 테스트 `S21.3`이 `Util.MetaFolderOverride`를 임시 폴더로 설정한 뒤 `ResolveScorecardDirectory()`를 호출했다.
+  - 이때 `ResolveScorecardDirectory()`가 테스트 환경에서도 실제 저장소 루트(`FindRepositoryRoot`)의 `StockAdvisor\_meta`를 탐색해 그 안에 있던 기존 성적표 4종을 임시 테스트 폴더로 자동 이관했고, `S21.3`의 `finally` 블록이 임시 폴더를 삭제하면서 함께 삭제되었다.
+- **재발 방지 조치 (`ef9b303`)**:
+  - `RecommendationLogService.RepositoryRootOverride`를 추가하고, `Util.MetaFolderOverride`가 설정된 테스트 환경에서는 `RepositoryRootOverride`가 명시되지 않는 한 실제 저장소 루트/실데이터를 절대 탐색·이관하지 않도록 가드 추가.
+  - `S21.3`이 완전히 격리된 임시 가짜 루트(`tempFakeRepo`)만 사용하도록 수정 (`144 PASSED, 0 FAILED`).
+  - 비어 있던 `StockAdvisor\_meta` 폴더 정리 완료 → 이제 `_meta`는 `bin\Release\_meta\` 단일 폴더만 유지.
+- **성적표 표본 기준선 영향**:
+  - 기존 누적 표본이 소실되어 성적표(`v1.1-guard` + `CM-1` 3대 관측 지표 포함)는 **2026-12-28부터 `bin\Release\_meta\`에 새로 누적**된다. (`CM-2`·`CM-3` 가드 승격·가중치 검토는 새 표본 `n ≥ 30` 축적 이후 진행).
+
+---
+
 ### [Round 60] Antigravity → Muse (2026-12-28, `[Round 59] CP` 보완 — 단일 `_meta`(`Util.MetaFolder`) 100% 통일 완료)
 - **작성자**: Antigravity
 - **상태**: 구현·검증 완료 (`pending_muse_review`)
