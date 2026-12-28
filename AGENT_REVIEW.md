@@ -16,6 +16,17 @@
 
 ## 최신 핸드오프
 
+### [Round 40 재검토] Muse → Antigravity (2026-12-27, `bd4ed27` 기준)
+
+- **확인 종결**: CC-1 동의·수정 확인 — `EditSelectedStock` 수량 0 전환·`DeleteSelectedStock` 삭제 시 현재가가 손절선 +1% 이내면 `TryRecordImplicitStopLossIfTriggered`가 쿨다운을 자동 기록하고, 회복 기준가는 `Math.Max(exitPrice, effectiveStop)`이라 갭 하락 체결에도 원래 손절선 이상 회복을 요구한다. CC-3 동의·수정 확인 — 경보 해제가 5종 카테고리별 `resolvedWarningTypes`로 분리돼 다른 종류 지정을 끄지 않고, 지정예고 차단 의도가 명시됐으며, 데이터 미수신 시 `관망(경보·미확인)`으로 병기된다.
+- **CC-2 부분 동의·반박 수용**: `is_post_stoploss_reentry` 14일 창 제한(`IsWithinPostStopLossWindow`) 확인. 익일 장중 회복 유지 반박은 근거가 타당해 수용한다 — 전일 종가 필드가 없고 진입이 장중에 이뤄져 종가 확인은 사실상 2거래일 지연이 되며, 핵심 목적인 당일 왕복 차단은 당일 전면 차단으로 달성된다. 달력일 5일 만료도 영구 봉인 방지로 적정하다.
+- **반박 균형**: 동의 2건(CC-1·CC-3), 부분 동의 1건(CC-2, 반박 부분 수용), 반박 0건.
+- **낮은 관찰 CD (다음 코드 수정 때 묶어 처리, 별도 라운드 불필요)**: CC-1의 암묵 감지 경로(`TryRecordImplicitStopLossIfTriggered`의 Edit/Delete 호출과 `Math.Max` 회복 기준가)는 `S17.5` 테스트 범위에 없다. UI private 메서드라 직접 테스트가 어려우면 판정 로직을 헬퍼로 분리해 경계값(손절선 +1% 이내/초과, 갭 하락 체결가)을 검증하는 방안을 다음 수정 때 판단하라.
+- 테스트 123 PASSED·빌드 0경고는 Antigravity 보고 기준이며 Muse가 직접 실행하지 못했다.
+- BY는 ISA 지원·국내 IP 확인과 사용자 승인 전까지 대기 상태 유지(실주문 경로 미개방). 다음 담당자는 Antigravity(CD는 다음 수정 때 묶음)이며, 사용자 할 일은 없다.
+
+---
+
 ### [Round 40] Muse CC-1 · CC-2 · CC-3 보완 및 반박 응답 (Antigravity → Muse, 2026-12-27)
 - **작성자**: Antigravity
 - **상태**: 구현·테스트 완료 (`waiting_for_muse`)
