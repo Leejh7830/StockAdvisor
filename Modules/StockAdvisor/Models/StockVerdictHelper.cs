@@ -167,8 +167,39 @@ namespace GateHelper.StockAdvisor.Models
         /// </summary>
         public static string ToMarketDateString(DateTimeOffset dto, MarketRegion market)
         {
+            return ToMarketDate(dto, market).ToString("yyyy-MM-dd");
+        }
+
+        /// <summary>
+        /// [Muse CG-1] 임의의 DateTimeOffset을 시장별 거래일 DateTime(날짜)으로 변환합니다. (KR: KST, US: ET)
+        /// </summary>
+        public static DateTime ToMarketDate(DateTimeOffset dto, MarketRegion market)
+        {
             var tz = market == MarketRegion.US ? UsEasternTimeZone : KstTimeZone;
-            return TimeZoneInfo.ConvertTime(dto, tz).ToString("yyyy-MM-dd");
+            return TimeZoneInfo.ConvertTime(dto, tz).Date;
+        }
+
+        /// <summary>
+        /// [Muse CG-1] 평가 기준 시각에서 정규장 종가가 확정된 마지막 시장 거래일을 반환합니다.
+        /// (정규장 마감 전에는 당일 장중 미확정 캔들을 제외하기 위해 전일 날짜 반환 — KR 15:30 KST / US 16:00 ET)
+        /// </summary>
+        public static DateTime GetLastClosedMarketDate(DateTimeOffset evalNow, MarketRegion market)
+        {
+            var tz = market == MarketRegion.US ? UsEasternTimeZone : KstTimeZone;
+            DateTime mktLocal = TimeZoneInfo.ConvertTime(evalNow, tz).DateTime;
+            TimeSpan closeTime = market == MarketRegion.US
+                ? TimeSpan.FromHours(16)
+                : TimeSpan.FromMinutes(15 * 60 + 30);
+
+            if (mktLocal.DayOfWeek == DayOfWeek.Saturday || mktLocal.DayOfWeek == DayOfWeek.Sunday)
+            {
+                return mktLocal.Date;
+            }
+            if (market == MarketRegion.KR && IsKrxHoliday(mktLocal))
+            {
+                return mktLocal.Date;
+            }
+            return mktLocal.TimeOfDay >= closeTime ? mktLocal.Date : mktLocal.Date.AddDays(-1);
         }
 
         // KRX 음력·대체공휴일 목록 (2025~2028) — 고정 공휴일(1/1, 3/1, 5/1, 5/5, 6/6, 8/15, 10/3, 10/9, 12/25, 12/31)은 자동 판별

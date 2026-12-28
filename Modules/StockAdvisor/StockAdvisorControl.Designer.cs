@@ -10,6 +10,7 @@ namespace GateHelper.StockAdvisor
             {
                 StockToastNotification.AlertLogged -= OnAlertLogged;
                 GateHelper.StockAdvisor.Services.StockThemeManager.ThemeChanged -= ApplyThemeSpec;
+                GateHelper.StockAdvisor.Services.MobilePushAlertService.TelegramSendFailed -= OnTelegramSendFailed;
                 _autoSyncTimer?.Stop();
                 _autoSyncTimer?.Dispose();
                 _kbSyncTimer?.Stop();

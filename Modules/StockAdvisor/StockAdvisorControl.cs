@@ -124,6 +124,8 @@ namespace GateHelper.StockAdvisor
         // 비동기 작업 및 UI 이벤트 플래그
         private bool _isAiDiagnosing = false;
         private bool _isRefreshingPrice = false;
+        private bool _isPortfolioLoadFailed = false; // [Muse CG-2] 손상/복호화 실패 시 덮어쓰기 차단 가드
+        private int _marketSwitchGeneration = 0;     // [Muse CG-4] 시장 전환 교차 오염 차단 세대 토큰
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
         // 리스트뷰 컬럼 정렬 상태 (12: 최종 액션 우선)
@@ -176,6 +178,7 @@ namespace GateHelper.StockAdvisor
             }
 
             StockToastNotification.AlertLogged += OnAlertLogged;
+            MobilePushAlertService.TelegramSendFailed += OnTelegramSendFailed;
 
             this.VisibleChanged += (s, e) =>
             {
@@ -274,13 +277,43 @@ namespace GateHelper.StockAdvisor
             return true;
         }
 
+        private void OnTelegramSendFailed(string errorMessage)
+        {
+            if (this.IsDisposed || !this.IsHandleCreated) return;
+            try
+            {
+                this.BeginInvoke(new Action(() =>
+                {
+                    if (this.IsDisposed || _lblLastUpdated == null || _lblLastUpdated.IsDisposed) return;
+                    string shortErr = string.IsNullOrWhiteSpace(errorMessage) ? "통신 오류" : errorMessage.Trim();
+                    if (shortErr.Length > 48) shortErr = shortErr.Substring(0, 48) + "...";
+                    _lblLastUpdated.Text = $"⚠️ 텔레그램 발송 실패 ({DateTime.Now:HH:mm:ss}): {shortErr}";
+                    _lblLastUpdated.ForeColor = Color.FromArgb(255, 165, 95);
+                }));
+            }
+            catch { }
+        }
+
         private void SwitchMarket(MarketRegion targetMarket)
         {
             if (_activeMarket == targetMarket) return;
 
+            // [Muse CG-4] 시세 갱신 또는 AI 진단 진행 중에는 시장 전환을 차단하여 반대 시장 파일 교차 오염 원천 방지
+            if (_isRefreshingPrice || _isAiDiagnosing)
+            {
+                if (_lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
+                {
+                    _lblLastUpdated.Text = "⚠️ 시세 갱신 또는 AI 진단 진행 중에는 시장을 전환할 수 없습니다. 완료 후 다시 시도하세요.";
+                    _lblLastUpdated.ForeColor = Color.FromArgb(255, 195, 95);
+                }
+                return;
+            }
+
             SavePortfolio();
+            _marketSwitchGeneration++;
             _activeMarket = targetMarket;
             MarketFormatHelper.ActiveMarket = targetMarket;
+            _isPortfolioLoadFailed = false;
             _lastPriceRefreshSuccessTime = null;
             _lastDiagnoseSuccessTime = null;
             _lastAutoPriceSyncTime = DateTime.Now;
@@ -315,12 +348,32 @@ namespace GateHelper.StockAdvisor
 
         private void LoadPortfolio()
         {
+            _isPortfolioLoadFailed = false;
             try
             {
-                string json = DpapiHelper.LoadEncryptedFile(CurrentSaveFilePath);
+                bool loaded = DpapiHelper.TryLoadEncryptedFile(CurrentSaveFilePath, out string json, out bool fileExists, out string loadErr);
+                if (!loaded && fileExists)
+                {
+                    // [Muse CG-2] 기존 포트폴리오 파일이 존재하나 복호화/읽기 실패 -> 절대 기본 예시로 덮어쓰지 않고 보호 잠금 + 경고 표시
+                    _isPortfolioLoadFailed = true;
+                    _portfolio = new PortfolioData { Market = _activeMarket };
+                    if (_lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
+                    {
+                        _lblLastUpdated.Text = "⚠️ 포트폴리오 파일 복호화/읽기 실패 — 원본 보호를 위해 자동 저장이 일시 중단되었습니다.";
+                        _lblLastUpdated.ForeColor = Color.FromArgb(255, 110, 110);
+                    }
+                    LogManager.LogException(new IOException($"포트폴리오 파일 복호화 실패({CurrentSaveFilePath}): {loadErr}"), LogManager.Level.Warning, "StockAdvisorControl.LoadPortfolio");
+                    return;
+                }
+
                 if (!string.IsNullOrWhiteSpace(json))
                 {
-                    _portfolio = JsonConvert.DeserializeObject<PortfolioData>(json) ?? new PortfolioData();
+                    var deserialized = JsonConvert.DeserializeObject<PortfolioData>(json);
+                    if (deserialized == null)
+                    {
+                        throw new JsonException("포트폴리오 JSON 역직렬화 결과가 null입니다.");
+                    }
+                    _portfolio = deserialized;
                     _portfolio.Market = _activeMarket;
                     foreach (var itm in _portfolio.Items)
                     {
@@ -419,6 +472,16 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
+                // [Muse CG-2] 기존 파일 역직렬화/손상 예외 시 원본 덮어쓰기 차단
+                if (File.Exists(CurrentSaveFilePath))
+                {
+                    _isPortfolioLoadFailed = true;
+                    if (_lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
+                    {
+                        _lblLastUpdated.Text = "⚠️ 포트폴리오 파일 손상 감지 — 원본 보호를 위해 자동 저장이 일시 중단되었습니다.";
+                        _lblLastUpdated.ForeColor = Color.FromArgb(255, 110, 110);
+                    }
+                }
                 LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.LoadPortfolio");
                 _portfolio = new PortfolioData { Market = _activeMarket };
             }
@@ -576,6 +639,9 @@ namespace GateHelper.StockAdvisor
 
         private void SavePortfolio()
         {
+            // [Muse CG-2] 손상/복호화 실패로 로드에 실패한 상태에서는 원본 파일 덮어쓰기 원천 차단
+            if (_isPortfolioLoadFailed) return;
+
             lock (_savePortfolioLock)
             {
                 try

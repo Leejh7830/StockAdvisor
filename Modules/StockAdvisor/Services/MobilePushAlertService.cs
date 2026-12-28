@@ -85,13 +85,37 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
+        /// [Muse CG-6] 마지막 텔레그램 발송 실패 사유 및 알림 이벤트 (발송 실패가 조용히 삼켜지지 않도록 UI 상태바 연동)
+        /// </summary>
+        public static string LastTelegramError { get; private set; }
+        public static DateTime? LastTelegramErrorAt { get; private set; }
+        public static event Action<string> TelegramSendFailed;
+
+        internal static void RecordTelegramOutcome(bool ok, string error)
+        {
+            if (ok)
+            {
+                LastTelegramError = null;
+                LastTelegramErrorAt = null;
+                return;
+            }
+
+            string err = string.IsNullOrWhiteSpace(error) ? "알 수 없는 텔레그램 발송 오류" : error.Trim();
+            LastTelegramError = err;
+            LastTelegramErrorAt = DateTime.Now;
+            try { TelegramSendFailed?.Invoke(err); } catch { }
+        }
+
+        /// <summary>
         /// 텔레그램으로 메시지를 발송합니다.
         /// </summary>
         public static async Task<(bool Ok, string Error)> SendTelegramAsync(string botToken, string chatId, string text)
         {
             if (string.IsNullOrWhiteSpace(botToken) || string.IsNullOrWhiteSpace(chatId))
             {
-                return (false, "텔레그램 토큰 또는 Chat ID가 비어 있습니다.");
+                string err = "텔레그램 토큰 또는 Chat ID가 비어 있습니다.";
+                RecordTelegramOutcome(false, err);
+                return (false, err);
             }
 
             try
@@ -110,13 +134,17 @@ namespace GateHelper.StockAdvisor.Services
                     if (!resp.IsSuccessStatusCode)
                     {
                         string errBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
-                        return (false, $"HTTP {(int)resp.StatusCode}: {errBody}");
+                        string err = $"HTTP {(int)resp.StatusCode}: {errBody}";
+                        RecordTelegramOutcome(false, err);
+                        return (false, err);
                     }
                 }
+                RecordTelegramOutcome(true, null);
                 return (true, string.Empty);
             }
             catch (Exception ex)
             {
+                RecordTelegramOutcome(false, ex.Message);
                 return (false, ex.Message);
             }
         }
@@ -137,9 +165,12 @@ namespace GateHelper.StockAdvisor.Services
         /// <summary>
         /// 실시간 주식 알림을 설정된 텔레그램 봇으로 비동기 전송합니다. (모바일 네이버 증권 바로가기 링크 포함)
         /// </summary>
-        public static async Task DispatchStockAlertAsync(PortfolioData portfolio, StockAlertLogItem alertItem)
+        public static async Task<(bool Ok, string Error)> DispatchStockAlertAsync(PortfolioData portfolio, StockAlertLogItem alertItem)
         {
-            if (portfolio == null || !portfolio.EnableMobilePushAlert || alertItem == null) return;
+            if (portfolio == null || !portfolio.EnableMobilePushAlert || alertItem == null)
+            {
+                return (false, "알림 비활성 또는 대상 없음");
+            }
 
             try
             {
@@ -147,12 +178,15 @@ namespace GateHelper.StockAdvisor.Services
 
                 if (!string.IsNullOrWhiteSpace(portfolio.TelegramBotToken) && !string.IsNullOrWhiteSpace(portfolio.TelegramChatId))
                 {
-                    await SendTelegramAsync(portfolio.TelegramBotToken, portfolio.TelegramChatId, msg).ConfigureAwait(false);
+                    return await SendTelegramAsync(portfolio.TelegramBotToken, portfolio.TelegramChatId, msg).ConfigureAwait(false);
                 }
+                return (false, "텔레그램 토큰 또는 Chat ID 미설정");
             }
             catch (Exception ex)
             {
+                RecordTelegramOutcome(false, ex.Message);
                 LogManager.LogException(ex, LogManager.Level.Warning, "MobilePushAlertService.DispatchStockAlertAsync");
+                return (false, ex.Message);
             }
         }
 
@@ -252,23 +286,34 @@ namespace GateHelper.StockAdvisor.Services
                 foreach (var itm in results)
                 {
                     long uid = itm["update_id"]?.Value<long>() ?? 0;
-                    if (uid > _lastUpdateId) _lastUpdateId = uid;
 
                     var msg = itm["message"];
-                    if (msg == null) continue;
+                    if (msg == null)
+                    {
+                        if (uid > _lastUpdateId) _lastUpdateId = uid;
+                        continue;
+                    }
 
                     string chatId = msg["chat"]?["id"]?.ToString()?.Trim();
                     string text = msg["text"]?.ToString()?.Trim();
                     if (string.IsNullOrEmpty(text) || !string.Equals(chatId, authorizedChatId, StringComparison.Ordinal))
                     {
+                        if (uid > _lastUpdateId) _lastUpdateId = uid;
                         continue; // 인가된 내 채팅방이 아니면 보안상 무시
                     }
 
                     string reply = await commandHandlerAsync(text).ConfigureAwait(false);
                     if (!string.IsNullOrWhiteSpace(reply))
                     {
-                        await SendTelegramAsync(token, authorizedChatId, reply).ConfigureAwait(false);
+                        var sendRes = await SendTelegramAsync(token, authorizedChatId, reply).ConfigureAwait(false);
+                        if (!sendRes.Ok)
+                        {
+                            // [Muse CG-6] 응답 발송 실패 시 offset을 소비하지 않고 중단하여 다음 폴링에서 재시도 가능
+                            break;
+                        }
                     }
+
+                    if (uid > _lastUpdateId) _lastUpdateId = uid;
                 }
             }
             catch

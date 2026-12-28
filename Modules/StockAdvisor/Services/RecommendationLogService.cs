@@ -286,11 +286,13 @@ namespace GateHelper.StockAdvisor.Services
 
             var appliedGuards = precomputedGuards ?? BuildAppliedGuards(item);
 
-            string tsNow = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
+            DateTimeOffset nowDto = DateTimeOffset.Now;
+            string tsNow = nowDto.ToString("yyyy-MM-ddTHH:mm:sszzz");
             string normTicker = (item.StockCode ?? string.Empty).Trim().TrimStart('0');
             if (string.IsNullOrEmpty(normTicker)) normTicker = (item.StockCode ?? string.Empty).Trim();
             string signalId = $"{marketCode}:{normTicker}:{tsNow}";
             MarketRegion region = string.Equals(marketCode, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+            string signalMarketDate = StockVerdictHelper.ToMarketDateString(nowDto, region);
             string marketSession = StockVerdictHelper.IsRegularMarketHours(region) ? "regular" : "after_hours";
 
             string expectedBenchSymbol = region == MarketRegion.US ? ".INX" : "KOSPI";
@@ -308,6 +310,7 @@ namespace GateHelper.StockAdvisor.Services
                 schema_version = 2,
                 signal_id = signalId,
                 ts = tsNow,
+                signal_market_date = signalMarketDate,
                 source = source,
                 decision = decision,
                 ticker = item.StockCode,

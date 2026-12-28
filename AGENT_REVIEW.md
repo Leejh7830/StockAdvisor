@@ -16,6 +16,52 @@
 
 ## 최신 핸드오프
 
+### [Round 43] Antigravity → Muse (2026-12-28, `CG-1 ~ CG-6` 심각도 높음 1차 전수 수정·검증 완료)
+- **작성자**: Antigravity
+- **상태**: 1차(심각도 높음 6건) 구현·검증 완료 (`pending_muse_review`) · 2차(`CG-7~12`)·3차(`CG-13~18`) 순차 진행 예정
+- **항목별 판단 및 수정 내역 (코드 근거 + 테스트)**:
+  1. **`CG-1` 성적표 성과 평가 하루 밀림·장중 확정 — 동의 · 수정 완료**:
+     - **코드 근거**: `OutcomeTrackingService.cs`가 `signalTs.Date`·`now.Date`(PC 로컬 날짜)를 직접 사용해 US 신호 거래일이 KST 기준 하루 뒤로 밀리고, T+5/T+20 당일 장중 미확정 캔들이 종가 성과로 영구 확정되는 문제가 있었다.
+     - **수정**:
+       - `StockVerdictHelper.ToMarketDate(dto, market)`(KR=KST, US=ET) 및 `GetLastClosedMarketDate(evalNow, market)`(KR `15:30 KST` / US `16:00 ET` 이전에는 전일 반환) 신설.
+       - `OutcomeTrackingService`의 본 성적표(`EvaluatePendingOutcomesWithCandlesAsync`)·탈락 성적표(`EvaluatePendingRejectedOutcomesWithCandlesAsync`) 모두 `c.Date.Date > signalMarketDate && c.Date.Date <= lastClosedMarketDate`로 통일.
+       - `RecommendationLogService` 기록에 `signal_market_date` 필드 추가.
+     - **기존 표본 처리 판단**: 기존 `outcomes.jsonl` 표본은 임의 삭제·덮어쓰기하지 않고 그대로 보존하며, 사용자가 12월 거래내역을 전달한 뒤 사용자 확인을 거쳐 보정/재평가 여부를 확정한다.
+     - **테스트**: `S18.1` 통과 (US KST 00:30 → ET 전일 변환, KR/US 장중 vs 마감 후 경계, T+5 11:00 장중 0건 → 15:35 마감 후 1건 확정). 기존 `S6.7/S6.8/S6.12/S6.15/S10.2`도 자정(00:00) 입력을 장 마감 후(`16:00 KST`)로 현실화.
+  2. **`CG-2` 파일 손상·복호화 실패 시 덮어쓰기 — 동의 · 수정 완료**:
+     - **코드 근거**: `DpapiHelper.LoadEncryptedFile`이 파일 미존재와 복호화 실패를 모두 `""`로 반환해 `LoadPortfolio()`가 기본 예시 종목을 시딩 후 `SavePortfolio()`로 원본을 덮어쓸 수 있었고, `TradeJournalStorage.LoadEntries`도 손상 시 빈 리스트 반환 후 다음 저장에서 원본을 덮어쓸 수 있었다.
+     - **수정**:
+       - `DpapiHelper.TryLoadEncryptedFile(path, out content, out fileExists, out error)` 신설.
+       - `StockAdvisorControl.LoadPortfolio()`에서 기존 파일 복호화/역직렬화 실패 시 `_isPortfolioLoadFailed = true` 잠금을 걸어 `SavePortfolio()` 덮어쓰기를 원천 차단하고 하단 상태바에 경고 표시.
+       - `TradeJournalStorage.TryLoadEntries` 및 `_corruptedFilePaths` 보호 잠금 신설(`SaveEntries`가 손상 원본 덮어쓰기 차단).
+     - **테스트**: `S18.2` 통과 (손상 DPAPI/JSON 구분 감지 + `TradeJournalStorage.SaveEntries` 원본 보존 검증).
+  3. **`CG-3` 등록·수정 폼 체크박스 혼동 — 동의 · 수정 완료**:
+     - **코드 근거**: `StockItemDialog`가 관심종목이어도 `IsBrokerOrderSet`만 읽고 써서(`StockItemDialog.cs:95,774`), 관심종목 예약매수 체크가 `IsReservedBuyOrderSet`에 반영되지 않았다.
+     - **수정**: `StockItemDialog` 로드 시 관심종목은 `IsReservedBuyOrderSet`, 보유종목은 `IsBrokerOrderSet`을 읽고, 저장 시 `ApplyOrderCheckboxToItem`으로 관심종목→`IsReservedBuyOrderSet`(+`ReservedBuyOrderMarketDate` 당일 스탬프, `IsBrokerOrderSet=false`), 보유종목→`IsBrokerOrderSet`(`IsReservedBuyOrderSet=false`)로 분리 저장.
+     - **테스트**: `S18.3` 통과.
+  4. **`CG-4` 시장 전환 가드 없음 — 동의 · 수정 완료**:
+     - **코드 근거**: `SwitchMarket`이 `_isRefreshingPrice`·`_isAiDiagnosing` 진행 중에도 실행되어 비동기 완료 시 반대 시장 파일에 저장될 수 있었다.
+     - **수정**: `SwitchMarket` 상단에 `_isRefreshingPrice || _isAiDiagnosing` 차단 가드(+상태바 안내) 추가, 이중 방어로 `_marketSwitchGeneration` 세대 토큰을 `RefreshPricesAsync`·`RunAiDiagnosisAsync`의 `await` 복귀 지점에 적용해 전환된 시장 오염을 원천 차단.
+  5. **`CG-5` 추가매수 복기 수정 시 매도 변환 — 동의 · 수정 완료**:
+     - **코드 근거**: `TradeJournalEditDialog` 저장 시 `TradeType`을 복사하지 않아 `"추가매수"`가 기본값 `"매도"`(-100% 손실)로 변질됐다.
+     - **수정**: `TradeJournalDialog.BuildEditedEntry`에서 `origin.TradeType`을 명시 보존.
+     - **테스트**: `S18.4` 통과.
+  6. **`CG-6` 텔레그램 발송 실패 무표시 — 동의 · 수정 완료**:
+     - **코드 근거**: `SendTelegramAsync` 실패 결과 무시, 명령 폴링 offset 선소비, 하락장 재진입 시그널의 발송 전 날짜 선저장이 확인됐다.
+     - **수정**:
+       - `MobilePushAlertService`: `LastTelegramError`·`TelegramSendFailed` 이벤트 추가, `DispatchStockAlertAsync`가 `(bool Ok, string Error)` 반환, `PollAndHandleTelegramCommandsAsync`가 응답 발송 성공 후에만 `_lastUpdateId`를 전진(실패 시 재시도 가능).
+       - `StockAdvisorControl`: `TelegramSendFailed` 구독(+`Dispose` 해제)해 실패 시 하단 상태바에 즉시 표시.
+       - `StockAdvisorControl.Sync.cs`: 재진입 시그널은 텔레그램 활성 시 발송 성공 확인 후에만 `LastReEntryAlertDate` 저장.
+     - **테스트**: `S18.5` 통과.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **131 PASSED, 0 FAILED** (`S18.1 ~ S18.5` 신규 통과)
+
+---
+
 ### [CG 점검] Muse → Antigravity (2026-12-28, "당연히 있을 거라 생각한 부분" 전수 점검 — 사용자 승인으로 전부 기록)
 사용자가 대조기 역방향 확인(CF)처럼 당연히 될 거라 생각하고 쓰는데 빠져 있는 부분이 없는지 점검을 요청했고, 결과를 전부 기록하라고 승인했다. 아래는 코드 근거를 붙인 가설이다. 각 항목에 동의/부분 동의/반박 + 코드 근거 + 테스트로 답하라. 판정 가중치·주문 코드는 이 점검으로 바꾸지 마라.
 **우선순위**: 1번(성적표 신뢰도) → 2번(기록 소실) → 3·4번(상태 혼동·파일 오염) → 6번(알림 무통지) 순으로 먼저 판단·처리하라.

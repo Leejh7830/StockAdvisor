@@ -92,7 +92,8 @@ namespace GateHelper.StockAdvisor
                 numQuantity.Value = Math.Max(0, existingItem.Quantity);
                 numBuyPrice.Value = Math.Max(0, existingItem.BuyPrice);
                 txtMemo.Text = existingItem.Memo;
-                chkBrokerOrder.Checked = existingItem.IsBrokerOrderSet;
+                // [Muse CG-3] 관심종목은 예약매수(IsReservedBuyOrderSet), 보유종목은 자동청산(IsBrokerOrderSet)에서 초기 체크 상태 로드
+                chkBrokerOrder.Checked = existingItem.IsWatchlist ? existingItem.IsReservedBuyOrderSet : existingItem.IsBrokerOrderSet;
                 lblPreviewPrice.Text = $"현재가: {MarketFormatHelper.FormatPrice(existingItem.CurrentPrice, _dialogMarket)} ({existingItem.ChangeRate:+0.00;-0.00}%)";
                 _verifiedCurrentPrice = existingItem.CurrentPrice;
                 _isPriceVerified = true;
@@ -771,10 +772,32 @@ namespace GateHelper.StockAdvisor
             Item.Quantity = rdoWatchlist.Checked ? 0 : (int)numQuantity.Value;
             Item.BuyPrice = rdoWatchlist.Checked ? 0m : numBuyPrice.Value;
             Item.Memo = txtMemo.Text.Trim();
-            Item.IsBrokerOrderSet = chkBrokerOrder.Checked;
+            ApplyOrderCheckboxToItem(Item, rdoWatchlist.Checked, chkBrokerOrder.Checked, _dialogMarket);
 
             this.DialogResult = DialogResult.OK;
             this.Close();
+        }
+
+        /// <summary>
+        /// [Muse CG-3] 등록·수정 폼의 주문 체크박스를 관심종목(예약매수)과 보유종목(자동청산)에 정확히 분리 반영합니다.
+        /// </summary>
+        public static void ApplyOrderCheckboxToItem(StockHoldingItem item, bool isWatchlist, bool isChecked, MarketRegion market)
+        {
+            if (item == null) return;
+            if (isWatchlist)
+            {
+                item.IsReservedBuyOrderSet = isChecked;
+                item.IsBrokerOrderSet = false;
+                item.ReservedBuyOrderMarketDate = isChecked
+                    ? (market == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow).ToString("yyyy-MM-dd")
+                    : string.Empty;
+            }
+            else
+            {
+                item.IsBrokerOrderSet = isChecked;
+                item.IsReservedBuyOrderSet = false;
+                item.ReservedBuyOrderMarketDate = string.Empty;
+            }
         }
     }
 

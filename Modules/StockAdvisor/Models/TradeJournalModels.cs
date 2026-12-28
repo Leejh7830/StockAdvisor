@@ -46,33 +46,93 @@ namespace GateHelper.StockAdvisor.Models
         private static readonly string JournalFilePathKr = Path.Combine(Util.MetaFolder, "stock_trade_journal.json");
         private static readonly string JournalFilePathUs = Path.Combine(Util.MetaFolder, "stock_trade_journal_us.json");
 
+        /// <summary>
+        /// 테스트 전용 경로 오버라이드 (실앱에서는 null 유지)
+        /// </summary>
+        public static string FilePathOverride { get; set; }
+
+        /// <summary>
+        /// [Muse CG-2] 마지막 로드에서 손상/읽기 실패가 발생한 파일 경로 집합 (덮어쓰기 방지 가드)
+        /// </summary>
+        private static readonly HashSet<string> _corruptedFilePaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        public static bool LastLoadCorrupted { get; private set; }
+        public static string LastLoadError { get; private set; }
+
         private static string GetFilePath(MarketRegion? market = null)
         {
+            if (!string.IsNullOrWhiteSpace(FilePathOverride)) return FilePathOverride;
             var m = market ?? MarketFormatHelper.ActiveMarket;
             return m == MarketRegion.US ? JournalFilePathUs : JournalFilePathKr;
         }
 
-        public static List<TradeJournalEntry> LoadEntries(MarketRegion? market = null)
+        public static bool TryLoadEntries(out List<TradeJournalEntry> entries, out bool fileCorrupted, out string error, MarketRegion? market = null)
         {
+            entries = new List<TradeJournalEntry>();
+            fileCorrupted = false;
+            error = string.Empty;
+            string path = GetFilePath(market);
             try
             {
-                string path = GetFilePath(market);
-                if (!File.Exists(path)) return new List<TradeJournalEntry>();
+                if (!File.Exists(path))
+                {
+                    _corruptedFilePaths.Remove(path);
+                    LastLoadCorrupted = false;
+                    LastLoadError = null;
+                    return true;
+                }
+
                 string json = File.ReadAllText(path);
-                if (string.IsNullOrWhiteSpace(json)) return new List<TradeJournalEntry>();
-                return JsonConvert.DeserializeObject<List<TradeJournalEntry>>(json) ?? new List<TradeJournalEntry>();
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    _corruptedFilePaths.Remove(path);
+                    LastLoadCorrupted = false;
+                    LastLoadError = null;
+                    return true;
+                }
+
+                var parsed = JsonConvert.DeserializeObject<List<TradeJournalEntry>>(json);
+                if (parsed == null)
+                {
+                    throw new JsonException("매매복기 JSON 역직렬화 결과가 null입니다.");
+                }
+
+                entries = parsed;
+                _corruptedFilePaths.Remove(path);
+                LastLoadCorrupted = false;
+                LastLoadError = null;
+                return true;
             }
-            catch
+            catch (Exception ex)
             {
-                return new List<TradeJournalEntry>();
+                fileCorrupted = true;
+                error = ex.Message;
+                _corruptedFilePaths.Add(path);
+                LastLoadCorrupted = true;
+                LastLoadError = ex.Message;
+                LogManager.LogException(ex, LogManager.Level.Warning, "TradeJournalStorage.TryLoadEntries");
+                return false;
             }
         }
 
-        public static void SaveEntries(List<TradeJournalEntry> entries, MarketRegion? market = null)
+        public static List<TradeJournalEntry> LoadEntries(MarketRegion? market = null)
+        {
+            TryLoadEntries(out var entries, out _, out _, market);
+            return entries;
+        }
+
+        public static bool SaveEntries(List<TradeJournalEntry> entries, MarketRegion? market = null)
         {
             try
             {
                 string path = GetFilePath(market);
+                // [Muse CG-2] 손상된 원본 파일이 로드 실패 상태이면 빈/부분 목록으로 원본을 덮어쓰지 않고 차단
+                if (_corruptedFilePaths.Contains(path) && File.Exists(path))
+                {
+                    LogManager.LogException(new IOException("손상된 매매복기 원본 보호를 위해 덮어쓰기를 차단했습니다."), LogManager.Level.Warning, "TradeJournalStorage.SaveEntries");
+                    return false;
+                }
+
                 string dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                 {
@@ -80,10 +140,12 @@ namespace GateHelper.StockAdvisor.Models
                 }
                 string json = JsonConvert.SerializeObject(entries ?? new List<TradeJournalEntry>(), Formatting.Indented);
                 File.WriteAllText(path, json);
+                return true;
             }
             catch (Exception ex)
             {
                 LogManager.LogException(ex, LogManager.Level.Warning, "TradeJournalStorage.SaveEntries");
+                return false;
             }
         }
     }

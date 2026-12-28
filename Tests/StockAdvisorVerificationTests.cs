@@ -511,14 +511,14 @@ class StockAdvisorVerificationTests
                     // [S6.7] 기존 레거시 행(horizon_unit 없음, 005930 5일)이 이미 존재할 때 중복 평가되지 않고 000660 5일만 추가됨
                     File.WriteAllText(tempOutV2, @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""horizon_days"":5,""net_return_pct"":4.00,""strategy_version"":""v2test""}" + Environment.NewLine);
                     int on5td = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                        new DateTimeOffset(tradingDates[4], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        new DateTimeOffset(tradingDates[4].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                     AssertTrue(on5td == 1 && File.ReadAllLines(tempOutV2).Length == 2,
                         "S6.7 Legacy row for (005930, 5) preserved without duplication; new row added for 000660 only");
 
                     // 005930도 새 거래일 행으로 검증하기 위해 tempOutV2 초기화 후 5거래일·20거래일 전체 실행
                     File.Delete(tempOutV2);
                     int allV2 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                        new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                        new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                     var v2Rows = File.ReadAllLines(tempOutV2).Select(ParseJsonRawDates).ToList();
                     var r5930_5 = v2Rows.First(x => x["ticker"]?.ToString() == "005930" && x["horizon_days"]?.Value<int>() == 5);
                     var r0660_5 = v2Rows.First(x => x["ticker"]?.ToString() == "000660" && x["horizon_days"]?.Value<int>() == 5);
@@ -561,9 +561,9 @@ class StockAdvisorVerificationTests
                         OutcomeTrackingService.RecommendationsPathOverride = tempRecStale;
                         OutcomeTrackingService.OutcomesPathOverride = tempOutStale;
                         int staleCount1 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                         int staleCount2 = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                         var staleRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
                         var staleSummaries = OutcomeTrackingService.SummarizeOutcomes(tempOutStale);
                         AssertTrue(staleCount1 == 2 && staleCount2 == 0 &&
@@ -576,7 +576,7 @@ class StockAdvisorVerificationTests
                         haltCandles.AddRange(c5930);
                         File.Delete(tempOutStale);
                         int haltEvalCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), tk => Task.FromResult(haltCandles), mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), tk => Task.FromResult(haltCandles), mockBench).GetAwaiter().GetResult();
                         var haltRows = File.ReadAllLines(tempOutStale).Select(ParseJsonRawDates).ToList();
                         AssertTrue(haltEvalCount == 2 && haltRows.All(r => r["status"] == null && r["net_return_pct"] != null),
                             "S6.12 Muse K: Trading halt with signal-date candle intact (not truncated) evaluated normally");
@@ -630,7 +630,7 @@ class StockAdvisorVerificationTests
                             @"{""ts"":""" + sigTs1 + @""",""ticker"":""005930"",""horizon_days"":5,""net_return_pct"":4.69}"
                         });
                         int vCount = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                         AssertTrue(vCount == 1 && File.ReadAllLines(tempOutStale).Length == 3,
                             "S6.15 Muse V: Broken horizon_days in outcomes & string price_at_signal in recs isolated per line (no dup 5d, 20d evaluated)");
 
@@ -907,9 +907,9 @@ class StockAdvisorVerificationTests
                         });
 
                         int rejEval1 = OutcomeTrackingService.EvaluatePendingRejectedOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
                         int rejEval2 = OutcomeTrackingService.EvaluatePendingRejectedOutcomesWithCandlesAsync(
-                            new DateTimeOffset(tradingDates[19], TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
+                            new DateTimeOffset(tradingDates[19].AddHours(16), TimeSpan.FromHours(9)), mockCandles, mockBench).GetAwaiter().GetResult();
 
                         var rejOutRows = File.ReadAllLines(tempRejOutW).Select(ParseJsonRawDates).ToList();
                         bool noHeldSkip = rejOutRows.All(r => r["decision"]?.ToString() != "held_skip");
@@ -2032,6 +2032,133 @@ class StockAdvisorVerificationTests
                                 cfWatchExcluded == null &&
                                 cfEmptyRows.Count == 0,
                                 "S17.8 Muse CF: Reverse comparison detects missing holdings (매도확인 vs 앱미설정), excludes watchlist, blocks empty-paste false positives, includes partial-copy caveat");
+
+                            // ============================================================
+                            // [Suite 18] Muse CG-1 ~ CG-6 (심각도 높음 1차 전수 점검 검증)
+                            // ============================================================
+                            // S18.1 [Muse CG-1] 시장 거래일 기준(US ET 전일 변환) 및 정규장 마감 전 장중 캔들 평가 차단
+                            var usKstEarly = new DateTimeOffset(2026, 12, 19, 0, 30, 0, TimeSpan.FromHours(9)); // ET 2026-12-18 10:30
+                            DateTime usMktDate = StockVerdictHelper.ToMarketDate(usKstEarly, MarketRegion.US);
+                            DateTime krIntradayClosed = StockVerdictHelper.GetLastClosedMarketDate(new DateTimeOffset(2026, 12, 18, 11, 0, 0, TimeSpan.FromHours(9)), MarketRegion.KR);
+                            DateTime krAfterClosed = StockVerdictHelper.GetLastClosedMarketDate(new DateTimeOffset(2026, 12, 18, 15, 35, 0, TimeSpan.FromHours(9)), MarketRegion.KR);
+                            DateTime usIntradayClosed = StockVerdictHelper.GetLastClosedMarketDate(new DateTimeOffset(2026, 12, 18, 11, 0, 0, TimeSpan.FromHours(-5)), MarketRegion.US);
+                            DateTime usAfterClosed = StockVerdictHelper.GetLastClosedMarketDate(new DateTimeOffset(2026, 12, 18, 16, 5, 0, TimeSpan.FromHours(-5)), MarketRegion.US);
+
+                            string tempRecCg1 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_reccg1_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempOutCg1 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_outcg1_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            try
+                            {
+                                File.WriteAllText(tempRecCg1,
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:5930:2026-12-07T10:00:00+09:00\",\"ts\":\"2026-12-07T10:00:00+09:00\",\"ticker\":\"005930\",\"name\":\"삼성전자\",\"market\":\"KR\",\"price_at_signal\":100000,\"target\":110000,\"stop_loss\":95000,\"strategy_version\":\"v1.1-guard\"}\n",
+                                    System.Text.Encoding.UTF8);
+                                OutcomeTrackingService.RecommendationsPathOverride = tempRecCg1;
+                                OutcomeTrackingService.OutcomesPathOverride = tempOutCg1;
+                                var cg1Candles = new List<DailyCandle>
+                                {
+                                    new DailyCandle { Date = new DateTime(2026, 12, 7), Open = 100000m, High = 101000m, Low = 99000m, Close = 100000m },
+                                    new DailyCandle { Date = new DateTime(2026, 12, 8), Open = 100000m, High = 102000m, Low = 99500m, Close = 101000m },
+                                    new DailyCandle { Date = new DateTime(2026, 12, 9), Open = 101000m, High = 103000m, Low = 100000m, Close = 102000m },
+                                    new DailyCandle { Date = new DateTime(2026, 12, 10), Open = 102000m, High = 104000m, Low = 101000m, Close = 103000m },
+                                    new DailyCandle { Date = new DateTime(2026, 12, 11), Open = 103000m, High = 105000m, Low = 102000m, Close = 104000m },
+                                    new DailyCandle { Date = new DateTime(2026, 12, 14), Open = 104000m, High = 112000m, Low = 103000m, Close = 108000m } // T+5 (월)
+                                };
+                                Func<string, Task<List<DailyCandle>>> cg1Resolver = t => Task.FromResult(cg1Candles);
+                                int intraAdded = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                                    new DateTimeOffset(2026, 12, 14, 11, 0, 0, TimeSpan.FromHours(9)), cg1Resolver, cg1Resolver).GetAwaiter().GetResult();
+                                int eodAdded = OutcomeTrackingService.EvaluatePendingOutcomesWithCandlesAsync(
+                                    new DateTimeOffset(2026, 12, 14, 15, 35, 0, TimeSpan.FromHours(9)), cg1Resolver, cg1Resolver).GetAwaiter().GetResult();
+
+                                AssertTrue(
+                                    usMktDate == new DateTime(2026, 12, 18) &&
+                                    krIntradayClosed == new DateTime(2026, 12, 17) && krAfterClosed == new DateTime(2026, 12, 18) &&
+                                    usIntradayClosed == new DateTime(2026, 12, 17) && usAfterClosed == new DateTime(2026, 12, 18) &&
+                                    intraAdded == 0 && eodAdded == 1,
+                                    "S18.1 Muse CG-1: Market-date conversion (US ET) & EOD close guard block intraday T+5 evaluation until market close");
+                            }
+                            finally
+                            {
+                                if (File.Exists(tempRecCg1)) File.Delete(tempRecCg1);
+                                if (File.Exists(tempOutCg1)) File.Delete(tempOutCg1);
+                            }
+
+                            // S18.2 [Muse CG-2] 손상/복호화 실패 시 파일 미존재와 구분하고 원본 덮어쓰기 차단
+                            string tempCorruptDat = Path.Combine(Path.GetTempPath(), "stockadvisor_test_corrupt_" + Guid.NewGuid().ToString("N") + ".dat");
+                            string tempMissingDat = Path.Combine(Path.GetTempPath(), "stockadvisor_test_missing_" + Guid.NewGuid().ToString("N") + ".dat");
+                            string tempCorruptJournal = Path.Combine(Path.GetTempPath(), "stockadvisor_test_journal_" + Guid.NewGuid().ToString("N") + ".json");
+                            try
+                            {
+                                File.WriteAllText(tempCorruptDat, "NOT_VALID_BASE64_OR_DPAPI!!!", System.Text.Encoding.UTF8);
+                                bool okCorrupt = GateHelper.StockAdvisor.Security.DpapiHelper.TryLoadEncryptedFile(tempCorruptDat, out _, out bool existsCorrupt, out string errCorrupt);
+                                bool okMissing = GateHelper.StockAdvisor.Security.DpapiHelper.TryLoadEncryptedFile(tempMissingDat, out _, out bool existsMissing, out _);
+
+                                File.WriteAllText(tempCorruptJournal, "{ broken json !!!", System.Text.Encoding.UTF8);
+                                TradeJournalStorage.FilePathOverride = tempCorruptJournal;
+                                bool jOk = TradeJournalStorage.TryLoadEntries(out _, out bool jCorrupt, out _);
+                                bool jSaveBlocked = !TradeJournalStorage.SaveEntries(new List<TradeJournalEntry>());
+                                string rawAfterSave = File.ReadAllText(tempCorruptJournal, System.Text.Encoding.UTF8);
+
+                                AssertTrue(
+                                    !okCorrupt && existsCorrupt && !string.IsNullOrEmpty(errCorrupt) &&
+                                    okMissing && !existsMissing &&
+                                    !jOk && jCorrupt && jSaveBlocked && rawAfterSave == "{ broken json !!!",
+                                    "S18.2 Muse CG-2: Corrupted DPAPI & TradeJournal files detected distinctly and protected from silent overwrite");
+                            }
+                            finally
+                            {
+                                TradeJournalStorage.FilePathOverride = null;
+                                if (File.Exists(tempCorruptDat)) File.Delete(tempCorruptDat);
+                                if (File.Exists(tempCorruptJournal)) File.Delete(tempCorruptJournal);
+                            }
+
+                            // S18.3 [Muse CG-3] StockItemDialog 체크박스가 관심종목(예약매수)과 보유종목(자동청산)에 정확히 분리 저장
+                            var cg3Watch = new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 0 };
+                            StockItemDialog.ApplyOrderCheckboxToItem(cg3Watch, isWatchlist: true, isChecked: true, MarketRegion.KR);
+                            bool watchOk = cg3Watch.IsReservedBuyOrderSet && !cg3Watch.IsBrokerOrderSet && !string.IsNullOrWhiteSpace(cg3Watch.ReservedBuyOrderMarketDate);
+                            StockItemDialog.ApplyOrderCheckboxToItem(cg3Watch, isWatchlist: false, isChecked: true, MarketRegion.KR);
+                            bool holdOk = cg3Watch.IsBrokerOrderSet && !cg3Watch.IsReservedBuyOrderSet && string.IsNullOrEmpty(cg3Watch.ReservedBuyOrderMarketDate);
+                            AssertTrue(watchOk && holdOk,
+                                "S18.3 Muse CG-3: StockItemDialog checkbox cleanly routes watchlist->IsReservedBuyOrderSet(+date) and holding->IsBrokerOrderSet");
+
+                            // S18.4 [Muse CG-5] 추가매수 복기 수정 저장 시 TradeType='추가매수' 보존 (매도 손실 변환 차단)
+                            var origAddBuy = new TradeJournalEntry
+                            {
+                                Id = "addbuy-1",
+                                TradeType = "추가매수",
+                                StockCode = "005930",
+                                StockName = "삼성전자",
+                                BuyPrice = 70000m,
+                                SellPrice = 0m,
+                                Quantity = 5,
+                                Memo = "원본 메모"
+                            };
+                            var editedAddBuy = TradeJournalDialog.BuildEditedEntry(
+                                origAddBuy, origAddBuy.TradeDate, "삼성전자", "005930", "눌림목", "수동 청산", 5, 70000m, 0m, "수정된 메모");
+                            AssertTrue(
+                                editedAddBuy.Id == "addbuy-1" &&
+                                editedAddBuy.TradeType == "추가매수" &&
+                                editedAddBuy.IsBuyRecord &&
+                                editedAddBuy.RealizedProfit == 0m &&
+                                editedAddBuy.ProfitRate == 0m &&
+                                editedAddBuy.Memo == "수정된 메모",
+                                "S18.4 Muse CG-5: Editing an 추가매수 journal entry preserves TradeType and prevents conversion to -100% sell loss");
+
+                            // S18.5 [Muse CG-6] 텔레그램 발송 실패 시 LastTelegramError 기록 및 TelegramSendFailed 이벤트 발화
+                            string capturedTgErr = null;
+                            Action<string> tgErrHandler = err => capturedTgErr = err;
+                            MobilePushAlertService.TelegramSendFailed += tgErrHandler;
+                            try
+                            {
+                                var tgRes = MobilePushAlertService.SendTelegramAsync("", "", "test").GetAwaiter().GetResult();
+                                AssertTrue(
+                                    !tgRes.Ok &&
+                                    !string.IsNullOrWhiteSpace(MobilePushAlertService.LastTelegramError) &&
+                                    !string.IsNullOrWhiteSpace(capturedTgErr),
+                                    "S18.5 Muse CG-6: Failed Telegram send records LastTelegramError and fires TelegramSendFailed event");
+                            }
+                            finally
+                            {
+                                MobilePushAlertService.TelegramSendFailed -= tgErrHandler;
+                            }
                         }
                         finally
                         {

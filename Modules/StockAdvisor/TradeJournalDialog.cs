@@ -482,19 +482,17 @@ namespace GateHelper.StockAdvisor
                         MessageBox.Show("종목명을 입력해주세요.", "입력 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                         return;
                     }
-                    ResultEntry = new TradeJournalEntry
-                    {
-                        Id = _origin?.Id ?? Guid.NewGuid().ToString("N"),
-                        TradeDate = _dtpDate.Value,
-                        StockName = _txtName.Text.Trim(),
-                        StockCode = _txtCode.Text.Trim(),
-                        EntryStrategy = _cboStrategy.SelectedItem?.ToString() ?? "수동/기타",
-                        ExitReason = _cboReason.SelectedItem?.ToString() ?? "수동 청산",
-                        Quantity = (int)_nudQty.Value,
-                        BuyPrice = _nudBuy.Value,
-                        SellPrice = _nudSell.Value,
-                        Memo = _txtMemo.Text.Trim()
-                    };
+                    ResultEntry = BuildEditedEntry(
+                        _origin,
+                        _dtpDate.Value,
+                        _txtName.Text.Trim(),
+                        _txtCode.Text.Trim(),
+                        _cboStrategy.SelectedItem?.ToString() ?? "수동/기타",
+                        _cboReason.SelectedItem?.ToString() ?? "수동 청산",
+                        (int)_nudQty.Value,
+                        _nudBuy.Value,
+                        _nudSell.Value,
+                        _txtMemo.Text.Trim());
                     this.DialogResult = DialogResult.OK;
                     this.Close();
                 };
@@ -536,6 +534,37 @@ namespace GateHelper.StockAdvisor
                 public StockPickWrapper(StockHoldingItem item) { Item = item; }
                 public override string ToString() => $"{Item.StockName} ({Item.StockCode}) - {(Item.Quantity > 0 ? $"보유 {Item.Quantity}주" : "관심종목")}";
             }
+        }
+
+        /// <summary>
+        /// [Muse CG-5] 매매 복기 수정 저장 시 원본 TradeType("추가매수"/"매도")을 보존합니다.
+        /// </summary>
+        public static TradeJournalEntry BuildEditedEntry(
+            TradeJournalEntry origin,
+            DateTime tradeDate,
+            string stockName,
+            string stockCode,
+            string entryStrategy,
+            string exitReason,
+            int quantity,
+            decimal buyPrice,
+            decimal sellPrice,
+            string memo)
+        {
+            return new TradeJournalEntry
+            {
+                Id = origin?.Id ?? Guid.NewGuid().ToString("N"),
+                TradeDate = tradeDate,
+                TradeType = string.IsNullOrWhiteSpace(origin?.TradeType) ? "매도" : origin.TradeType,
+                StockName = stockName ?? string.Empty,
+                StockCode = stockCode ?? string.Empty,
+                EntryStrategy = string.IsNullOrWhiteSpace(entryStrategy) ? "수동/기타" : entryStrategy,
+                ExitReason = string.IsNullOrWhiteSpace(exitReason) ? "수동 청산" : exitReason,
+                Quantity = quantity,
+                BuyPrice = buyPrice,
+                SellPrice = sellPrice,
+                Memo = memo ?? string.Empty
+            };
         }
     }
 }

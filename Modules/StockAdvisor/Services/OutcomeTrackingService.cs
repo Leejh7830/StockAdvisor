@@ -325,19 +325,25 @@ namespace GateHelper.StockAdvisor.Services
                     candleCache[ticker] = candlesAsc;
                 }
 
-                // 신호일 이후(strictly after signalDate) & 평가 기준일(now.Date) 이하의 실제 거래일 캔들 추출
+                // [Muse CG-1] 시장별 거래일(KR=KST, US=ET) 기준 신호일 및 정규장 종가 확정일 계산 (하루 밀림·장중 확정 방지)
+                MarketRegion mktRegion = string.Equals(market, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+                DateTime signalMarketDate = StockVerdictHelper.ToMarketDate(signalTs, mktRegion);
+                DateTime evalMarketDate = StockVerdictHelper.ToMarketDate(now, mktRegion);
+                DateTime lastClosedMarketDate = StockVerdictHelper.GetLastClosedMarketDate(now, mktRegion);
+
+                // 신호 거래일 이후(strictly after signalMarketDate) & 종가 확정일(lastClosedMarketDate) 이하의 실제 거래일 캔들 추출
                 var postCandles = candlesAsc
-                    .Where(c => c.Date.Date > signalTs.Date && c.Date.Date <= now.Date)
+                    .Where(c => c.Date.Date > signalMarketDate && c.Date.Date <= lastClosedMarketDate)
                     .ToList();
 
                 // [Muse H·K·P: 평가 창 밀림 방지 + 영구 재조회 차단]
                 // 1) 90달력일 초과 오래된 신호인데 신호 이후 캔들이 아예 없는 경우(상폐/티커변경 등) -> unverifiable_window_expired 마킹
-                // 2) candlesAsc[0].Date > signalTs.Date 이면서 조회 상한(60건)에 도달했거나 14일 초과 이격 -> 창 잘림으로 unverifiable_window_expired 마킹
-                // 3) candlesAsc[0].Date <= signalTs.Date 이면 신호일 이전 캔들까지 온전히 확보된 것이므로(거래정지 등) 정상 평가 허용
+                // 2) candlesAsc[0].Date > signalMarketDate 이면서 조회 상한(60건)에 도달했거나 14일 초과 이격 -> 창 잘림으로 unverifiable_window_expired 마킹
+                // 3) candlesAsc[0].Date <= signalMarketDate 이면 신호일 이전 캔들까지 온전히 확보된 것이므로(거래정지 등) 정상 평가 허용
                 bool markExpired = false;
                 if (postCandles.Count == 0)
                 {
-                    if ((now.Date - signalTs.Date).TotalDays > 90.0)
+                    if ((evalMarketDate - signalMarketDate).TotalDays > 90.0)
                     {
                         markExpired = true;
                     }
@@ -348,8 +354,8 @@ namespace GateHelper.StockAdvisor.Services
                 }
                 else
                 {
-                    double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
-                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
+                    double firstCandleGapDays = (postCandles[0].Date.Date - signalMarketDate).TotalDays;
+                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalMarketDate;
                     bool hitFetchCap = candlesAsc.Count >= 60;
                     if (isMissingSignalDateHistory && (hitFetchCap || firstCandleGapDays > 14.0))
                     {
@@ -401,7 +407,7 @@ namespace GateHelper.StockAdvisor.Services
                 decimal? resolvedBenchEntry = benchAtSignal;
                 if ((!resolvedBenchEntry.HasValue || resolvedBenchEntry.Value <= 0m) && benchAsc.Count > 0)
                 {
-                    var bEntry = benchAsc.LastOrDefault(b => b.Date.Date <= signalTs.Date);
+                    var bEntry = benchAsc.LastOrDefault(b => b.Date.Date <= signalMarketDate);
                     if (bEntry != null && bEntry.Close > 0m) resolvedBenchEntry = bEntry.Close;
                 }
 
@@ -415,8 +421,8 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         // [Muse S] 신호 후 90일 초과 경과 + 마지막 캔들도 30일 초과 정지(상폐/티커변경 등)인 부분 캔들 잔존 신호는
                         // 부족한 기간만 unverifiable_window_expired로 마킹해 영구 재조회/"평가 대기"를 종료(거래정지 후 최근 재개 종목은 보존)
-                        bool isStalePartial = (now.Date - signalTs.Date).TotalDays > 90.0 &&
-                                              (now.Date - postCandles[postCandles.Count - 1].Date.Date).TotalDays > 30.0;
+                        bool isStalePartial = (evalMarketDate - signalMarketDate).TotalDays > 90.0 &&
+                                              (evalMarketDate - postCandles[postCandles.Count - 1].Date.Date).TotalDays > 30.0;
                         if (isStalePartial)
                         {
                             var expiredObj = new
@@ -853,20 +859,26 @@ namespace GateHelper.StockAdvisor.Services
                     candleCache[ticker] = candlesAsc;
                 }
 
+                // [Muse CG-1] 탈락 신호 평가도 시장 거래일 + 정규장 마감 확정일 기준 통일
+                MarketRegion rejMktRegion = string.Equals(market, "US", StringComparison.OrdinalIgnoreCase) ? MarketRegion.US : MarketRegion.KR;
+                DateTime rejSignalMarketDate = StockVerdictHelper.ToMarketDate(signalTs, rejMktRegion);
+                DateTime rejEvalMarketDate = StockVerdictHelper.ToMarketDate(now, rejMktRegion);
+                DateTime rejLastClosedMarketDate = StockVerdictHelper.GetLastClosedMarketDate(now, rejMktRegion);
+
                 var postCandles = candlesAsc
-                    .Where(c => c.Date.Date > signalTs.Date && c.Date.Date <= now.Date)
+                    .Where(c => c.Date.Date > rejSignalMarketDate && c.Date.Date <= rejLastClosedMarketDate)
                     .ToList();
 
                 bool markExpired = false;
                 if (postCandles.Count == 0)
                 {
-                    if ((now.Date - signalTs.Date).TotalDays > 90.0) markExpired = true;
+                    if ((rejEvalMarketDate - rejSignalMarketDate).TotalDays > 90.0) markExpired = true;
                     else continue;
                 }
                 else
                 {
-                    double firstCandleGapDays = (postCandles[0].Date.Date - signalTs.Date).TotalDays;
-                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > signalTs.Date;
+                    double firstCandleGapDays = (postCandles[0].Date.Date - rejSignalMarketDate).TotalDays;
+                    bool isMissingSignalDateHistory = candlesAsc.Count > 0 && candlesAsc[0].Date.Date > rejSignalMarketDate;
                     bool hitFetchCap = candlesAsc.Count >= 60;
                     if (isMissingSignalDateHistory && (hitFetchCap || firstCandleGapDays > 14.0))
                     {

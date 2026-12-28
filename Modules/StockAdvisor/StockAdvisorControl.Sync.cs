@@ -20,11 +20,13 @@ namespace GateHelper.StockAdvisor
             _isRefreshingPrice = true;
             _btnRefreshPrice.Enabled = false;
             UpdatePriceRefreshButtonStatus(false, "조회 중...");
+            int startGen = _marketSwitchGeneration;
+            MarketRegion startMarket = _activeMarket;
 
             try
             {
                 var priceTask = RefreshPricesInternalAsync();
-                var fxTask = _activeMarket == MarketRegion.US
+                var fxTask = startMarket == MarketRegion.US
                     ? NaverStockPriceService.FetchUsdKrwRateAsync()
                     : Task.FromResult(MarketFormatHelper.UsdKrwRate);
                 bool newsEnabled = _enableMarketNews;
@@ -32,6 +34,9 @@ namespace GateHelper.StockAdvisor
                     ? GlobalMarketPollerService.FetchMarketIntelAsync()
                     : Task.FromResult<GlobalMarketSnapshot>(null);
                 await Task.WhenAll(priceTask, intelTask, fxTask);
+
+                // [Muse CG-4] 비동기 대기 중 시장이 전환되었다면 반대 시장 파일/UI 오염 방지를 위해 즉시 폐기
+                if (_marketSwitchGeneration != startGen || _activeMarket != startMarket) return;
 
                 if (newsEnabled && intelTask.Result != null)
                 {
@@ -352,12 +357,14 @@ namespace GateHelper.StockAdvisor
             _isAiDiagnosing = true;
             _btnDiagnose.Enabled = false;
             UpdateDiagnoseButtonStatus(false, "⏳ 분석 중...");
+            int startGen = _marketSwitchGeneration;
+            MarketRegion startMarket = _activeMarket;
 
             try
             {
                 // 1. 최신 시세 갱신 및 글로벌 지표 병렬 수집 (시장뉴스 OFF 시 글로벌 지표 HTTP 생략)
                 var priceTask = RefreshPricesInternalAsync();
-                var fxTask = _activeMarket == MarketRegion.US
+                var fxTask = startMarket == MarketRegion.US
                     ? NaverStockPriceService.FetchUsdKrwRateAsync()
                     : Task.FromResult(MarketFormatHelper.UsdKrwRate);
                 bool newsEnabled = _enableMarketNews;
@@ -365,6 +372,8 @@ namespace GateHelper.StockAdvisor
                     ? GlobalMarketPollerService.FetchMarketIntelAsync()
                     : Task.FromResult<GlobalMarketSnapshot>(null);
                 await Task.WhenAll(priceTask, intelTask, fxTask);
+
+                if (_marketSwitchGeneration != startGen || _activeMarket != startMarket) return;
 
                 var marketIntel = intelTask.Result;
                 if (newsEnabled && marketIntel != null)
@@ -374,6 +383,7 @@ namespace GateHelper.StockAdvisor
 
                 // 2. AI 리스크 진단 실행 (글로벌 매크로 스냅샷 주입)
                 var diagResult = await GeminiRiskAdvisorService.DiagnosePortfolioAsync(_portfolio.Items, marketIntel);
+                if (_marketSwitchGeneration != startGen || _activeMarket != startMarket) return;
                 if (diagResult.IsSuccess)
                 {
                     _portfolio.LastBriefing = diagResult.Briefing;
@@ -759,10 +769,6 @@ namespace GateHelper.StockAdvisor
                                     string todayKey = StockVerdictHelper.KstNow.ToString("yyyy-MM-dd");
                                     if (_portfolio.LastReEntryAlertDate != todayKey)
                                     {
-                                        _portfolio.WasInFearMarket = false;
-                                        _portfolio.LastReEntryAlertDate = todayKey;
-                                        SavePortfolio();
-
                                         string reEntryMsg =
                                             $"🟢 [하락장 진정 — 분할 재진입 시그널]\n" +
                                             $"• 시장 체온이 공포(34.5℃ 미만)에서 {res.Temperature:F1}℃로 회복되었습니다.\n" +
@@ -770,11 +776,39 @@ namespace GateHelper.StockAdvisor
 
                                         ToastNotification.Show(reEntryMsg, "하락장 진정 · 재진입 시그널", ToastIcon.Success);
 
-                                        if (_portfolio.EnableMobilePushAlert &&
-                                            !string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) &&
-                                            !string.IsNullOrWhiteSpace(_portfolio.TelegramChatId))
+                                        bool tgConfigured = _portfolio.EnableMobilePushAlert &&
+                                                            !string.IsNullOrWhiteSpace(_portfolio.TelegramBotToken) &&
+                                                            !string.IsNullOrWhiteSpace(_portfolio.TelegramChatId);
+                                        if (tgConfigured)
                                         {
-                                            _ = MobilePushAlertService.SendTelegramAsync(_portfolio.TelegramBotToken, _portfolio.TelegramChatId, reEntryMsg);
+                                            // [Muse CG-6] 텔레그램 발송 성공 확인 후에만 LastReEntryAlertDate 확정 저장 (발송 실패 시 재시도 가능)
+                                            var portRef = _portfolio;
+                                            string tokenCopy = portRef.TelegramBotToken;
+                                            string chatCopy = portRef.TelegramChatId;
+                                            _ = Task.Run(async () =>
+                                            {
+                                                var sendRes = await MobilePushAlertService.SendTelegramAsync(tokenCopy, chatCopy, reEntryMsg).ConfigureAwait(false);
+                                                if (sendRes.Ok && !this.IsDisposed && this.IsHandleCreated)
+                                                {
+                                                    try
+                                                    {
+                                                        this.BeginInvoke(new Action(() =>
+                                                        {
+                                                            if (this.IsDisposed || !ReferenceEquals(_portfolio, portRef)) return;
+                                                            _portfolio.WasInFearMarket = false;
+                                                            _portfolio.LastReEntryAlertDate = todayKey;
+                                                            SavePortfolio();
+                                                        }));
+                                                    }
+                                                    catch { }
+                                                }
+                                            });
+                                        }
+                                        else
+                                        {
+                                            _portfolio.WasInFearMarket = false;
+                                            _portfolio.LastReEntryAlertDate = todayKey;
+                                            SavePortfolio();
                                         }
                                     }
                                 }
