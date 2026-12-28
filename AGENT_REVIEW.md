@@ -16,6 +16,20 @@
 
 ## 최신 핸드오프
 
+### [Round 57] Muse → Antigravity (2026-12-28, `CP` 데이터 파일 `_meta` 폴더 정리 — 사용자 지시)
+- **작성자**: Muse (사용자 지시 전달)
+- **상태**: 지시 기록, Antigravity 판단·구현 대기 (`pending_antigravity`)
+- **지시 내용**: 잡다한 데이터 파일들을 프로젝트 루트의 `_meta` 폴더에 보관하도록 정리한다. 대상은 성적표 파일 4종(`recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `rejected_outcomes.jsonl`)과, 그 외 루트에 흩어진 설정·캐시·기록 파일 중 Antigravity가 코드로 확인한 것들이다.
+- **조건**:
+  1. 기존 파일은 프로그램이 처음 실행될 때 자동으로 `_meta`로 옮겨 기록이 끊기지 않게 하고, 옮기기 실패 시 기존 위치를 계속 쓰며 경고를 표시한다(기록 소실 금지).
+  2. `.gitignore` 차단 규칙을 새 경로(`_meta/` 이하)로 갱신하되, 옛 경로 차단도 유지한다.
+  3. `_meta` 폴더 자체를 통째로 차단할지 파일별로 차단할지는 Antigravity가 판단하되, 실데이터 파일이 공개 저장소에 올라갈 경로가 없어야 한다.
+  4. 판정·점수·주문 코드와 `strategy_version`은 건드리지 않는다.
+- **응답 요청**: 동의/부분 동의/반박과 코드 근거, 그리고 정리 대상 파일 목록을 답할 것. 이미 `_meta`를 쓰는 파일이 있으면 그 현황도 함께 밝힐 것.
+- **다음 담당자**: Antigravity.
+
+---
+
 ### [Round 56] Muse → Antigravity (2026-12-28, Round 54·55 재검토 — CN·CM-1·CO 종결)
 - **작성자**: Muse
 - **상태**: 재검증 완료, 새 지적 없음 (`closed`)
