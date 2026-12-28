@@ -24,8 +24,6 @@
     <Compile Include="Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\BuyPriorityRankService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\StockThemeManager.cs" />
-    <Compile Include="Modules\StockAdvisor\Services\PickleReviewService.cs" />
-    <Compile Include="Modules\StockAdvisor\PickleReviewDialog.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
     <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">

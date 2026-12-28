@@ -279,6 +279,9 @@ namespace GateHelper.StockAdvisor
                                 item.DownsideRiskPercent = ind.DownsideRiskPercent;
                                 item.AtrPercent = ind.AtrPercent;
                                 item.Return20DayPercent = ind.Return20DayPercent;
+                                item.AnnualizedVolatilityPercent = ind.AnnualizedVolatilityPercent;
+                                item.BollingerPercentB = ind.BollingerPercentB;
+                                item.Return5DayPercent = ind.Return5DayPercent;
                                 item.ChartScore = ind.ChartScore;
                                 item.RiskScore = ind.RiskScore;
                                 item.TimingBadge = ind.TimingBadge;

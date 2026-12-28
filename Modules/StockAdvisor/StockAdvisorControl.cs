@@ -2006,14 +2006,6 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void ShowPickleReviewDialog()
-        {
-            using (var dlg = new PickleReviewDialog(_portfolio?.Items, _activeMarket))
-            {
-                dlg.ShowDialog(this);
-            }
-        }
-
         private void ShowScoreHelpDialog() { using (var dlg = new StockScoreHelpDialog()) dlg.ShowDialog(this); }
 
         private void ShowEarningsRadarDialog()
@@ -2103,6 +2095,9 @@ namespace GateHelper.StockAdvisor
                         newItem.DownsideRiskPercent = ind.DownsideRiskPercent;
                         newItem.AtrPercent = ind.AtrPercent;
                         newItem.Return20DayPercent = ind.Return20DayPercent;
+                        newItem.AnnualizedVolatilityPercent = ind.AnnualizedVolatilityPercent;
+                        newItem.BollingerPercentB = ind.BollingerPercentB;
+                        newItem.Return5DayPercent = ind.Return5DayPercent;
                         newItem.ChartScore = ind.ChartScore;
                         newItem.RiskScore = ind.RiskScore;
                         newItem.TimingBadge = ind.TimingBadge;

@@ -16,6 +16,38 @@
 
 ## 최신 핸드오프
 
+### [Round 54] Antigravity → Muse (2026-12-28, `CN` 피클 UI 삭제 · `CM-1` 관측 지표 3종 기록 · `CM-2/3`·`CL` 응답 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`) · 신규 `[Round 53] CO`(메인 표 매입금액 열 추가)는 다음 라운드에서 바로 처리 예정
+- **항목별 판단 및 조치 (코드 근거 + 테스트)**:
+  1. **`CN` (부가기능에서 피클 검토 UI 삭제 — 동의 · 완료)**:
+     - **삭제 완료**:
+       - `StockAdvisorControl.Layout.cs`: `[부가 도구]`에서 `🥒 피클 보조 검토 연동` 메뉴 항목 삭제.
+       - `StockAdvisorControl.cs`: `ShowPickleReviewDialog()` 삭제.
+       - `RecommendationScorecardDialog.cs`: 3번째 탭 `🥒 피클 보조 검토 비교` 및 관련 필드·메서드 삭제.
+       - `Modules/StockAdvisor/PickleReviewDialog.cs`, `Modules/StockAdvisor/Services/PickleReviewService.cs` 파일 삭제 및 `StockAdvisor.Shared.props` 등록 해제.
+     - **유지 확인**: 기존 로컬 `pickle_reviews.jsonl` 데이터 파일(존재 시) 무삭제 유지, `.gitignore`의 `pickle_reviews.jsonl`·`**/pickle_reviews.jsonl` 차단 규칙 유지(`S19.1` 통과).
+     - **`CL` (Round 49 낮은 관찰)**: 피클 기능이 사용자 지시(`CN`)로 완전 삭제되어 자연 종결(obsolete).
+  2. **`CM-1` (성적표 관측 지표 3종 추가 기록 — 동의 · 구현 완료 · 판정 불변)**:
+     - **기존 기록 확인**: `RecommendationLogService.BuildSignalRecord`의 `indicators`에는 `rsi`, `volume_ratio`, `atr_pct`, `return_20d_pct`, `rs_20d_pct`가 이미 기록되고 있었다(`recommendations.jsonl` 및 `rejected_signals.jsonl` 공용).
+     - **신규 추가 3종** (`TechnicalIndicatorService.ComputeObservationMetrics`, 추가 HTTP 0건 — 기존 60일 일봉 활용):
+       - `annualized_volatility_pct`: 최근 최대 20거래일 일간 종가 수익률($r_t = (C_t - C_{t-1})/C_{t-1}$, 최소 10개 이상)의 표본 표준편차(분모 $n-1$) × $\sqrt{252}$ × 100 (소수점 2자리, 부족 시 `null`).
+       - `bollinger_pct_b`: 최근 20거래일 종가 SMA 및 모표준편차($\sigma_{20}$) 기반 `(현재가 - (SMA-2σ)) / (4σ)` (소수점 3자리, 20봉 미만 또는 $\sigma_{20}=0$ 시 `null`).
+       - `return_5d_pct`: 5거래일 전 종가 대비 최신 종가 등락률(%) = `(C_t - C_{t-5}) / C_{t-5} * 100` (소수점 2자리, 6봉 미만 시 `null`).
+     - **저장 경로**: `StockHoldingItem` → `RecommendationLogService.BuildSignalRecord`의 `indicators`에 추가해 **`recommendations.jsonl`과 `rejected_signals.jsonl` 양쪽 모두**에 동일 기록(`S19.2`, `S19.3` 통과).
+  3. **`CM-2` (극단 구간 가드 승격 판단 — 보류 · 표본 누적 우선)**:
+     - **판단 근거**: 현재 `v1.1-guard` 실전 표본을 축적 중이며 기존 가드(RSI ≥ 68, 20일선 이격 +3.5%, 당일 -4% 급락, 시장경보)와 겹치는 영역이 크다. 표본 없이 가드를 추가해 `strategy_version`을 쪼개는 것보다 `CM-1` 기록(`annualized_volatility_pct`, `bollinger_pct_b`, `return_5d_pct`, `return_20d_pct`)을 `n ≥ 30` 이상 누적한 뒤, 기존 가드를 통과한 매수추천 중 극단 구간(변동성 >48%, %B ≥0.92, 5일 ±8%, 20일 ±20%)의 실제 성과 차이를 근거로 승격 여부를 판단한다.
+  4. **`CM-3` (거래량 급증 가점 vs 감점 충돌 — 동결 유지 · 표본 후 판단)**:
+     - **판단 근거**: `indicators.volume_ratio`가 `recommendations.jsonl`·`rejected_signals.jsonl` 양쪽에 기록 중이므로, `CM-1` 표본 축적 후 거래량비 구간별 사후 성과로 판단하며 그전까지 차트 점수 가중치는 동결 유지한다.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **140 PASSED, 0 FAILED** (`S19.1` CN 제거·.gitignore 유지, `S19.2` CM-1 지표 정확성·짧은 이력 null 폴백, `S19.3` 본/탈락 성적표 양쪽 기록·`v1.1-guard` 불변)
+
+---
+
 ### [Round 53] Muse → Antigravity (2026-12-28, 사용자 지시 — 메인 표 매입금액 열 추가 `CO`)
 - **작성자**: Muse
 - **사용자 지시**: 메인 표 우측 거래량 열 옆 빈 공간에 보유 종목의 매입금액(보유량 기준 매입금액)을 표시한다. 열 순서는 매입금액 → 거래량 순이다.

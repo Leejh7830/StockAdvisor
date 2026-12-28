@@ -549,6 +549,21 @@ namespace GateHelper.StockAdvisor.Models
         public decimal? Return20DayPercent { get; set; } = null;
 
         /// <summary>
+        /// [Muse CM-1] 관측 로깅 전용: 20거래일 일간 종가 수익률 표본 표준편차 연환산 변동성(%, √252)
+        /// </summary>
+        public decimal? AnnualizedVolatilityPercent { get; set; } = null;
+
+        /// <summary>
+        /// [Muse CM-1] 관측 로깅 전용: 20일·2σ 볼린저 밴드 %B ((현재가 - Lower) / (Upper - Lower))
+        /// </summary>
+        public decimal? BollingerPercentB { get; set; } = null;
+
+        /// <summary>
+        /// [Muse CM-1] 관측 로깅 전용: 5거래일 등락률(%)
+        /// </summary>
+        public decimal? Return5DayPercent { get; set; } = null;
+
+        /// <summary>
         /// 타이밍 상태 뱃지 (🔴 과열(매수금지), 🟢 골든 눌림목, 🟡 눌림목 대기, 🔵 과매도반등, ⚪ 관망유지, ❌ 보유불필요)
         /// </summary>
         public string TimingBadge { get; set; } = "관망유지";

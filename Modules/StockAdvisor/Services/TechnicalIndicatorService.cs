@@ -43,6 +43,9 @@ namespace GateHelper.StockAdvisor.Services
             public decimal DownsideRiskPercent { get; set; } = 0m;
             public decimal AtrPercent { get; set; } = 0m;
             public decimal? Return20DayPercent { get; set; } = null;
+            public decimal? AnnualizedVolatilityPercent { get; set; } = null;
+            public decimal? BollingerPercentB { get; set; } = null;
+            public decimal? Return5DayPercent { get; set; } = null;
             public int ChartScore { get; set; } = 5;
             public int RiskScore { get; set; } = 5;
             public string TimingBadge { get; set; } = "관망유지";
@@ -295,6 +298,12 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         result.Return20DayPercent = null;
                     }
+
+                    // [Muse CM-1] 관측 로깅 전용 3대 보조 지표 (연환산 변동성 · 볼린저 %B · 5일 등락률, 추가 HTTP 0건, 점수/판정 불변)
+                    var obs = ComputeObservationMetrics(sortedAsc, currentPrice);
+                    result.AnnualizedVolatilityPercent = obs.AnnualizedVolatilityPercent;
+                    result.BollingerPercentB = obs.BollingerPercentB;
+                    result.Return5DayPercent = obs.Return5DayPercent;
                 }
 
                 // 5. 차트 점수 (1~10점) 정밀 계산
@@ -662,6 +671,106 @@ namespace GateHelper.StockAdvisor.Services
                 return Math.Floor(price / tick) * tick;
             else
                 return Math.Ceiling(price / tick) * tick;
+        }
+
+        /// <summary>
+        /// [Muse CM-1] 성적표 관측 로깅 전용 보조 지표 산출 (추가 HTTP 0건 · 점수/판정 불변):
+        /// 1) 연환산 변동성(%): 최근 최대 20거래일 일간 종가 수익률의 표본 표준편차(분모 n-1, n≥10) × √252 × 100
+        /// 2) 볼린저 %B (20일·2σ): (현재가 - Lower) / (Upper - Lower) (모표준편차 σ=0 또는 20봉 미만 시 null)
+        /// 3) 5일 등락률(%): 5거래일 전 종가 대비 최신 종가 등락률 (6봉 미만 시 null)
+        /// </summary>
+        public static (decimal? AnnualizedVolatilityPercent, decimal? BollingerPercentB, decimal? Return5DayPercent)
+            ComputeObservationMetrics(IList<DailyCandle> sortedAsc, decimal currentPrice)
+        {
+            decimal? annVolPct = null;
+            decimal? bbPctB = null;
+            decimal? ret5dPct = null;
+
+            if (sortedAsc == null || sortedAsc.Count == 0)
+            {
+                return (null, null, null);
+            }
+
+            // 유효 종가만 오름차순 추출
+            var closes = new List<decimal>(sortedAsc.Count);
+            for (int i = 0; i < sortedAsc.Count; i++)
+            {
+                if (sortedAsc[i] != null && sortedAsc[i].Close > 0m)
+                {
+                    closes.Add(sortedAsc[i].Close);
+                }
+            }
+
+            // 1) 5거래일 등락률 (최소 6개 종가 필요: t-5 대비 t)
+            if (closes.Count >= 6)
+            {
+                decimal base5 = closes[closes.Count - 6];
+                decimal latest = closes[closes.Count - 1];
+                if (base5 > 0m)
+                {
+                    ret5dPct = Math.Round((latest - base5) / base5 * 100m, 2);
+                }
+            }
+
+            // 2) 연환산 변동성 (최근 최대 20개 일간 수익률, 최소 10개 이상)
+            if (closes.Count >= 11)
+            {
+                int returnCount = Math.Min(20, closes.Count - 1);
+                int startIdx = closes.Count - returnCount;
+                var rets = new double[returnCount];
+                double sum = 0.0;
+                for (int i = 0; i < returnCount; i++)
+                {
+                    double prev = (double)closes[startIdx + i - 1];
+                    double cur = (double)closes[startIdx + i];
+                    double r = (cur - prev) / prev;
+                    rets[i] = r;
+                    sum += r;
+                }
+                double mean = sum / returnCount;
+                double sqSum = 0.0;
+                for (int i = 0; i < returnCount; i++)
+                {
+                    double d = rets[i] - mean;
+                    sqSum += d * d;
+                }
+                double sampleStd = Math.Sqrt(sqSum / (returnCount - 1));
+                double annVol = sampleStd * Math.Sqrt(252.0) * 100.0;
+                if (!double.IsNaN(annVol) && !double.IsInfinity(annVol))
+                {
+                    annVolPct = Math.Round((decimal)annVol, 2);
+                }
+            }
+
+            // 3) 볼린저 %B (최근 20일 종가, 2σ)
+            if (closes.Count >= 20)
+            {
+                int start20 = closes.Count - 20;
+                double sum20 = 0.0;
+                for (int i = start20; i < closes.Count; i++) sum20 += (double)closes[i];
+                double sma20 = sum20 / 20.0;
+
+                double sq20 = 0.0;
+                for (int i = start20; i < closes.Count; i++)
+                {
+                    double d = (double)closes[i] - sma20;
+                    sq20 += d * d;
+                }
+                double sigma20 = Math.Sqrt(sq20 / 20.0);
+                if (sigma20 > 0.0)
+                {
+                    double upper = sma20 + 2.0 * sigma20;
+                    double lower = sma20 - 2.0 * sigma20;
+                    double px = currentPrice > 0m ? (double)currentPrice : (double)closes[closes.Count - 1];
+                    double pctB = (px - lower) / (upper - lower);
+                    if (!double.IsNaN(pctB) && !double.IsInfinity(pctB))
+                    {
+                        bbPctB = Math.Round((decimal)pctB, 3);
+                    }
+                }
+            }
+
+            return (annVolPct, bbPctB, ret5dPct);
         }
     }
 }
