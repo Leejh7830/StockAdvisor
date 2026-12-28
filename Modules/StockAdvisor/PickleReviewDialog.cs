@@ -233,9 +233,12 @@ namespace GateHelper.StockAdvisor
                 lvi.SubItems.Add(r.ReviewDate).ForeColor = Color.FromArgb(180, 195, 220);
                 lvi.SubItems.Add(r.Reason).ForeColor = Color.FromArgb(215, 225, 240);
 
+                string conflictNote = !string.IsNullOrEmpty(r.ConflictWithExistingVerdict)
+                    ? $" [⚠️ 기존 '{r.ConflictWithExistingVerdict}'→'{r.Verdict}' 갱신]"
+                    : string.Empty;
                 string detail = r.Status == PickleRowStatus.Matched
-                    ? $"신호 매칭 ({r.MatchedMarket} · {r.MatchedName})"
-                    : (r.Status == PickleRowStatus.Unmatched ? "성적표 미매칭 (의견은 버리지 않고 보존 저장)" : r.ErrorReason);
+                    ? $"신호 매칭 ({r.MatchedMarket} · {r.MatchedMarketDate} · {r.MatchedName}){conflictNote}"
+                    : (r.Status == PickleRowStatus.Unmatched ? $"성적표 미매칭 (직전 3일 내 추천 없음 · 의견 보존){conflictNote}" : r.ErrorReason);
                 lvi.SubItems.Add(detail).ForeColor = r.Status == PickleRowStatus.FormatError
                     ? Color.FromArgb(255, 125, 130)
                     : Color.FromArgb(165, 185, 210);

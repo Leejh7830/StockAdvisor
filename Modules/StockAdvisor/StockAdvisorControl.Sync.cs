@@ -104,6 +104,8 @@ namespace GateHelper.StockAdvisor
         {
             try
             {
+                // [Muse CG-7 잔여] AI 수동 진단 등 모든 호출 경로에서 장외·주말·휴장일 표본 기록 원천 차단
+                if (!IsRegularMarketHours()) return;
                 if (_portfolio == null || _portfolio.Items == null || _portfolio.Items.Count == 0) return;
                 var snapshot = _portfolio.Items.ToList();
                 var buyRanks = BuyPriorityRankService.RankCandidates(snapshot);

@@ -17,6 +17,14 @@ namespace GateHelper.StockAdvisor
 
         private void SetupTelegramPollTimer()
         {
+            // [Muse CG-10 후속] 시장 전환 재호출 시 기존 타이머가 누적되지 않도록 정리 후 재생성
+            if (_telegramPollTimer != null)
+            {
+                _telegramPollTimer.Stop();
+                _telegramPollTimer.Dispose();
+                _telegramPollTimer = null;
+            }
+
             _telegramPollTimer = new Timer { Interval = 5000 }; // 기본 5초 경량 폴링 (심야 자동 20초 절전)
             _telegramPollTimer.Tick += async (s, e) =>
             {

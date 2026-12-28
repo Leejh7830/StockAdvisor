@@ -2318,6 +2318,80 @@ class StockAdvisorVerificationTests
                             int bgrTest = StockThemeManager.ToColorRef(System.Drawing.Color.FromArgb(0x12, 0x34, 0x56));
                             AssertTrue(allBordersValid && bgrTest == 0x563412,
                                 "S19.5 Dialog border theme: All 7 presets define valid DialogBorderColor & BGR COLORREF encoding");
+
+                            // ============================================================
+                            // [Suite 20] Muse CJ-1~4 · CG-9/11 잔여 검증
+                            // ============================================================
+                            string tempRecS20 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_recs20_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            string tempPklS20 = Path.Combine(Path.GetTempPath(), "stockadvisor_test_pkls20_" + Guid.NewGuid().ToString("N") + ".jsonl");
+                            try
+                            {
+                                // S20.1 [Muse CJ-2] 미래 신호·3일 초과 과거 신호 매칭 차단, 3일 이내 직전 신호만 매칭 + MatchedMarketDate 기록
+                                File.WriteAllLines(tempRecS20, new[]
+                                {
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:100001:2026-12-30T09:30:00+09:00\",\"ts\":\"2026-12-30T09:30:00+09:00\",\"signal_market_date\":\"2026-12-30\",\"ticker\":\"100001\",\"name\":\"미래종목\",\"market\":\"KR\",\"price_at_signal\":10000}",
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:100002:2026-12-20T09:30:00+09:00\",\"ts\":\"2026-12-20T09:30:00+09:00\",\"signal_market_date\":\"2026-12-20\",\"ticker\":\"100002\",\"name\":\"오래된종목\",\"market\":\"KR\",\"price_at_signal\":10000}",
+                                    "{\"schema_version\":2,\"signal_id\":\"KR:100003:2026-12-26T09:30:00+09:00\",\"ts\":\"2026-12-26T09:30:00+09:00\",\"signal_market_date\":\"2026-12-26\",\"ticker\":\"100003\",\"name\":\"최근종목\",\"market\":\"KR\",\"price_at_signal\":10000}"
+                                }, System.Text.Encoding.UTF8);
+
+                                string cj2Csv =
+                                    "# 출처: 피클 보조 검토의견\n" +
+                                    "종목코드,종목명,판정,점수,기준일,근거\n" +
+                                    "100001,미래종목,통과,80,2026-12-28,미래신호매칭금지\n" +
+                                    "100002,오래된종목,통과,80,2026-12-28,8일전신호매칭금지\n" +
+                                    "100003,최근종목,통과,85,2026-12-28,2일전신호매칭허용\n";
+                                var cj2Parsed = PickleReviewService.ParsePickleCsv(cj2Csv, tempRecS20, tempPklS20);
+                                var rFuture = cj2Parsed.Rows.First(r => r.Ticker == "100001");
+                                var rStale = cj2Parsed.Rows.First(r => r.Ticker == "100002");
+                                var rRecent = cj2Parsed.Rows.First(r => r.Ticker == "100003");
+                                AssertTrue(
+                                    rFuture.Status == PickleRowStatus.Unmatched &&
+                                    rStale.Status == PickleRowStatus.Unmatched &&
+                                    rRecent.Status == PickleRowStatus.Matched && rRecent.MatchedMarketDate == "2026-12-26",
+                                    "S20.1 Muse CJ-2: Blocks future & >3d stale signal matches, matches <=3d prior signal with MatchedMarketDate");
+
+                                // S20.2 [Muse CJ-3] 동일 (종목, 기준일) 상반 판정·점수 정정 시 공존 차단 & 인플레이스 갱신 + 충돌 미리보기
+                                var cj3Save1 = PickleReviewService.SavePickleReviews(cj2Parsed, tempPklS20);
+                                string cj3UpdateCsv =
+                                    "# 출처: 피클 보조 검토의견\n" +
+                                    "종목코드,종목명,판정,점수,기준일,근거\n" +
+                                    "100003,최근종목,탈락,40,2026-12-28,재검토 결과 탈락 정정\n";
+                                var cj3Parsed = PickleReviewService.ParsePickleCsv(cj3UpdateCsv, tempRecS20, tempPklS20);
+                                var cj3Save2 = PickleReviewService.SavePickleReviews(cj3Parsed, tempPklS20);
+                                var savedLinesS20 = File.ReadAllLines(tempPklS20, System.Text.Encoding.UTF8);
+                                int count100003 = savedLinesS20.Count(l => l.Contains("\"100003\""));
+                                bool updatedToReject = savedLinesS20.Any(l => l.Contains("\"100003\"") && l.Contains("\"탈락\""));
+                                AssertTrue(
+                                    cj3Save1.SavedCount == 3 &&
+                                    cj3Parsed.Rows[0].ConflictWithExistingVerdict == "통과" &&
+                                    cj3Save2.SavedCount == 1 &&
+                                    count100003 == 1 && updatedToReject,
+                                    "S20.2 Muse CJ-3: Same-day verdict/score revision flags conflict in preview and updates in-place without coexisting contradictions");
+
+                                // S20.3 [Muse CJ-4] '미통과' 부분 문자열 오인 차단
+                                AssertTrue(
+                                    PickleReviewService.NormalizePickleVerdict("미통과") == "" &&
+                                    PickleReviewService.NormalizePickleVerdict("불통과") == "" &&
+                                    PickleReviewService.NormalizePickleVerdict("통과") == "통과" &&
+                                    PickleReviewService.NormalizePickleVerdict("통과(우수)") == "통과" &&
+                                    PickleReviewService.NormalizePickleVerdict("보류") == "보류" &&
+                                    PickleReviewService.NormalizePickleVerdict("탈락") == "탈락",
+                                    "S20.3 Muse CJ-4: Rejects '미통과'/'불통과' instead of misclassifying as '통과'");
+
+                                // S20.4 [Muse CG-9 & CG-11 잔여] 2027-12-31 US 대체휴장 + 병합 추가 시 IsBrokerOrderSet 반영
+                                var cg11Exist = new StockHoldingItem { StockCode = "005930", Quantity = 10, BuyPrice = 70000m, IsBrokerOrderSet = false };
+                                var cg11Add = new StockHoldingItem { StockCode = "005930", Quantity = 5, BuyPrice = 73000m, IsBrokerOrderSet = true };
+                                StockAdvisorControl.MergeStockItemOnAdd(cg11Exist, cg11Add, MarketRegion.KR);
+                                AssertTrue(
+                                    StockVerdictHelper.IsUsMarketHoliday(new DateTime(2027, 12, 31)) &&
+                                    cg11Exist.IsBrokerOrderSet,
+                                    "S20.4 Muse CG-9/11: Recognizes 2027-12-31 US observed holiday and merges IsBrokerOrderSet on add");
+                            }
+                            finally
+                            {
+                                if (File.Exists(tempRecS20)) File.Delete(tempRecS20);
+                                if (File.Exists(tempPklS20)) File.Delete(tempPklS20);
+                            }
                         }
                         finally
                         {

@@ -33,7 +33,9 @@ namespace GateHelper.StockAdvisor.Services
         public string MatchedSignalId { get; set; } = string.Empty;
         public string MatchedRecTs { get; set; } = string.Empty;
         public string MatchedMarket { get; set; } = string.Empty;
+        public string MatchedMarketDate { get; set; } = string.Empty;
         public string MatchedName { get; set; } = string.Empty;
+        public string ConflictWithExistingVerdict { get; set; } = string.Empty;
     }
 
     public class PickleParseResult
@@ -152,16 +154,19 @@ namespace GateHelper.StockAdvisor.Services
             return sb.ToString();
         }
 
+        public const int MaxMatchLookbackDays = 3;
+
         /// <summary>
         /// 기능 2: 피클 검토의견 CSV를 파싱해 출처 확인·형식 검증·종목코드 기준 성적표 매칭 미리보기를 생성합니다.
         /// 형식 오류 행은 미리보기에서 사유와 함께 표시하고, 유효 행(매칭+미매칭) 저장을 막지 않습니다.
         /// </summary>
-        public static PickleParseResult ParsePickleCsv(string rawCsv, string recommendationsPathOverride = null)
+        public static PickleParseResult ParsePickleCsv(string rawCsv, string recommendationsPathOverride = null, string pickleReviewsPathOverride = null)
         {
             var result = new PickleParseResult();
             if (string.IsNullOrWhiteSpace(rawCsv)) return result;
 
             var recIndex = LoadRecommendationLookup(recommendationsPathOverride ?? RecommendationLogService.ResolveLogFilePath());
+            var existingByTickerDate = LoadExistingVerdictMap(string.IsNullOrWhiteSpace(pickleReviewsPathOverride) ? ResolvePickleReviewsPath() : pickleReviewsPathOverride);
             string[] lines = rawCsv.Split(new[] { "\r\n", "\r", "\n" }, StringSplitOptions.None);
 
             for (int i = 0; i < lines.Length; i++)
@@ -268,20 +273,44 @@ namespace GateHelper.StockAdvisor.Services
                 }
                 row.ReviewDate = parsedDate.ToString("yyyy-MM-dd");
 
-                // 종목코드 정규화 기준 성적표 매칭
+                // [Muse CJ-2] 종목코드 정규화 + 기준일 당일 또는 직전 3달력일 이내(미래·오래된 과거 신호 차단) 추천만 매칭
                 string normTicker = NormalizeTicker(row.Ticker);
+                if (existingByTickerDate.TryGetValue(BuildTickerDateKey(row.Ticker, row.ReviewDate), out string prevVerdict) &&
+                    !string.Equals(prevVerdict, row.Verdict, StringComparison.Ordinal))
+                {
+                    row.ConflictWithExistingVerdict = prevVerdict;
+                }
+
                 if (recIndex.TryGetValue(normTicker, out var candidates) && candidates.Count > 0)
                 {
-                    // 기준일 당일 우선, 없으면 기준일 이전 가장 최근, 없으면 가장 가까운 추천과 매칭
-                    var exact = candidates.LastOrDefault(c => string.Equals(c.MarketDate, row.ReviewDate, StringComparison.Ordinal));
-                    var prior = exact ?? candidates.LastOrDefault(c => string.CompareOrdinal(c.MarketDate, row.ReviewDate) <= 0);
-                    var matched = prior ?? candidates[candidates.Count - 1];
+                    RecLookupEntry bestMatch = null;
+                    double bestDiffDays = double.MaxValue;
+                    foreach (var cand in candidates)
+                    {
+                        if (!DateTime.TryParseExact(cand.MarketDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTime candDate))
+                            continue;
+                        double diffDays = (parsedDate - candDate).TotalDays;
+                        // 0 <= diffDays <= MaxMatchLookbackDays (미래 신호 diffDays < 0 및 3일 초과 과거 신호 배제)
+                        if (diffDays >= 0.0 && diffDays <= MaxMatchLookbackDays && diffDays <= bestDiffDays)
+                        {
+                            bestDiffDays = diffDays;
+                            bestMatch = cand;
+                        }
+                    }
 
-                    row.Status = PickleRowStatus.Matched;
-                    row.MatchedSignalId = matched.SignalId;
-                    row.MatchedRecTs = matched.Ts;
-                    row.MatchedMarket = matched.Market;
-                    row.MatchedName = matched.Name;
+                    if (bestMatch != null)
+                    {
+                        row.Status = PickleRowStatus.Matched;
+                        row.MatchedSignalId = bestMatch.SignalId;
+                        row.MatchedRecTs = bestMatch.Ts;
+                        row.MatchedMarket = bestMatch.Market;
+                        row.MatchedMarketDate = bestMatch.MarketDate;
+                        row.MatchedName = bestMatch.Name;
+                    }
+                    else
+                    {
+                        row.Status = PickleRowStatus.Unmatched;
+                    }
                 }
                 else
                 {
@@ -317,9 +346,36 @@ namespace GateHelper.StockAdvisor.Services
 
             lock (_fileLock)
             {
-                var existingKeys = LoadExistingReviewKeys(path);
-                var linesToAppend = new List<string>();
+                // [Muse CJ-3] 동일 (종목, 기준일) 키로 최신 내용 갱신(상반 판정 공존 차단 + 점수/근거 정정 허용)
+                var orderedKeys = new List<string>();
+                var recordByKey = new Dictionary<string, (string JsonLine, string Fingerprint)>(StringComparer.OrdinalIgnoreCase);
+
+                if (File.Exists(path))
+                {
+                    foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
+                    {
+                        if (string.IsNullOrWhiteSpace(line)) continue;
+                        try
+                        {
+                            var jo = JObject.Parse(line);
+                            string tk = jo["ticker"]?.ToString();
+                            string dt = jo["review_date"]?.ToString();
+                            string vd = jo["pickle_verdict"]?.ToString();
+                            string sc = jo["pickle_score"]?.ToString() ?? string.Empty;
+                            string rs = jo["reason"]?.ToString() ?? string.Empty;
+                            string k = BuildTickerDateKey(tk, dt);
+                            if (!string.IsNullOrEmpty(k))
+                            {
+                                if (!recordByKey.ContainsKey(k)) orderedKeys.Add(k);
+                                recordByKey[k] = (line, $"{vd}|{sc}|{rs}");
+                            }
+                        }
+                        catch { }
+                    }
+                }
+
                 string savedAt = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz");
+                bool changed = false;
 
                 foreach (var row in parseResult.Rows)
                 {
@@ -329,8 +385,12 @@ namespace GateHelper.StockAdvisor.Services
                         continue;
                     }
 
-                    string dedupKey = BuildReviewDedupKey(row.Ticker, row.ReviewDate, row.Verdict);
-                    if (existingKeys.Contains(dedupKey))
+                    string key = BuildTickerDateKey(row.Ticker, row.ReviewDate);
+                    string scoreStr = row.Score.HasValue ? row.Score.Value.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                    string fingerprint = $"{row.Verdict}|{scoreStr}|{row.Reason ?? string.Empty}";
+
+                    if (recordByKey.TryGetValue(key, out var existingRec) &&
+                        string.Equals(existingRec.Fingerprint, fingerprint, StringComparison.Ordinal))
                     {
                         dupSkipped++;
                         continue;
@@ -351,22 +411,26 @@ namespace GateHelper.StockAdvisor.Services
                         matched = row.Status == PickleRowStatus.Matched,
                         matched_signal_id = row.MatchedSignalId,
                         matched_rec_ts = row.MatchedRecTs,
-                        matched_market = row.MatchedMarket
+                        matched_market = row.MatchedMarket,
+                        matched_market_date = row.MatchedMarketDate
                     };
 
-                    linesToAppend.Add(JsonConvert.SerializeObject(obj, Formatting.None));
-                    existingKeys.Add(dedupKey);
+                    string newJson = JsonConvert.SerializeObject(obj, Formatting.None);
+                    if (!recordByKey.ContainsKey(key)) orderedKeys.Add(key);
+                    recordByKey[key] = (newJson, fingerprint);
+                    changed = true;
                     saved++;
                 }
 
-                if (linesToAppend.Count > 0)
+                if (changed)
                 {
                     string dir = Path.GetDirectoryName(path);
                     if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
                     {
                         Directory.CreateDirectory(dir);
                     }
-                    File.AppendAllLines(path, linesToAppend, Encoding.UTF8);
+                    var finalLines = orderedKeys.Select(k => recordByKey[k].JsonLine).ToList();
+                    File.WriteAllLines(path, finalLines, Encoding.UTF8);
                 }
             }
 
@@ -509,13 +573,16 @@ namespace GateHelper.StockAdvisor.Services
                 .ToList();
         }
 
+        /// <summary>
+        /// [Muse CJ-4] 부분 문자열 오인('미통과' -> '통과')을 차단하기 위해 정확 일치 및 허용 접미사만 정규화합니다.
+        /// </summary>
         public static string NormalizePickleVerdict(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
             string s = raw.Trim();
-            if (s.Contains("통과") || s.Equals("PASS", StringComparison.OrdinalIgnoreCase)) return "통과";
-            if (s.Contains("보류") || s.Equals("HOLD", StringComparison.OrdinalIgnoreCase)) return "보류";
-            if (s.Contains("탈락") || s.Equals("FAIL", StringComparison.OrdinalIgnoreCase) || s.Equals("REJECT", StringComparison.OrdinalIgnoreCase)) return "탈락";
+            if (s.Equals("통과", StringComparison.Ordinal) || s.Equals("PASS", StringComparison.OrdinalIgnoreCase) || s.StartsWith("통과(", StringComparison.Ordinal)) return "통과";
+            if (s.Equals("보류", StringComparison.Ordinal) || s.Equals("HOLD", StringComparison.OrdinalIgnoreCase) || s.StartsWith("보류(", StringComparison.Ordinal)) return "보류";
+            if (s.Equals("탈락", StringComparison.Ordinal) || s.Equals("FAIL", StringComparison.OrdinalIgnoreCase) || s.Equals("REJECT", StringComparison.OrdinalIgnoreCase) || s.StartsWith("탈락(", StringComparison.Ordinal)) return "탈락";
             return string.Empty;
         }
 
@@ -526,15 +593,15 @@ namespace GateHelper.StockAdvisor.Services
             return string.IsNullOrEmpty(noZero) ? s : noZero;
         }
 
-        private static string BuildReviewDedupKey(string ticker, string reviewDate, string verdict)
+        private static string BuildTickerDateKey(string ticker, string reviewDate)
         {
-            return $"{NormalizeTicker(ticker)}|{(reviewDate ?? string.Empty).Trim()}|{(verdict ?? string.Empty).Trim()}";
+            return $"{NormalizeTicker(ticker)}|{(reviewDate ?? string.Empty).Trim()}";
         }
 
-        private static HashSet<string> LoadExistingReviewKeys(string path)
+        private static Dictionary<string, string> LoadExistingVerdictMap(string path)
         {
-            var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (!File.Exists(path)) return keys;
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return map;
             foreach (string line in File.ReadAllLines(path, Encoding.UTF8))
             {
                 if (string.IsNullOrWhiteSpace(line)) continue;
@@ -546,12 +613,12 @@ namespace GateHelper.StockAdvisor.Services
                     string vd = jo["pickle_verdict"]?.ToString();
                     if (!string.IsNullOrEmpty(tk) && !string.IsNullOrEmpty(dt) && !string.IsNullOrEmpty(vd))
                     {
-                        keys.Add(BuildReviewDedupKey(tk, dt, vd));
+                        map[BuildTickerDateKey(tk, dt)] = vd;
                     }
                 }
                 catch { }
             }
-            return keys;
+            return map;
         }
 
         private class RecLookupEntry

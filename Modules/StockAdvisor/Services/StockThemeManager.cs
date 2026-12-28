@@ -228,6 +228,10 @@ namespace GateHelper.StockAdvisor.Services
             {
                 _cbtHookDelegate = CbtHookCallback;
                 _cbtHookHandle = SetWindowsHookEx(WH_CBT, _cbtHookDelegate, IntPtr.Zero, GetCurrentThreadId());
+                if (_cbtHookHandle == IntPtr.Zero)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[StockThemeManager] SetWindowsHookEx(WH_CBT) failed: Win32={Marshal.GetLastWin32Error()}");
+                }
             }
             catch { }
         }

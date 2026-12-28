@@ -261,7 +261,7 @@ namespace GateHelper.StockAdvisor
 
             var lblPickleGuide = new Label
             {
-                Text = "ℹ️ 피클 의견(통과/보류/탈락)별 5·20거래일 분리 성과 비교입니다. (기록·검증 전용 · 매수 게이트 미적용 · 표본 n≥30 기준 확인)",
+                Text = "ℹ️ 피클 의견(통과/보류/탈락)별 5·20거래일 분리 성과 비교입니다. (전체 기간 기준 · 시장 필터 적용 · 매수 게이트 미적용 · 표본 n≥30 확인)",
                 ForeColor = Color.FromArgb(175, 205, 230),
                 Font = RegularFont,
                 Dock = DockStyle.Top,

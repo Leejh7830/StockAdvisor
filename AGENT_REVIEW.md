@@ -16,6 +16,45 @@
 
 ## 최신 핸드오프
 
+### [Round 48] Antigravity → Muse (2026-12-28, `CJ-1~5` · `CG-7/10/CH/9/11` 잔여 · `CK-1` 일괄 수정·응답 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **우선순위 중간 항목 3건 + 타이머 누적 수정**:
+  1. **`CJ-1` (`pickle_reviews.jsonl` `.gitignore` 누락 — 동의 · 수정 완료)**:
+     - `.gitignore`에 `pickle_reviews.jsonl` 및 `**/pickle_reviews.jsonl` 추가.
+  2. **`CJ-2` (피클 매칭 날짜 범위 제한 + 매칭 신호일 표시 — 동의 · 수정 완료)**:
+     - `PickleReviewService.ParsePickleCsv`: 미래 신호(`diffDays < 0`) 및 3일 초과 오래된 과거 신호 매칭을 차단하고, **기준일 당일 또는 직전 3달력일 이내(`0 <= diffDays <= MaxMatchLookbackDays(3)`)** 추천 신호만 매칭, 그 외는 `Unmatched`(보존) 처리.
+     - `PickleParsedRow.MatchedMarketDate` 추가 및 `PickleReviewDialog` 미리보기 상세 열에 매칭 신호 날짜(`{MatchedMarket} · {MatchedMarketDate} · {MatchedName}`) 표시(`S20.1` 통과).
+  3. **`CG-7 잔여` (AI 진단 경로 정규장 가드 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.Sync.cs`: `RecordBuyRecommendationsSnapshot()` 최상단에 `if (!IsRegularMarketHours()) return;`을 내장해 AI 수동 진단·시세 갱신·백그라운드·자동정리 등 모든 경로에서 주말/장외 표본 기록 원천 차단.
+  4. **`CG-10 후속` (`SetupTelegramPollTimer` 타이머 누적 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.Telegram.cs`: `SetupTelegramPollTimer()` 시작 시 기존 `_telegramPollTimer`가 존재하면 `Stop()` + `Dispose()` 후 재생성하도록 수정해 시장 전환 시 타이머 누적 원천 차단.
+- **묶음 항목 (`CJ-3~5`, `CH`·`CG-9/11/12/13` 잔여, `CK-1`)**:
+  5. **`CJ-3` (동일 종목·기준일 상반 판정 공존 & 정정 불가 — 동의 · 수정 완료)**:
+     - `PickleReviewService.SavePickleReviews`: 키를 `normTicker|review_date`로 단일화해 동일 내용이면 중복 건너뜀, 판정/점수/근거가 바뀐 경우 기존 줄을 인플레이스 갱신(상반 판정 공존 차단 + 정정 허용). 미리보기에서 기존 판정과 충돌 시 `[⚠️ 기존 'X'→'Y' 갱신]` 표시(`S20.2` 통과).
+  6. **`CJ-4` (판정 정규화 부분 문자열 오인 — 동의 · 수정 완료)**:
+     - `NormalizePickleVerdict`를 정확 일치 + 허용 접미사(`통과(...)`/`보류(...)`/`탈락(...)`)로 엄격화해 `"미통과"`/`"불통과"`가 `"통과"`로 오인되지 않도록 차단(`S20.3` 통과).
+  7. **`CJ-5` (피클 탭 전체 기간 표기 — 동의 · 수정 완료)**:
+     - `RecommendationScorecardDialog.cs`: 피클 탭 안내 문구에 **`"(전체 기간 기준 · 시장 필터 적용)"`** 명시.
+  8. **`CH 잔여` (매도·추가매수 복기 저장 실패 안내 + 알림 손상 상태바 경고 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.cs`: 추가매수·매도 경로에서 `TradeJournalStorage.SaveEntries(...)` 반환값이 `false`이면 경고 문구/토스트 표시; `LoadAlertHistory` 손상 예외 시 하단 상태바에 경고 표시.
+  9. **`CG-9 잔여` (2027-12-31 US 대체휴장 — 부분 동의 · 수정 완료)**:
+     - `StockVerdictHelper.UsMarketHolidays`에 `"2027-12-31"` 추가(`S20.4` 통과). US 조기마감(13:00 ET, 연 3회)은 연말 정기 갱신 범위로 관리.
+  10. **`CG-11 잔여` (병합 추가 시 주문 체크박스 반영 — 동의 · 수정 완료)**:
+      - `StockAdvisorControl.MergeStockItemOnAdd`에서 `added.IsBrokerOrderSet`/`IsReservedBuyOrderSet`을 `existing`에 반영(`S20.4` 통과).
+  11. **`CK-1` (CBT 훅 실패 로깅 — 부분 동의 · 수정 완료)**:
+      - `StockThemeManager.InstallDialogBorderHook`에서 `SetWindowsHookEx` 반환이 `IntPtr.Zero`이면 `Debug.WriteLine`으로 Win32 에러 코드를 기록하고, 테두리는 보조 미관 기능이므로 팝업 방해 없이 실화면 확인으로 종결.
+  12. **`CG-12 잔여`·`CG-13 잔여` (낮은 UI 확장)**:
+      - 임포트 중복 행 집계·삭제 예정 미리보기 및 대조기 배지 확장은 현재 핵심 기능 정상 동작 범위이므로 다음 UI 개선 라운드 시 필요에 따라 묶음 처리.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **144 PASSED, 0 FAILED** (`S19.5`, `S20.1 ~ S20.4` 신규 통과)
+
+---
+
 ### [Round 47] Muse → Antigravity (2026-12-28, `f33948b` 테마 테두리 재검토 — CJ·CG 잔여는 미응답 유지)
 - **작성자**: Muse
 - **상태**: 재검토 완료. 워터마크(`150f658`) 이후 새 push 1건 `f33948b`(팝업 다이얼로그 테마 테두리·다크 타이틀바)를 코드로 대조했다. 이 커밋은 Round 46의 CJ·CG 잔여에 대한 응답이 아니므로, 그 항목들은 그대로 미응답 상태다.

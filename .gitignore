@@ -52,6 +52,8 @@ rejected_signals.jsonl
 **/rejected_signals.jsonl
 rejected_outcomes.jsonl
 **/rejected_outcomes.jsonl
+pickle_reviews.jsonl
+**/pickle_reviews.jsonl
 kb_sec_config*.dat
 **/kb_sec_config*.dat
 

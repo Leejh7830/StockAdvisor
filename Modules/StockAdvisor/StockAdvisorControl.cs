@@ -964,10 +964,17 @@ namespace GateHelper.StockAdvisor
             {
                 existing.IsReservedBuyOrderSet = false;
                 existing.ReservedBuyOrderMarketDate = string.Empty;
+                // [Muse CG-11 잔여] 폼에서 자동청산 주문 체크를 켰다면 기존 종목에도 반영
+                if (added.IsBrokerOrderSet) existing.IsBrokerOrderSet = true;
                 if (wasWatchlist && string.IsNullOrWhiteSpace(existing.EntryStrategy))
                 {
                     existing.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(existing);
                 }
+            }
+            else if (added.IsReservedBuyOrderSet)
+            {
+                existing.IsReservedBuyOrderSet = true;
+                existing.ReservedBuyOrderMarketDate = added.ReservedBuyOrderMarketDate;
             }
         }
 
@@ -1002,10 +1009,15 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
-                // [Muse CH] 손상된 알림 기록 파일 로드 실패 시 덮어쓰기 차단
+                // [Muse CH] 손상된 알림 기록 파일 로드 실패 시 덮어쓰기 차단 + 상태바 경고
                 if (File.Exists(CurrentAlertHistoryFilePath))
                 {
                     _isAlertHistoryLoadFailed = true;
+                    if (_lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
+                    {
+                        _lblLastUpdated.Text = "⚠️ 알림 기록 파일 손상 감지 — 원본 보호를 위해 알림 저장이 일시 중단되었습니다.";
+                        _lblLastUpdated.ForeColor = Color.FromArgb(255, 165, 95);
+                    }
                 }
                 LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.LoadAlertHistory");
             }
@@ -1135,11 +1147,12 @@ namespace GateHelper.StockAdvisor
 
                 if (!applied.Applied) return;
 
+                bool journalSaved = true;
                 if (applied.JournalEntry != null)
                 {
                     var entries = TradeJournalStorage.LoadEntries(_activeMarket);
                     entries.Insert(0, applied.JournalEntry);
-                    TradeJournalStorage.SaveEntries(entries, _activeMarket);
+                    journalSaved = TradeJournalStorage.SaveEntries(entries, _activeMarket);
                 }
 
                 SavePortfolio();
@@ -1153,7 +1166,9 @@ namespace GateHelper.StockAdvisor
                         ? $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.ActualCashDeducted, _activeMarket)} 차감 (부족분 {MarketFormatHelper.FormatPrice(applied.CashShortfall, _activeMarket)} → 잔고 0 보정, 예수금 확인 필요)"
                         : $"\n• 예수금 -{MarketFormatHelper.FormatPrice(applied.ActualCashDeducted, _activeMarket)} 차감 (현재 {MarketFormatHelper.FormatPrice(_portfolio.DepositCash, _activeMarket)})";
                 }
-                string journalNote = applied.JournalEntry != null ? "\n• 매매복기에 추가매수 이력이 기록되었습니다." : "";
+                string journalNote = applied.JournalEntry != null
+                    ? (journalSaved ? "\n• 매매복기에 추가매수 이력이 기록되었습니다." : "\n• ⚠️ 매매복기 파일 손상으로 이력 저장이 차단되었습니다.")
+                    : "";
                 ToastNotification.Show(
                     $"[{item.StockName}] +{dlg.AddedQuantity:N0}주 ({MarketFormatHelper.FormatPrice(dlg.AddedPrice, _activeMarket)}) 반영 완료\n합산 {applied.NewQuantity:N0}주 · 새 평단 {MarketFormatHelper.FormatPrice(applied.NewAvgPrice, _activeMarket)} (예약매수 체크 해제){cashNote}{journalNote}",
                     "➕ 추가매수 반영 완료",
@@ -1187,6 +1202,7 @@ namespace GateHelper.StockAdvisor
                 bool isFullSell = sellQty >= item.Quantity;
 
                 // 1. 매매복기 등록 옵션이 체크되어 있으면 독립 매매복기 JSON에 자동 기록
+                bool sellJournalSaveFailed = false;
                 if (dlg.RegisterToTradeJournal)
                 {
                     var entries = TradeJournalStorage.LoadEntries();
@@ -1202,7 +1218,11 @@ namespace GateHelper.StockAdvisor
                         Quantity = sellQty,
                         Memo = dlg.Memo
                     });
-                    TradeJournalStorage.SaveEntries(entries);
+                    sellJournalSaveFailed = !TradeJournalStorage.SaveEntries(entries);
+                }
+                if (sellJournalSaveFailed)
+                {
+                    ToastNotification.Show("매매복기 파일 손상 보호로 이번 매도 복기 저장이 차단되었습니다. (_meta/stock_trade_journal*.json 확인 필요)", "매매복기 저장 차단", ToastIcon.Warning);
                 }
 
                 // 2. 판매 대금 예수금 자동 합산 (체크 시)
