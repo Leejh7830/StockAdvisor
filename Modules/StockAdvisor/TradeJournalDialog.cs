@@ -258,9 +258,18 @@ namespace GateHelper.StockAdvisor
                     decimal wr = cnt > 0 ? Math.Round((decimal)w / cnt * 100m, 0) : 0m;
                     return $"{g.Key}({w}승/{cnt}건, {wr:F0}%)";
                 });
-            _lblStatsStrategy.Text = totalCount > 0
-                ? "• 전략별 승률: " + string.Join("  |  ", stratGroups)
-                : "• 아직 기록된 매매 복기 내역이 없습니다. 우측 [+ 새 복기 기록 추가] 버튼으로 첫 매매를 기록해보세요!";
+            if (TradeJournalStorage.LastLoadCorrupted)
+            {
+                _lblStatsStrategy.Text = "⚠️ 매매복기 파일 손상 감지 — 원본 보호를 위해 저장이 일시 차단되었습니다. (_meta/stock_trade_journal*.json 확인 필요)";
+                _lblStatsStrategy.ForeColor = Color.FromArgb(255, 110, 110);
+            }
+            else
+            {
+                _lblStatsStrategy.Text = totalCount > 0
+                    ? "• 전략별 승률: " + string.Join("  |  ", stratGroups)
+                    : "• 아직 기록된 매매 복기 내역이 없습니다. 우측 [+ 새 복기 기록 추가] 버튼으로 첫 매매를 기록해보세요!";
+                _lblStatsStrategy.ForeColor = Color.FromArgb(160, 185, 215);
+            }
 
             _lvJournal.BeginUpdate();
             _lvJournal.Items.Clear();
@@ -308,7 +317,11 @@ namespace GateHelper.StockAdvisor
                 if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ResultEntry != null)
                 {
                     _entries.Add(dlg.ResultEntry);
-                    TradeJournalStorage.SaveEntries(_entries);
+                    if (!TradeJournalStorage.SaveEntries(_entries))
+                    {
+                        _entries.Remove(dlg.ResultEntry);
+                        MessageBox.Show(this, "손상된 기존 매매복기 파일 보호를 위해 저장이 차단되었습니다.\n_meta/stock_trade_journal*.json 파일을 확인·복구한 뒤 다시 시도하세요.", "저장 차단", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                     RefreshJournalView();
                 }
             }
@@ -326,7 +339,11 @@ namespace GateHelper.StockAdvisor
                 {
                     int idx = _entries.IndexOf(entry);
                     if (idx >= 0) _entries[idx] = dlg.ResultEntry;
-                    TradeJournalStorage.SaveEntries(_entries);
+                    if (!TradeJournalStorage.SaveEntries(_entries))
+                    {
+                        if (idx >= 0) _entries[idx] = entry;
+                        MessageBox.Show(this, "손상된 기존 매매복기 파일 보호를 위해 수정 저장이 차단되었습니다.\n_meta/stock_trade_journal*.json 파일을 확인·복구한 뒤 다시 시도하세요.", "저장 차단", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    }
                     RefreshJournalView();
                 }
             }
@@ -342,8 +359,13 @@ namespace GateHelper.StockAdvisor
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (dr != DialogResult.Yes) return;
 
+            int removedIdx = _entries.IndexOf(entry);
             _entries.Remove(entry);
-            TradeJournalStorage.SaveEntries(_entries);
+            if (!TradeJournalStorage.SaveEntries(_entries))
+            {
+                if (removedIdx >= 0) _entries.Insert(removedIdx, entry);
+                MessageBox.Show(this, "손상된 기존 매매복기 파일 보호를 위해 삭제 저장이 차단되었습니다.\n_meta/stock_trade_journal*.json 파일을 확인·복구한 뒤 다시 시도하세요.", "저장 차단", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
             RefreshJournalView();
         }
 

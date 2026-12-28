@@ -125,6 +125,7 @@ namespace GateHelper.StockAdvisor
         private bool _isAiDiagnosing = false;
         private bool _isRefreshingPrice = false;
         private bool _isPortfolioLoadFailed = false; // [Muse CG-2] 손상/복호화 실패 시 덮어쓰기 차단 가드
+        private bool _isAlertHistoryLoadFailed = false; // [Muse CH] 알림 기록 손상 시 덮어쓰기 차단 가드
         private int _marketSwitchGeneration = 0;     // [Muse CG-4] 시장 전환 교차 오염 차단 세대 토큰
         private readonly HashSet<string> _alertedRadarCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 주도주 레이더 중복 토스트 알림 방지 캐시
 
@@ -325,6 +326,8 @@ namespace GateHelper.StockAdvisor
             LoadPortfolio();
             LoadAlertHistory();
             SetupKbSyncTimer();
+            SetupAutoSyncTimers();
+            SetupTelegramPollTimer();
             UpdateMarketToggleStyles();
             UpdateUi();
             UpdateAlertHistoryButtonText();
@@ -781,23 +784,7 @@ namespace GateHelper.StockAdvisor
                     var existing = _portfolio.Items.Find(x => x.StockCode.TrimStart('0') == dlg.Item.StockCode.TrimStart('0'));
                     if (existing != null)
                     {
-                        bool wasWatchlist = existing.Quantity <= 0;
-                        if (existing.Quantity > 0 && existing.BuyPrice > 0m && dlg.Item.Quantity > 0 && dlg.Item.BuyPrice > 0m)
-                        {
-                            decimal totalCost = (existing.Quantity * existing.BuyPrice) + (dlg.Item.Quantity * dlg.Item.BuyPrice);
-                            existing.Quantity += dlg.Item.Quantity;
-                            existing.BuyPrice = Math.Round(totalCost / existing.Quantity, 0);
-                        }
-                        else
-                        {
-                            existing.Quantity += dlg.Item.Quantity;
-                            if (dlg.Item.BuyPrice > 0m) existing.BuyPrice = dlg.Item.BuyPrice;
-                        }
-                        existing.Memo = dlg.Item.Memo;
-                        if (wasWatchlist && existing.Quantity > 0 && string.IsNullOrWhiteSpace(existing.EntryStrategy))
-                        {
-                            existing.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(existing);
-                        }
+                        MergeStockItemOnAdd(existing, dlg.Item, _activeMarket);
                     }
                     else
                     {
@@ -954,8 +941,39 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        /// <summary>
+        /// [Muse CG-11] 기존 종목 병합 추가 시 US 평단 소수점 2자리 보존 및 예약매수 플래그 정리
+        /// </summary>
+        public static void MergeStockItemOnAdd(StockHoldingItem existing, StockHoldingItem added, MarketRegion market)
+        {
+            if (existing == null || added == null) return;
+            bool wasWatchlist = existing.Quantity <= 0;
+            if (existing.Quantity > 0 && existing.BuyPrice > 0m && added.Quantity > 0 && added.BuyPrice > 0m)
+            {
+                decimal totalCost = (existing.Quantity * existing.BuyPrice) + (added.Quantity * added.BuyPrice);
+                existing.Quantity += added.Quantity;
+                existing.BuyPrice = Math.Round(totalCost / existing.Quantity, market == MarketRegion.US ? 2 : 0);
+            }
+            else
+            {
+                existing.Quantity += added.Quantity;
+                if (added.BuyPrice > 0m) existing.BuyPrice = added.BuyPrice;
+            }
+            if (!string.IsNullOrWhiteSpace(added.Memo)) existing.Memo = added.Memo;
+            if (existing.Quantity > 0)
+            {
+                existing.IsReservedBuyOrderSet = false;
+                existing.ReservedBuyOrderMarketDate = string.Empty;
+                if (wasWatchlist && string.IsNullOrWhiteSpace(existing.EntryStrategy))
+                {
+                    existing.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(existing);
+                }
+            }
+        }
+
         private void LoadAlertHistory()
         {
+            _isAlertHistoryLoadFailed = false;
             try
             {
                 _alertHistory.Clear();
@@ -966,7 +984,11 @@ namespace GateHelper.StockAdvisor
                     if (!string.IsNullOrWhiteSpace(json))
                     {
                         var list = JsonConvert.DeserializeObject<List<StockAlertLogItem>>(json);
-                        if (list != null && list.Count > 0)
+                        if (list == null)
+                        {
+                            throw new JsonException("알림 기록 JSON 역직렬화 결과가 null입니다.");
+                        }
+                        if (list.Count > 0)
                         {
                             lock (_alertHistory)
                             {
@@ -980,12 +1002,18 @@ namespace GateHelper.StockAdvisor
             }
             catch (Exception ex)
             {
+                // [Muse CH] 손상된 알림 기록 파일 로드 실패 시 덮어쓰기 차단
+                if (File.Exists(CurrentAlertHistoryFilePath))
+                {
+                    _isAlertHistoryLoadFailed = true;
+                }
                 LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.LoadAlertHistory");
             }
         }
 
         private void SaveAlertHistory()
         {
+            if (_isAlertHistoryLoadFailed) return;
             try
             {
                 List<StockAlertLogItem> snapshot;
@@ -1184,8 +1212,10 @@ namespace GateHelper.StockAdvisor
                     _portfolio.DepositCash += sellProceeds;
                 }
 
-                // 3. [Muse CB/CC-1] 손절선 준수 청산 시 재진입 대기 기록 저장 (갭 하락 체결 시 원래 손절선과 체결가 중 높은 쪽 기준)
-                if (string.Equals(dlg.ExitReason, "손절선 준수", StringComparison.OrdinalIgnoreCase))
+                // 3. [Muse CB/CC-1/CG-16] 손절선 준수 청산 또는 전량 매도 체결가가 손절선 +1% 이내인 경우 재진입 대기 기록 자동 저장
+                bool isExplicitStopReason = string.Equals(dlg.ExitReason, "손절선 준수", StringComparison.OrdinalIgnoreCase);
+                bool isPriceTriggeredFullStop = isFullSell && WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(item, sellPrice, _activeMarket);
+                if (isExplicitStopReason || isPriceTriggeredFullStop)
                 {
                     RecordStopLossCooldown(item, sellPrice);
                 }
@@ -1881,13 +1911,14 @@ namespace GateHelper.StockAdvisor
         {
             if (_portfolio?.Items == null || _portfolio.Items.Count == 0) return;
 
+            // [Muse CG-8] 수동 일괄 제외에서도 자동정리와 동일하게 예약매수(IsReservedBuyOrderSet) 관심종목 보호
             var targets = _portfolio.Items
-                .Where(x => x.IsWatchlist && StockVerdictHelper.Evaluate(x).Type == ActionVerdictType.AvoidOrReduce)
+                .Where(x => x.IsWatchlist && !x.IsReservedBuyOrderSet && StockVerdictHelper.Evaluate(x).Type == ActionVerdictType.AvoidOrReduce)
                 .ToList();
 
             if (targets.Count == 0)
             {
-                ToastNotification.Show("제외할 매수금지 관심종목이 없습니다. (보유 종목은 안전하게 보호됩니다)", "매수금지 일괄 제외", ToastIcon.Info);
+                ToastNotification.Show("제외할 매수금지 관심종목이 없습니다. (보유·예약매수 종목은 안전하게 보호됩니다)", "매수금지 일괄 제외", ToastIcon.Info);
                 return;
             }
 

@@ -79,7 +79,30 @@ namespace GateHelper.StockAdvisor
             public bool IsExitQtyShortage => HasHtsHoldingQty && HtsHoldingQty > 0 &&
                                              (HtsStopLossPrice > 0m || HtsTargetPrice > 0m) &&
                                              EffectiveHtsExitQty < HtsHoldingQty;
-            public bool HasAnyQtyWarning => IsProgramQtyMismatch || IsExitQtyShortage;
+            // [Muse CG-13] 청산 수량 초과 / 유효기간 만료 / 프로그램 자동청산 체크 미반영 / 평단 불일치 감지
+            public bool IsExitQtyOverAllocated => HasHtsHoldingQty && HtsHoldingQty > 0 &&
+                                                  (HtsStopLossPrice > 0m || HtsTargetPrice > 0m) &&
+                                                  EffectiveHtsExitQty > HtsHoldingQty;
+            public bool IsBrokerOrderUncheckedInProgram => IsHeldInPortfolio && !IsMissingFromHts &&
+                                                           MatchedHoldingItem != null && !MatchedHoldingItem.IsBrokerOrderSet &&
+                                                           (HtsStopLossPrice > 0m || HtsTargetPrice > 0m);
+            public bool IsBuyPriceMismatch => IsHeldInPortfolio && !IsMissingFromHts &&
+                                              MatchedHoldingItem != null && MatchedHoldingItem.BuyPrice > 0m && HtsBuyPrice > 0m &&
+                                              Math.Abs(MatchedHoldingItem.BuyPrice - HtsBuyPrice) / HtsBuyPrice > 0.01m;
+            public bool IsHtsValidDateExpired
+            {
+                get
+                {
+                    if (IsMissingFromHts || string.IsNullOrWhiteSpace(HtsValidDate)) return false;
+                    string norm = HtsValidDate.Trim().Replace("/", "-").Replace(".", "-");
+                    if (DateTime.TryParseExact(norm, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime expDate))
+                    {
+                        return expDate.Date < StockVerdictHelper.KstNow.Date;
+                    }
+                    return false;
+                }
+            }
+            public bool HasAnyQtyWarning => IsProgramQtyMismatch || IsExitQtyShortage || IsExitQtyOverAllocated;
 
             public string QtyCompareText
             {
@@ -98,6 +121,8 @@ namespace GateHelper.StockAdvisor
                         return $"⚠️ 수량확인({triple})";
                     if (IsExitQtyShortage)
                         return $"⚠️ 청산부족({triple})";
+                    if (IsExitQtyOverAllocated)
+                        return $"⚠️ 청산초과({triple})";
                     if (IsProgramQtyMismatch)
                         return $"⚠️ 수량확인({triple})";
                     if (!IsHeldInPortfolio)
@@ -112,7 +137,7 @@ namespace GateHelper.StockAdvisor
                 {
                     if (IsMissingFromHts) return Color.FromArgb(255, 170, 70);
                     if (!HasHtsHoldingQty) return Color.FromArgb(145, 155, 175);
-                    if (IsExitQtyShortage) return Color.FromArgb(255, 120, 95);
+                    if (IsExitQtyShortage || IsExitQtyOverAllocated) return Color.FromArgb(255, 120, 95);
                     if (IsProgramQtyMismatch) return Color.FromArgb(255, 200, 85);
                     if (!IsHeldInPortfolio) return Color.FromArgb(150, 175, 205);
                     return Color.FromArgb(120, 230, 170);
@@ -1114,7 +1139,23 @@ namespace GateHelper.StockAdvisor
                     string ratioNote = item.HtsExitQtyIsPercent ? $" [비율 {item.HtsExitQtyPercent:F0}% 내림(Floor) 환산 기준]" : string.Empty;
                     AppendGuideText($"• [⚠️ 수량 확인 필요 — 청산 설정 수량 부족]: HTS 보유수량({item.HtsHoldingQty:N0}주) 대비 청산 설정 수량({item.EffectiveHtsExitQty:N0}주{ratioNote})이 부족해 {uncovered:N0}주가 손절·익절 무방비 상태입니다.\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
                 }
+                if (item.IsExitQtyOverAllocated)
+                {
+                    AppendGuideText($"• [⚠️ 수량 확인 필요 — 청산 설정 수량 초과]: HTS 보유수량({item.HtsHoldingQty:N0}주)보다 청산 설정 수량({item.EffectiveHtsExitQty:N0}주)이 많습니다. 부분 매도 후 미정정된 주문인지 확인하세요.\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
+                }
                 AppendGuideText("\n", Color.White, FontStyle.Regular);
+            }
+            if (item.IsHtsValidDateExpired)
+            {
+                AppendGuideText($"• [⚠️ HTS 유효기간 만료]: 설정된 유효기간({item.HtsValidDate})이 이미 경과했습니다. HTS에서 자동청산 감시 기간을 연장하세요.\n\n", Color.FromArgb(255, 120, 95), FontStyle.Bold);
+            }
+            if (item.IsBrokerOrderUncheckedInProgram)
+            {
+                AppendGuideText($"• [ℹ️ 프로그램 자동청산 체크 미반영]: HTS에는 손절/익절이 설정되어 있으나 프로그램의 '자동청산(앱주문)' 체크가 꺼져 있습니다. 메인 목록에서 체크해 동기화하세요.\n\n", Color.FromArgb(145, 210, 255), FontStyle.Bold);
+            }
+            if (item.IsBuyPriceMismatch)
+            {
+                AppendGuideText($"• [⚠️ 평단 불일치]: 프로그램 평단({MarketFormatHelper.Fmt(item.MatchedHoldingItem.BuyPrice)})과 HTS 매입평균가({MarketFormatHelper.Fmt(item.HtsBuyPrice)})가 1% 이상 차이납니다. 추가매수/부분매도 평단 반영 여부를 확인하세요.\n\n", Color.FromArgb(255, 200, 85), FontStyle.Bold);
             }
             if (item.MatchedHoldingItem != null && !item.IsHeldInPortfolio && item.HasHtsHoldingQty)
             {

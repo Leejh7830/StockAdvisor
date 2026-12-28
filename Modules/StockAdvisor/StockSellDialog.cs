@@ -275,6 +275,22 @@ namespace GateHelper.StockAdvisor
                     MessageBox.Show(this, "판매 단가를 0원보다 크게 입력해주세요.", "입력 확인", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
+                // [Muse CG-15] 현재가 대비 ±50% 초과 괴리 입력 시 오타 방지 확인창
+                if (_item != null && _item.CurrentPrice > 0m)
+                {
+                    decimal ratio = _numSellPrice.Value / _item.CurrentPrice;
+                    if (ratio < 0.5m || ratio > 1.5m)
+                    {
+                        var warn = MessageBox.Show(
+                            this,
+                            $"입력한 판매 단가({MarketFormatHelper.Fmt(_numSellPrice.Value)})가 현재가({MarketFormatHelper.Fmt(_item.CurrentPrice)}) 대비 ±50% 이상 차이납니다.\n오타가 아닌지 확인 후 그대로 진행하시겠습니까?",
+                            "판매 단가 재확인",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning,
+                            MessageBoxDefaultButton.Button2);
+                        if (warn != DialogResult.Yes) return;
+                    }
+                }
                 this.DialogResult = DialogResult.OK;
                 this.Close();
             };

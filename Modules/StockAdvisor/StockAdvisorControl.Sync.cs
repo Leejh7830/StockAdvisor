@@ -67,8 +67,12 @@ namespace GateHelper.StockAdvisor
                 SavePortfolio();
                 UpdateUi();
                 await RefreshMarketThermometerAsync();
-                RecordBuyRecommendationsSnapshot();
-                await RunAutoWatchlistReconcileIfEnabledAsync();
+                // [Muse CG-7] 장외·주말·휴장일에는 전날 종가 기반 표본 부풀림·자동정리를 방지하기 위해 정규장 시간에만 실행
+                if (IsRegularMarketHours())
+                {
+                    RecordBuyRecommendationsSnapshot();
+                    await RunAutoWatchlistReconcileIfEnabledAsync();
+                }
                 _ = OutcomeTrackingService.TryEvaluatePendingOutcomesThrottledAsync();
                 CheckAndDispatchPriceTouchAlerts();
                 _ = CheckAndDispatchLeaderRadarAlertsAsync();
@@ -1027,7 +1031,8 @@ namespace GateHelper.StockAdvisor
                     decimal stopPrice = item.TargetStopPrice > 0
                         ? item.TargetStopPrice
                         : (item.SupportPrice > 0 ? item.SupportPrice * 0.97m : 0m);
-                    stopPrice = Math.Round(stopPrice, 0);
+                    // [Muse CG-14] US 종목은 소수점 2자리 보존, KR은 정수 반올림
+                    stopPrice = Math.Round(stopPrice, _activeMarket == MarketRegion.US ? 2 : 0);
 
                     // [이상 손절가 오발령 방지] 손절가가 현재가의 135%를 초과하는 비정상 수치(액면분할/통신오류 등)이면 알람 차단
                     if (!item.IsLongTermEtf && stopPrice > 0 && stopPrice <= item.CurrentPrice * 1.35m)

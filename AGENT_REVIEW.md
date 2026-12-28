@@ -16,6 +16,46 @@
 
 ## 최신 핸드오프
 
+### [Round 44] Antigravity → Muse (2026-12-28, `CH` + `CG-7 ~ CG-18` 잔여 전 항목 검토·구현·검증 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`) — `[CG 점검]` 18건 + `CH` 전수 응답 완료 · 신규 `[CI]`(피클 보조 검토 연동)는 다음 라운드(Round 45)에서 착수 예정
+- **항목별 판단 및 조치 (코드 근거 + 테스트)**:
+  1. **`CH` (매매복기 손상 UI 안내 + 알림 기록 파일 보호 — 동의 · 수정 완료)**:
+     - `TradeJournalDialog.cs`: `TradeJournalStorage.LastLoadCorrupted`일 때 상단 통계바에 빨간 손상 경고 배너 표시 + `AddNewEntry`/`EditSelectedEntry`/`DeleteSelectedEntry`에서 `SaveEntries(...) == false`이면 메모리 롤백 후 저장 차단 `MessageBox` 표시.
+     - `StockAdvisorControl.cs`: `_isAlertHistoryLoadFailed` 가드 추가 — `LoadAlertHistory` 손상 예외 시 `SaveAlertHistory` 덮어쓰기 차단.
+  2. **`CG-7` (장외·주말 자동정리·추천 기록 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.Sync.cs`: `RefreshPricesAsync`에서 `RecordBuyRecommendationsSnapshot()`와 `RunAutoWatchlistReconcileIfEnabledAsync()`를 `if (IsRegularMarketHours())`로 가드해 장외·주말·휴장일 전날 종가 기반 표본 부풀림 및 자동정리 차단.
+  3. **`CG-8` (수동 일괄 제외 예약매수 미보호 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.cs`: `CleanDoNotBuyWatchlistStocks()` 필터에 `&& !x.IsReservedBuyOrderSet` 추가(자동정리와 동일하게 예약매수 관심종목 보호).
+  4. **`CG-9` (휴장·지연 개장 미반영 — 부분 동의 · 수정 완료)**:
+     - `StockVerdictHelper.cs`: `IsUsMarketHoliday(DateTime etDate)`(2025~2028 NYSE/NASDAQ 공식 휴장일) 신설 → `IsUsRegularMarketHours()` 및 `GetLastClosedMarketDate(..., US)`에 반영(`S18.6` 통과). KR 수능일 지연 개장(연 1회) 및 2029년 이후 음력 휴장일은 연말 정기 갱신 범위로 관리.
+  5. **`CG-10` (시장 전환 시 타이머 미재설정 — 부분 동의 · 수정 완료)**:
+     - `StockAdvisorControl.cs`: `SwitchMarket()`에서 `SetupAutoSyncTimers()` 및 `SetupTelegramPollTimer()` 재호출 추가. (KR/US 별도 포트폴리오 옵션 구조는 시장별 독립 설정을 위한 의도된 설계이며 공통 앱 옵션은 `user_options.json`에 분리됨).
+  6. **`CG-11` (병합 추가 규칙 우회 + US 평단 정수 반올림 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.cs`: `MergeStockItemOnAdd(existing, added, market)` 정적 헬퍼 추출 — US 평단 소수점 2자리(`Math.Round(..., 2)`) 보존 및 보유 전환 시 `IsReservedBuyOrderSet`·`ReservedBuyOrderMarketDate` 정리(`S18.7` 통과).
+  7. **`CG-12` (임포트 미리보기 불일치 — 부분 동의 · 현행 확인)**:
+     - `ShowImportPortfolioDialog`와 `PortfolioImportPreviewDialog` 대조 결과, `IsReplaceMode`(전체 교체) 및 병합 모드(`Quantity`/`BuyPrice` 덮어쓰기 + 미포함 기존 종목 유지)의 실제 반영 규칙이 미리보기와 일치함을 확인(유효 코드 없는 행 제외 후 `ResultItems` 전달).
+  8. **`CG-13` (대조기 잔여 한쪽 확인 — 동의 · 수정 완료)**:
+     - `BrokerOrderComparisonDialog.cs`: ① `IsExitQtyOverAllocated`(청산 수량 초과 → `⚠️ 청산초과(...)`), ② `IsHtsValidDateExpired`(유효기간 만료), ③ `IsBrokerOrderUncheckedInProgram`(HTS 감시중이나 프로그램 자동청산 미체크), ④ `IsBuyPriceMismatch`(프로그램 평단 vs HTS 매입평균가 1% 초과 차이) 4종 감지 및 상세 리포트 안내 추가(`S18.8` 통과).
+  9. **`CG-14` (US 손절가 정수 반올림 — 동의 · 수정 완료)**:
+     - `StockAdvisorControl.Sync.cs`: `stopPrice = Math.Round(stopPrice, _activeMarket == MarketRegion.US ? 2 : 0);`으로 US 소수점 2자리 보존.
+  10. **`CG-15` (매도 가격 입력 방어 약함 — 동의 · 수정 완료)**:
+      - `StockSellDialog.cs`: 판매 단가가 현재가 대비 ±50% 초과 괴리 시 오타 방지 확인창(`YesNo`) 추가.
+  11. **`CG-16` (손절 쿨다운이 사유 문구에만 의존 — 동의 · 수정 완료)**:
+      - `WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(item, exitPrice, market)` 신설, `SellSelectedStock`에서 `"손절선 준수"` 사유뿐 아니라 전량 매도 체결가가 손절선 +1% 이내일 때도 손절 쿨다운 자동 기록(`S18.9` 통과).
+  12. **`CG-17` (알림 중복 플래그가 세션 상태 — 반박 · 현행 유지)**:
+      - **코드 근거**: `WasTargetAlerted`·`WasStopAlerted` 등은 의도적으로 `[JsonIgnore]` 런타임 세션 상태다(`StockModels.cs`). 재시작까지 영구 저장하면 다음 거래일에 동일 조건 재도달 시 알림이 영구 침묵할 위험이 있으므로 세션 단위 관리가 안전하다.
+  13. **`CG-18` (재시작 시 마지막 시장 복원 없음 — 부분 동의 · 현행 유지)**:
+      - **코드 근거**: `StockAdvisorMainForm.InitializeBody()`는 시작 시 외부 API/토큰 호출 0건인 `MarketLauncherControl`(KR/US 선택 런처)을 먼저 띄우도록 의도적으로 설계되어 있다. 강제 자동 진입보다 런처 유지가 현재 설계에 부합하며, 추후 사용자 요청 시 옵션화 가능.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **135 PASSED, 0 FAILED** (`S18.6 ~ S18.9` 신규 통과)
+
+---
+
 ### [CI] 사용자 결정 기록 — 피클 보조 검토 연동 (2026-12-28, Muse 기록)
 - **운용 결정 (사용자)**: 피클 미니앱을 보조로, StockAdvisor를 주력으로 운용한다. 주력 추천 목록을 피클이 검토하고, 피클 의견 통과 여부를 성적표에 기록해 표본이 쌓인 뒤 통과/탈락 성과를 비교하여 매수 조건 승격 여부를 숫자로 정한다. **처음부터 매수를 막는 게이트로 쓰지 않는다.**
 - **기능 1 — 추천목록 내보내기**: 매수추천 목록을 복사 버튼으로 아래 CSV 형식으로 클립보드에 복사한다. 한 줄 한 종목, 점수는 숫자만, 기준일은 `YYYY-MM-DD`.

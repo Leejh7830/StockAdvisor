@@ -132,15 +132,23 @@ namespace GateHelper.StockAdvisor.Services
         }
 
         /// <summary>
+        /// [Muse CD / CG-16] 보유 종목이 수정(수량 0)·삭제·매도될 때 지정 가격(현재가 또는 체결가)이 손절선 +1% 이내인지 판정합니다.
+        /// </summary>
+        public static bool ShouldRecordImplicitStopLossAtPrice(StockHoldingItem item, decimal exitPrice, MarketRegion market)
+        {
+            if (item == null || exitPrice <= 0m) return false;
+            decimal effectiveStop = item.TargetStopPrice > 0m
+                ? item.TargetStopPrice
+                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, market == MarketRegion.US ? 2 : 0) : 0m);
+            return effectiveStop > 0m && exitPrice <= effectiveStop * 1.01m;
+        }
+
+        /// <summary>
         /// [Muse CD] 보유 종목이 수정(수량 0) 또는 삭제될 때 현재가가 손절선 +1% 이내인지 판정합니다.
         /// </summary>
         public static bool ShouldRecordImplicitStopLoss(StockHoldingItem item, MarketRegion market)
         {
-            if (item == null) return false;
-            decimal effectiveStop = item.TargetStopPrice > 0m
-                ? item.TargetStopPrice
-                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, market == MarketRegion.US ? 2 : 0) : 0m);
-            return effectiveStop > 0m && item.CurrentPrice > 0m && item.CurrentPrice <= effectiveStop * 1.01m;
+            return item != null && ShouldRecordImplicitStopLossAtPrice(item, item.CurrentPrice, market);
         }
 
         private static string NormalizeCode(string code)

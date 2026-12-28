@@ -179,6 +179,31 @@ namespace GateHelper.StockAdvisor.Models
             return TimeZoneInfo.ConvertTime(dto, tz).Date;
         }
 
+        // 미국 NYSE/NASDAQ 주요 공식 휴장일 목록 (2025~2028, ET 날짜 기준 — 매년 연말 갱신)
+        private static readonly System.Collections.Generic.HashSet<string> UsMarketHolidays = new System.Collections.Generic.HashSet<string>
+        {
+            // 2025
+            "2025-01-01", "2025-01-20", "2025-02-17", "2025-04-18", "2025-05-26",
+            "2025-06-19", "2025-07-04", "2025-09-01", "2025-11-27", "2025-12-25",
+            // 2026
+            "2026-01-01", "2026-01-19", "2026-02-16", "2026-04-03", "2026-05-25",
+            "2026-06-19", "2026-07-03", "2026-09-07", "2026-11-26", "2026-12-25",
+            // 2027
+            "2027-01-01", "2027-01-18", "2027-02-15", "2027-03-26", "2027-05-31",
+            "2027-06-18", "2027-07-05", "2027-09-06", "2027-11-25", "2027-12-24",
+            // 2028
+            "2028-01-17", "2028-02-21", "2028-04-14", "2028-05-29", "2028-06-19",
+            "2028-07-04", "2028-09-04", "2028-11-23", "2028-12-25"
+        };
+
+        /// <summary>
+        /// [Muse CG-9] 미국 NYSE/NASDAQ 공식 휴장일 여부 (ET 날짜 기준)
+        /// </summary>
+        public static bool IsUsMarketHoliday(DateTime etDate)
+        {
+            return UsMarketHolidays.Contains(etDate.ToString("yyyy-MM-dd"));
+        }
+
         /// <summary>
         /// [Muse CG-1] 평가 기준 시각에서 정규장 종가가 확정된 마지막 시장 거래일을 반환합니다.
         /// (정규장 마감 전에는 당일 장중 미확정 캔들을 제외하기 위해 전일 날짜 반환 — KR 15:30 KST / US 16:00 ET)
@@ -196,6 +221,10 @@ namespace GateHelper.StockAdvisor.Models
                 return mktLocal.Date;
             }
             if (market == MarketRegion.KR && IsKrxHoliday(mktLocal))
+            {
+                return mktLocal.Date;
+            }
+            if (market == MarketRegion.US && IsUsMarketHoliday(mktLocal))
             {
                 return mktLocal.Date;
             }
@@ -247,12 +276,13 @@ namespace GateHelper.StockAdvisor.Models
         }
 
         /// <summary>
-        /// 미국 정규장 개장 시간 여부 (미국 동부시간 평일 09:30 ~ 16:00, 서머타임 자동 반영).
+        /// 미국 정규장 개장 시간 여부 (미국 동부시간 평일 09:30 ~ 16:00, 서머타임 및 공식 휴장일 자동 반영).
         /// </summary>
         public static bool IsUsRegularMarketHours()
         {
             DateTime et = UsNow;
             if (et.DayOfWeek == DayOfWeek.Saturday || et.DayOfWeek == DayOfWeek.Sunday) return false;
+            if (IsUsMarketHoliday(et)) return false;
             var t = et.TimeOfDay;
             return t >= TimeSpan.FromMinutes(9 * 60 + 30) && t <= TimeSpan.FromHours(16);
         }

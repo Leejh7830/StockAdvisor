@@ -2159,6 +2159,54 @@ class StockAdvisorVerificationTests
                             {
                                 MobilePushAlertService.TelegramSendFailed -= tgErrHandler;
                             }
+
+                            // S18.6 [Muse CG-9] 미국 NYSE/NASDAQ 공식 휴장일 판별(2025~2028) 및 휴장일 마감일 처리
+                            AssertTrue(
+                                StockVerdictHelper.IsUsMarketHoliday(new DateTime(2026, 12, 25)) &&
+                                StockVerdictHelper.IsUsMarketHoliday(new DateTime(2026, 11, 26)) &&
+                                !StockVerdictHelper.IsUsMarketHoliday(new DateTime(2026, 12, 28)) &&
+                                StockVerdictHelper.GetLastClosedMarketDate(new DateTimeOffset(2026, 12, 25, 11, 0, 0, TimeSpan.FromHours(-5)), MarketRegion.US) == new DateTime(2026, 12, 25),
+                                "S18.6 Muse CG-9: US official holidays (Thanksgiving/Christmas) recognized and handled in EOD closed-date check");
+
+                            // S18.7 [Muse CG-11] 기존 종목 병합 추가 시 US 평단 소수점 2자리 보존 및 예약매수 해제
+                            var usExist = new StockHoldingItem
+                            {
+                                StockCode = "NVDA", StockName = "엔비디아", Quantity = 10, BuyPrice = 100.12m,
+                                IsReservedBuyOrderSet = true, ReservedBuyOrderMarketDate = "2026-12-28"
+                            };
+                            var usAdd = new StockHoldingItem { StockCode = "NVDA", StockName = "엔비디아", Quantity = 10, BuyPrice = 101.35m };
+                            StockAdvisorControl.MergeStockItemOnAdd(usExist, usAdd, MarketRegion.US);
+                            AssertTrue(
+                                usExist.Quantity == 20 && usExist.BuyPrice == 100.74m &&
+                                !usExist.IsReservedBuyOrderSet && string.IsNullOrEmpty(usExist.ReservedBuyOrderMarketDate),
+                                "S18.7 Muse CG-11: US merge preserves 2-decimal avg price (100.74) and clears IsReservedBuyOrderSet");
+
+                            // S18.8 [Muse CG-13] 대조기 잔여 검증: 청산수량 초과, 유효기간 만료, 자동청산 미체크, 평단 불일치
+                            var cg13Port = new PortfolioData
+                            {
+                                Items = new List<StockHoldingItem>
+                                {
+                                    new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 10, BuyPrice = 60000m, TargetStopPrice = 65000m, RecommendedTargetPrice = 80000m, IsBrokerOrderSet = false }
+                                }
+                            };
+                            string cg13Table =
+                                "실행\t삭제\t종목코드\t종목명\t가능수량\t보유수량\t매입평균가\t현재가\t평가손익금액\t평가손익률\t처리상태\t수량\t손실제한\t이익목표\tTS목표\t자동정정\t주문가\t유효기간\t자동/수동\t설정일자\r\n" +
+                                "1\t\t'005930\t삼성전자\t10\t10\t70000\t71000\t0\t0\t감시중\t15주\t65000\t80000\t미설정\t미설정\t현재가\t2020/01/01\t자동\t2019/12/01\r\n";
+                            var cg13Row = BrokerOrderComparisonDialog.ParseAndCompareText(cg13Table, cg13Port).FirstOrDefault(r => r.StockCode == "005930");
+                            AssertTrue(
+                                cg13Row != null &&
+                                cg13Row.IsExitQtyOverAllocated && cg13Row.QtyCompareText.StartsWith("⚠️ 청산초과(") &&
+                                cg13Row.IsHtsValidDateExpired &&
+                                cg13Row.IsBrokerOrderUncheckedInProgram &&
+                                cg13Row.IsBuyPriceMismatch,
+                                "S18.8 Muse CG-13: Comparison detects exit qty over-allocation, expired valid date, unchecked broker order, and buy-price mismatch");
+
+                            // S18.9 [Muse CG-16] 체결가 기준 암묵 손절 판정(사유 문구 무관하게 손절선 +1% 이내 매도 시 감지)
+                            var cg16Item = new StockHoldingItem { StockCode = "005930", TargetStopPrice = 65000m, CurrentPrice = 70000m };
+                            AssertTrue(
+                                WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(cg16Item, 65500m, MarketRegion.KR) &&
+                                !WatchlistAutoReconcileService.ShouldRecordImplicitStopLossAtPrice(cg16Item, 66000m, MarketRegion.KR),
+                                "S18.9 Muse CG-16: ShouldRecordImplicitStopLossAtPrice detects stop-level exit price regardless of exit reason label");
                         }
                         finally
                         {
