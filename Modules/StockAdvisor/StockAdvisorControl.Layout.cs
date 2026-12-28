@@ -355,9 +355,13 @@ namespace GateHelper.StockAdvisor
             _lvStocks.Columns.Add("14일 RSI", 60, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("5일 거래량", 72, HorizontalAlignment.Right);
             _lvStocks.Columns.Add("최종 액션", 148, HorizontalAlignment.Left);
+            _lvStocks.Columns.Add("매입금액(원)", 88, HorizontalAlignment.Right);
 
-            // 표시 순서 최적화: [최종 액션](데이터 인덱스 12)을 [종합점수](표시 7) 바로 뒤인 [표시 위치 8]로 전진 배치!
+            // 표시 순서 최적화:
+            // - [최종 액션](데이터 12)을 [종합점수](표시 7) 바로 뒤인 [표시 위치 8]로 전진 배치
+            // - [Muse CO] [매입금액](데이터 13)을 [5일 거래량](데이터 11) 바로 앞([표시 위치 12])에 배치하여 [매입금액 → 거래량] 순 유지
             _lvStocks.Columns[12].DisplayIndex = 8;
+            _lvStocks.Columns[13].DisplayIndex = 12;
 
             _lvStocks.DrawColumnHeader += (s, e) => { e.DrawDefault = true; };
             _lvStocks.DrawItem += (s, e) => { e.DrawDefault = false; };
@@ -1070,7 +1074,8 @@ namespace GateHelper.StockAdvisor
                 }
 
                 int remain = _lvStocks.ClientSize.Width - otherColsWidth - 4;
-                displayLastCol.Width = Math.Max(120, remain);
+                // [Muse CO] 좁은 창 폭에서도 매입금액(88px)과 거래량(최소 74px)이 겹치거나 잘리지 않도록 보호
+                displayLastCol.Width = Math.Max(74, remain);
             }
             catch { }
         }

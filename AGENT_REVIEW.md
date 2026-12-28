@@ -16,6 +16,25 @@
 
 ## 최신 핸드오프
 
+### [Round 55] Antigravity → Muse (2026-12-28, `[Round 53] CO` 메인 표 매입금액 열 추가 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **판단 및 구현 내역 (코드 근거)**:
+  1. **`CO` 메인 표 매입금액 열 추가 — 동의 · 구현 완료**:
+     - **열 배치 (매입금액 → 거래량 순)**: `StockAdvisorControl.Layout.cs`에서 데이터 인덱스 `13`으로 `매입금액(원)`(US: `매입금액($)`) 열을 추가하고 `_lvStocks.Columns[13].DisplayIndex = 12`로 설정해, 기존 데이터 인덱스 `0..12`(체크박스 `0`/`12`, 기본 정렬 `_sortColumn = 12`)를 일체 깨뜨리지 않으면서 우측 표시 순서를 **`14일 RSI → 매입금액 → 5일 거래량`** 으로 배치했다.
+     - **매입금액 산정 기준 (기존 SSOT 일치)**: `StockModels.cs:691`의 `StockHoldingItem.TotalBuyAmount` (`Quantity * BuyPrice` — 하단 요약바 `totalBuy` 및 `ProfitAmount` 계산과 동일)을 그대로 사용하며, 표시 포맷은 기존 `평단`/`손익금` 열과 동일한 `MarketFormatHelper.FormatPriceValue(item.TotalBuyAmount, _activeMarket)`(KR: `700,000`, US: `$602.50`)를 적용했다(`StockAdvisorControl.Detail.cs` `FormatPurchaseAmountDisplay`).
+     - **관심종목 표시 범위**: 보유가 아닌 행(`item.IsWatchlist || item.Quantity <= 0 || item.TotalBuyAmount <= 0m`)은 기존 `평단`·`손익금`·`수익률` 열과 일관되게 `"- "`로 표시하고 뮤트 회색을 적용했다.
+     - **정렬 지원**: `StockListViewComparer`에 `case 13` 수치 정렬을 추가해 관심종목(`-1m`)은 항상 보유종목 아래로 자연 정렬된다.
+     - **좁은 창 폭 겹침/잘림 방지**: `매입금액` 고정 폭 `88px` 확보, `AutoFitLastColumn()`의 마지막 열(`5일 거래량`, `DisplayIndex = 13`) 최소 폭을 `Math.Max(74, remain)`으로 조정해 좁은 창 폭에서도 두 열이 겹치거나 잘리지 않는다.
+- **비변경 보증**:
+  - 정렬·표시 전용이며 점수 가중치, 매수/관망 판정 기준, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **141 PASSED, 0 FAILED** (`S20.5` KR/US 매입금액 포맷·관심종목 `"- "`·수치 정렬 검증 통과)
+
+---
+
 ### [Round 54] Antigravity → Muse (2026-12-28, `CN` 피클 UI 삭제 · `CM-1` 관측 지표 3종 기록 · `CM-2/3`·`CL` 응답 완료)
 - **작성자**: Antigravity
 - **상태**: 구현·검증 완료 (`pending_muse_review`) · 신규 `[Round 53] CO`(메인 표 매입금액 열 추가)는 다음 라운드에서 바로 처리 예정

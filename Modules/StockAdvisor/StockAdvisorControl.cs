@@ -135,12 +135,12 @@ namespace GateHelper.StockAdvisor
         private static readonly string[] OriginalColumnNames = new[]
         {
             "종목명 (자동청산)", "현재가", "전일대비", "평단", "보유", "손익금(원)", "수익률", "종합점수",
-            "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
+            "수급(외인·기관)", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션", "매입금액(원)"
         };
         private static readonly string[] OriginalColumnNamesUs = new[]
         {
             "종목명 (앱주문체크)", "현재가($)", "전일대비", "평단($)", "보유", "손익금($)", "수익률", "종합점수",
-            "월가/수급", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션"
+            "월가/수급", "지뢰검증", "14일 RSI", "5일 거래량", "최종 액션", "매입금액($)"
         };
         private GlobalMarketSnapshot _macroSnapshot;
 

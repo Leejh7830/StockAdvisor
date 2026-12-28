@@ -2314,6 +2314,23 @@ class StockAdvisorVerificationTests
                                 StockVerdictHelper.IsUsMarketHoliday(new DateTime(2027, 12, 31)) &&
                                 cg11Exist.IsBrokerOrderSet,
                                 "S20.4 Muse CG-9/11: Recognizes 2027-12-31 US observed holiday and merges IsBrokerOrderSet on add");
+
+                            // S20.5 [Muse CO] 메인 표 매입금액 표시(보유=평단×수량, 관심='- ') 및 정렬(case 13) 검증
+                            var coKrHold = new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 10, BuyPrice = 70000m };
+                            var coKrHoldBig = new StockHoldingItem { StockCode = "000660", StockName = "SK하이닉스", Quantity = 10, BuyPrice = 200000m };
+                            var coWatch = new StockHoldingItem { StockCode = "035720", StockName = "카카오", Quantity = 0, BuyPrice = 0m };
+                            var coUsHold = new StockHoldingItem { StockCode = "NVDA", StockName = "엔비디아", Quantity = 5, BuyPrice = 120.50m };
+                            var lviSmall = new System.Windows.Forms.ListViewItem("삼성전자") { Tag = coKrHold };
+                            var lviBig = new System.Windows.Forms.ListViewItem("SK하이닉스") { Tag = coKrHoldBig };
+                            var lviWatch = new System.Windows.Forms.ListViewItem("카카오") { Tag = coWatch };
+                            var coCmpDesc = new StockListViewComparer(13, System.Windows.Forms.SortOrder.Descending);
+                            AssertTrue(
+                                StockAdvisorControl.FormatPurchaseAmountDisplay(coKrHold, MarketRegion.KR) == "700,000" &&
+                                StockAdvisorControl.FormatPurchaseAmountDisplay(coUsHold, MarketRegion.US) == "$602.50" &&
+                                StockAdvisorControl.FormatPurchaseAmountDisplay(coWatch, MarketRegion.KR) == "- " &&
+                                coCmpDesc.Compare(lviBig, lviSmall) < 0 &&
+                                coCmpDesc.Compare(lviSmall, lviWatch) < 0,
+                                "S20.5 Muse CO: Purchase amount formats BuyPrice*Quantity for KR/US, '-' for watchlist, and sorts numerically (case 13)");
                         }
                         finally
                         {

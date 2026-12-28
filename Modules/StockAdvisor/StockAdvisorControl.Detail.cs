@@ -143,6 +143,7 @@ namespace GateHelper.StockAdvisor
                     string qtyDisplay = item.IsWatchlist ? "[관심]" : $"{item.Quantity:N0}";
                     string profitAmtDisplay = item.IsWatchlist ? "- " : MarketFormatHelper.FormatSignedAmountValue(item.ProfitAmount, _activeMarket);
                     string profitRateDisplay = item.IsWatchlist ? "- " : $"{item.ProfitRate:+0.00;-0.00;0.00}%";
+                    string purchaseAmtDisplay = FormatPurchaseAmountDisplay(item, _activeMarket);
 
                     string actionDisplay = verdict.BadgeText;
                     BuyPriorityRankInfo rankInfo = null;
@@ -168,8 +169,9 @@ namespace GateHelper.StockAdvisor
                         supplyInfo.Text,                                     // 8: 수급(외인·기관)
                         landmineInfo.Text,                                   // 9: 지뢰검증 (우수/안전/주의/위험)
                         rsiText,                                             // 10: 14일 RSI
-                        volText,                                             // 11: 5일 거래량
-                        actionDisplay                                        // 12: 최종 액션 (매수 전략 통합)
+                        volText,                                             // 11: 5일 거래량 (표시 13)
+                        actionDisplay,                                       // 12: 최종 액션 (표시 8)
+                        purchaseAmtDisplay                                   // 13: 매입금액 (표시 12 -> 매입금액 → 거래량 순)
                     });
 
                     lvi.Tag = item;
@@ -290,6 +292,9 @@ namespace GateHelper.StockAdvisor
                     lvi.SubItems[12].ForeColor = verdict.ListBadgeColor;
                     lvi.SubItems[12].Font = SubItemBoldFont;
 
+                    // 13: 매입금액 (보유종목: 평단×수량 실버 화이트 / 관심종목: '-' 뮤트)
+                    lvi.SubItems[13].ForeColor = item.IsWatchlist ? Color.FromArgb(130, 145, 165) : Color.FromArgb(215, 225, 240);
+
                     lvi.UseItemStyleForSubItems = false;
                     _lvStocks.Items.Add(lvi);
                 }
@@ -364,6 +369,18 @@ namespace GateHelper.StockAdvisor
 
             // 5. 미등록 매수추천 종목 탐색 시 [일괄관리] 버튼 1회 점멸 알림 갱신 (3분 캐시·단일비행)
             _ = RefreshBulkManageBlinkAsync();
+        }
+
+        /// <summary>
+        /// [Muse CO] 메인 표 매입금액 열 표시 포맷터 (TotalBuyAmount = BuyPrice × Quantity 기준, 관심종목은 '- ')
+        /// </summary>
+        public static string FormatPurchaseAmountDisplay(StockHoldingItem item, MarketRegion market)
+        {
+            if (item == null || item.IsWatchlist || item.Quantity <= 0 || item.TotalBuyAmount <= 0m)
+            {
+                return "- ";
+            }
+            return MarketFormatHelper.FormatPriceValue(item.TotalBuyAmount, market);
         }
 
         public void SetFilterMode(StockFilterMode mode)
@@ -1094,6 +1111,11 @@ namespace GateHelper.StockAdvisor
                     {
                         result = string.Compare(actX, actY, StringComparison.CurrentCultureIgnoreCase);
                     }
+                    break;
+                case 13: // [Muse CO] 매입금액 (수치 정렬, 관심종목은 보유종목 아래)
+                    decimal buyAmtX = (itemX.IsWatchlist || itemX.Quantity <= 0) ? -1m : itemX.TotalBuyAmount;
+                    decimal buyAmtY = (itemY.IsWatchlist || itemY.Quantity <= 0) ? -1m : itemY.TotalBuyAmount;
+                    result = buyAmtX.CompareTo(buyAmtY);
                     break;
                 default:
                     result = 0;
