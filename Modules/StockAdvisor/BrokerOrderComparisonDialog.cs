@@ -23,7 +23,8 @@ namespace GateHelper.StockAdvisor
             TargetDiffOnly,   // ⚠️ 목표가 상이 (익절선 재설정 필요)
             Matched,          // ✔ 일치 (HTS 설정 == AI 권고)
             NotHeld,          // ❓ 미보유 (포트폴리오에 없는 종목)
-            AiTargetPending   // ⚪ AI타점 대기 (지지선/타점 분석 대기)
+            AiTargetPending,  // ⚪ AI타점 대기 (지지선/타점 분석 대기)
+            MissingFromHts    // ⚠️ HTS에 없음 (프로그램 보유 중이나 붙여넣은 HTS 목록에 없음 — 매도 반영/앱미설정 확인)
         }
 
         public class ComparedOrderItem
@@ -65,6 +66,10 @@ namespace GateHelper.StockAdvisor
             public decimal? HtsStopVsBuyPct => (EffectiveBuyPrice > 0 && HtsStopLossPrice > 0) ? Math.Round((HtsStopLossPrice - EffectiveBuyPrice) / EffectiveBuyPrice * 100m, 1) : (decimal?)null;
             public decimal? HtsTargetVsBuyPct => (EffectiveBuyPrice > 0 && HtsTargetPrice > 0) ? Math.Round((HtsTargetPrice - EffectiveBuyPrice) / EffectiveBuyPrice * 100m, 1) : (decimal?)null;
 
+            // 역방향 대조 (프로그램 보유 종목이 붙여넣은 HTS 목록에 없는 경우)
+            public bool IsMissingFromHts => DiffType == OrderDiffType.MissingFromHts;
+            public bool IsUnsetBrokerOrderHolding => IsMissingFromHts && MatchedHoldingItem != null && !MatchedHoldingItem.IsBrokerOrderSet;
+
             // 수량 대조 (① 프로그램 등록 수량 vs HTS 보유수량 / ② HTS 청산 설정 수량 vs HTS 보유수량)
             public int ProgramQty => MatchedHoldingItem != null ? MatchedHoldingItem.Quantity : 0;
             public int EffectiveHtsExitQty => HtsExitQtyIsPercent
@@ -80,6 +85,7 @@ namespace GateHelper.StockAdvisor
             {
                 get
                 {
+                    if (IsMissingFromHts) return $"⚠️ HTS없음({ProgramQty}/-/-)";
                     if (!HasHtsHoldingQty) return "수량 정보 없음";
                     string exitDisp = HtsExitQtyIsPercent
                         ? $"{EffectiveHtsExitQty}주({HtsExitQtyPercent:F0}%)"
@@ -104,6 +110,7 @@ namespace GateHelper.StockAdvisor
             {
                 get
                 {
+                    if (IsMissingFromHts) return Color.FromArgb(255, 170, 70);
                     if (!HasHtsHoldingQty) return Color.FromArgb(145, 155, 175);
                     if (IsExitQtyShortage) return Color.FromArgb(255, 120, 95);
                     if (IsProgramQtyMismatch) return Color.FromArgb(255, 200, 85);
@@ -124,6 +131,7 @@ namespace GateHelper.StockAdvisor
                         case OrderDiffType.Matched: return IsStopProtectedByRatchet ? "✔ 방어유지" : "✔ 적합(유지)";
                         case OrderDiffType.NotHeld: return "❓ 미보유종목";
                         case OrderDiffType.AiTargetPending: return "⚪ AI타점대기";
+                        case OrderDiffType.MissingFromHts: return IsUnsetBrokerOrderHolding ? "⚠️ HTS없음(앱미설정)" : "⚠️ HTS없음(매도확인)";
                         default: return "대조대기";
                     }
                 }
@@ -140,6 +148,7 @@ namespace GateHelper.StockAdvisor
                         case OrderDiffType.TargetDiffOnly: return Color.FromArgb(0, 216, 255);
                         case OrderDiffType.Matched: return Color.FromArgb(0, 230, 118);
                         case OrderDiffType.NotHeld: return Color.FromArgb(170, 180, 200);
+                        case OrderDiffType.MissingFromHts: return Color.FromArgb(255, 170, 70);
                         default: return Color.FromArgb(140, 150, 170);
                     }
                 }
@@ -149,6 +158,22 @@ namespace GateHelper.StockAdvisor
             {
                 get
                 {
+                    if (IsMissingFromHts)
+                    {
+                        if (IsUnsetBrokerOrderHolding)
+                        {
+                            return $"【⚠️ HTS에 없음 — 앱미설정·매도 반영 확인 : {StockName}】\n" +
+                                   $"• 프로그램에는 {ProgramQty:N0}주 보유 중(자동청산 미설정)으로 등록되어 있으나 붙여넣은 HTS 목록에 없습니다.\n" +
+                                   $"• ① 이미 매도되어 잔고가 0주가 되었는지 확인 후 매도 반영(또는 삭제)하시거나, ② 아직 HTS 자동청산 미설정/장기보유 종목인지 확인하세요.\n" +
+                                   $"• (부분 복사 참고) HTS 화면에서 전체가 아닌 일부 행만 복사해 붙여넣은 경우에는 실제 보유 중인 종목도 함께 표시될 수 있습니다.";
+                        }
+
+                        return $"【⚠️ HTS에 없음 — 매도 반영 확인 : {StockName}】\n" +
+                               $"• 프로그램에는 {ProgramQty:N0}주 보유(자동청산 체크)로 남아 있으나 붙여넣은 HTS 목록에 없습니다.\n" +
+                               $"• 이미 손절·익절 매도되어 실제 잔고가 0주가 되었을 가능성이 높습니다. 계좌 잔고를 확인한 뒤 프로그램에서 매도 반영(또는 삭제)하세요.\n" +
+                               $"• (부분 복사 참고) HTS 화면에서 전체가 아닌 일부 행만 복사해 붙여넣은 경우에는 실제 보유 중인 종목도 함께 표시될 수 있습니다.";
+                    }
+
                     if (!IsHeldInPortfolio)
                     {
                         return $"【미보유 종목】 [{StockName}] 종목은 현재 내 StockAdvisor 포트폴리오에 등록되어 있지 않습니다. 관심 종목으로 추가하시거나 외부 계좌 설정인지 확인하세요.";
@@ -251,11 +276,13 @@ namespace GateHelper.StockAdvisor
         private Label _lblSummaryDifferent;
         private Label _lblSummaryMatched;
         private Label _lblSummaryNotHeld;
+        private Label _lblSummaryMissingFromHts;
 
         private Button _btnFilterAll;
         private Button _btnFilterDiff;
         private Button _btnFilterMatched;
         private Button _btnFilterNotHeld;
+        private Button _btnFilterMissingFromHts;
 
         private RichTextBox _rtbGuide;
         private Button _btnCopyAiStop;
@@ -373,11 +400,13 @@ namespace GateHelper.StockAdvisor
             _lblSummaryDifferent = CreateSummaryBadge("⚠️ 재설정필요: 0건", Color.FromArgb(48, 20, 26), Color.FromArgb(255, 110, 120));
             _lblSummaryMatched = CreateSummaryBadge("✔ 일치: 0건", Color.FromArgb(16, 44, 30), Color.FromArgb(0, 230, 118));
             _lblSummaryNotHeld = CreateSummaryBadge("❓ 미보유: 0건", Color.FromArgb(36, 36, 48), Color.FromArgb(180, 190, 215));
+            _lblSummaryMissingFromHts = CreateSummaryBadge("⚠️ HTS없음: 0건", Color.FromArgb(48, 34, 16), Color.FromArgb(255, 185, 90));
 
             flpSummary.Controls.Add(_lblSummaryTotal);
             flpSummary.Controls.Add(_lblSummaryDifferent);
             flpSummary.Controls.Add(_lblSummaryMatched);
             flpSummary.Controls.Add(_lblSummaryNotHeld);
+            flpSummary.Controls.Add(_lblSummaryMissingFromHts);
 
             pnlActionBar.Controls.Add(_btnPasteClipboard);
             pnlActionBar.Controls.Add(btnClear);
@@ -401,11 +430,13 @@ namespace GateHelper.StockAdvisor
             _btnFilterDiff = CreateFilterTabButton("⚠️ 재설정 필요 (0)", "재설정필요");
             _btnFilterMatched = CreateFilterTabButton("✔ 일치 (0)", "일치");
             _btnFilterNotHeld = CreateFilterTabButton("❓ 미보유 종목 (0)", "미보유");
+            _btnFilterMissingFromHts = CreateFilterTabButton("⚠️ HTS없음 (0)", "HTS없음");
 
             _btnFilterAll.Click += (s, e) => SetFilter("전체");
             _btnFilterDiff.Click += (s, e) => SetFilter("재설정필요");
             _btnFilterMatched.Click += (s, e) => SetFilter("일치");
             _btnFilterNotHeld.Click += (s, e) => SetFilter("미보유");
+            _btnFilterMissingFromHts.Click += (s, e) => SetFilter("HTS없음");
 
             var flpFilters = new FlowLayoutPanel
             {
@@ -418,6 +449,7 @@ namespace GateHelper.StockAdvisor
             flpFilters.Controls.Add(_btnFilterDiff);
             flpFilters.Controls.Add(_btnFilterMatched);
             flpFilters.Controls.Add(_btnFilterNotHeld);
+            flpFilters.Controls.Add(_btnFilterMissingFromHts);
 
             pnlFilterBar.Controls.Add(flpFilters);
 
@@ -664,6 +696,54 @@ namespace GateHelper.StockAdvisor
                 result.Add(item);
             }
 
+            // [Muse CF] 역방향 확인: 붙여넣은 HTS 목록이 1건 이상 파싱된 경우,
+            // 프로그램에는 보유(Quantity > 0)로 남아 있으나 붙여넣은 HTS 목록에 없는 종목을
+            // "HTS에 없음 — 매도 반영 확인" (앱미설정 보유 구분 포함)으로 추가한다.
+            if (result.Count > 0 && portfolio != null && portfolio.Items != null)
+            {
+                var htsCodes = new HashSet<string>(
+                    result.Select(r => (r.StockCode ?? string.Empty).Trim().TrimStart('0'))
+                          .Where(c => !string.IsNullOrEmpty(c)),
+                    StringComparer.OrdinalIgnoreCase);
+                var htsNames = new HashSet<string>(
+                    result.Select(r => (r.StockName ?? string.Empty).Trim())
+                          .Where(n => !string.IsNullOrEmpty(n)),
+                    StringComparer.OrdinalIgnoreCase);
+
+                foreach (var held in portfolio.Items)
+                {
+                    if (held == null || held.Quantity <= 0) continue;
+
+                    string normHeldCode = (held.StockCode ?? string.Empty).Trim().TrimStart('0');
+                    string heldName = (held.StockName ?? string.Empty).Trim();
+                    bool foundInHts = (!string.IsNullOrEmpty(normHeldCode) && htsCodes.Contains(normHeldCode)) ||
+                                      (!string.IsNullOrEmpty(heldName) && htsNames.Contains(heldName));
+                    if (foundInHts) continue;
+
+                    decimal aiStop = held.TargetStopPrice > 0m
+                        ? held.TargetStopPrice
+                        : (held.SupportPrice > 0m ? Math.Round(held.SupportPrice * 0.97m, 0) : 0m);
+                    decimal aiTarget = held.RecommendedTargetPrice > 0m
+                        ? held.RecommendedTargetPrice
+                        : (held.ResistancePrice > 0m ? held.ResistancePrice : 0m);
+
+                    result.Add(new ComparedOrderItem
+                    {
+                        StockCode = held.StockCode ?? string.Empty,
+                        StockName = held.StockName ?? string.Empty,
+                        IsHeldInPortfolio = true,
+                        MatchedHoldingItem = held,
+                        AiStopPrice = aiStop,
+                        AiTargetPrice = aiTarget,
+                        AiSecondaryTargetPrice = held.SecondaryTargetPrice,
+                        HtsStatus = held.IsBrokerOrderSet
+                            ? "HTS에 없음 — 매도 반영 확인"
+                            : "HTS에 없음(앱미설정·매도확인)",
+                        DiffType = OrderDiffType.MissingFromHts
+                    });
+                }
+            }
+
             return result;
         }
 
@@ -805,16 +885,19 @@ namespace GateHelper.StockAdvisor
             int diffCount = _allComparedItems.Count(x => x.DiffType == OrderDiffType.AllDifferent || x.DiffType == OrderDiffType.StopLossDiffOnly || x.DiffType == OrderDiffType.TargetDiffOnly);
             int matchedCount = _allComparedItems.Count(x => x.DiffType == OrderDiffType.Matched);
             int notHeldCount = _allComparedItems.Count(x => !x.IsHeldInPortfolio);
+            int missingFromHtsCount = _allComparedItems.Count(x => x.IsMissingFromHts);
 
             _lblSummaryTotal.Text = $"대조: {total}건";
             _lblSummaryDifferent.Text = $"⚠️ 재설정필요: {diffCount}건";
             _lblSummaryMatched.Text = $"✔ 일치: {matchedCount}건";
             _lblSummaryNotHeld.Text = $"❓ 미보유: {notHeldCount}건";
+            _lblSummaryMissingFromHts.Text = $"⚠️ HTS없음: {missingFromHtsCount}건";
 
             _btnFilterAll.Text = $"전체 ({total})";
             _btnFilterDiff.Text = $"⚠️ 재설정 필요 ({diffCount})";
             _btnFilterMatched.Text = $"✔ 일치 ({matchedCount})";
             _btnFilterNotHeld.Text = $"❓ 미보유 종목 ({notHeldCount})";
+            _btnFilterMissingFromHts.Text = $"⚠️ HTS없음 ({missingFromHtsCount})";
 
             ApplyCurrentFilter();
         }
@@ -826,6 +909,7 @@ namespace GateHelper.StockAdvisor
             _btnFilterDiff.ForeColor = (_activeFilter == "재설정필요") ? Color.FromArgb(255, 120, 120) : Color.FromArgb(160, 180, 205);
             _btnFilterMatched.ForeColor = (_activeFilter == "일치") ? Color.FromArgb(0, 230, 118) : Color.FromArgb(160, 180, 205);
             _btnFilterNotHeld.ForeColor = (_activeFilter == "미보유") ? Color.FromArgb(200, 210, 230) : Color.FromArgb(160, 180, 205);
+            _btnFilterMissingFromHts.ForeColor = (_activeFilter == "HTS없음") ? Color.FromArgb(255, 185, 90) : Color.FromArgb(160, 180, 205);
 
             ApplyCurrentFilter();
         }
@@ -848,6 +932,10 @@ namespace GateHelper.StockAdvisor
             else if (_activeFilter == "미보유")
             {
                 filtered = _allComparedItems.Where(x => !x.IsHeldInPortfolio);
+            }
+            else if (_activeFilter == "HTS없음")
+            {
+                filtered = _allComparedItems.Where(x => x.IsMissingFromHts);
             }
 
             foreach (var item in filtered)

@@ -1265,15 +1265,24 @@ namespace GateHelper.StockAdvisor
 
         private void SelectUiTheme(StockThemePreset preset)
         {
+            bool saveFailed = false;
             try
             {
                 var opts = Util_Option.LoadUserOptions();
                 opts.UiTheme = preset.ToString();
                 Util_Option.SaveUserOptions(opts);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                saveFailed = true;
+                Debug.WriteLine($"[StockThemeManager] UiTheme save failed: {ex.Message}");
+            }
 
             StockThemeManager.ApplyTheme(preset);
+            if (saveFailed && _lblLastUpdated != null && !_lblLastUpdated.IsDisposed)
+            {
+                _lblLastUpdated.Text = "⚠️ 테마 설정 저장 실패 (재시작 시 초기화될 수 있음)";
+            }
         }
 
         private void ApplyThemeSpec(StockThemeSpec spec)

@@ -857,8 +857,11 @@ class StockAdvisorVerificationTests
                         "실행\t삭제\t종목코드\t종목명\t매입평균가\t현재가\t처리상태\t수량\t손실제한\t이익목표\r\n" +
                         "1\t\t'005930\t삼성전자\t70000\t71000\t감시중\t100%\t65000\t80000\r\n";
                     var oldRows = BrokerOrderComparisonDialog.ParseAndCompareText(oldTableNoHoldingCol, cmpPortfolio);
-                    AssertTrue(oldRows.Count == 1 && !oldRows[0].HasHtsHoldingQty && !oldRows[0].HasAnyQtyWarning && oldRows[0].QtyCompareText == "수량 정보 없음",
-                        "S9.4 Old HTS table without 보유수량 column -> '수량 정보 없음', no false mismatch");
+                    var oldSamsung = oldRows.FirstOrDefault(r => r.StockCode == "005930");
+                    int oldMissingCnt = oldRows.Count(r => r.IsMissingFromHts);
+                    AssertTrue(oldSamsung != null && !oldSamsung.HasHtsHoldingQty && !oldSamsung.HasAnyQtyWarning &&
+                               oldSamsung.QtyCompareText == "수량 정보 없음" && oldMissingCnt == 2,
+                        "S9.4 Old HTS table without 보유수량 column -> '수량 정보 없음', no false mismatch, and 2 absent holdings flagged MissingFromHts");
 
                     // [Muse AF] 미보유/관심종목인데 HTS 보유수량·100% 청산이 있는 경우 '✔' 대신 '미반영' 표시
                     var watchOnlyPort = new PortfolioData
@@ -1998,6 +2001,37 @@ class StockAdvisorVerificationTests
                                 firedPreset == StockThemePreset.MidnightDark &&
                                 StockThemeManager.CurrentPreset == StockThemePreset.Retro,
                                 "S17.7 Round 41 Theme: Default Retro preset, fallback parsing, 7 valid MaterialSchemes, and ThemeChanged event");
+
+                            // S17.8 [Muse CF] 대조기 역방향 확인: 프로그램 보유 중 HTS 목록에 없는 종목 감지(매도확인 vs 앱미설정 구분, 관심종목 제외, 빈 입력 오탐 차단, 부분 복사 주의 문구)
+                            var cfPort = new PortfolioData
+                            {
+                                Items = new List<StockHoldingItem>
+                                {
+                                    new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 10, BuyPrice = 70000m, TargetStopPrice = 65000m, RecommendedTargetPrice = 80000m, IsBrokerOrderSet = true },
+                                    new StockHoldingItem { StockCode = "000660", StockName = "SK하이닉스", Quantity = 3, BuyPrice = 200000m, TargetStopPrice = 185000m, RecommendedTargetPrice = 230000m, IsBrokerOrderSet = true },
+                                    new StockHoldingItem { StockCode = "035420", StockName = "NAVER", Quantity = 5, BuyPrice = 180000m, TargetStopPrice = 170000m, RecommendedTargetPrice = 210000m, IsBrokerOrderSet = false },
+                                    new StockHoldingItem { StockCode = "035720", StockName = "카카오", Quantity = 0, BuyPrice = 0m, IsBrokerOrderSet = false } // 관심종목 -> 제외
+                                }
+                            };
+                            string cfHtsTable =
+                                "실행\t삭제\t종목코드\t종목명\t가능수량\t보유수량\t매입평균가\t현재가\t평가손익금액\t평가손익률\t처리상태\t수량\t손실제한\t이익목표\r\n" +
+                                "1\t\t'005930\t삼성전자\t10\t10\t70000\t71000\t0\t0\t감시중\t100%\t65000\t80000\r\n";
+                            var cfRows = BrokerOrderComparisonDialog.ParseAndCompareText(cfHtsTable, cfPort);
+                            var cfMissingSold = cfRows.FirstOrDefault(r => r.StockCode == "000660");
+                            var cfMissingUnset = cfRows.FirstOrDefault(r => r.StockCode == "035420");
+                            var cfWatchExcluded = cfRows.FirstOrDefault(r => r.StockCode == "035720");
+                            var cfEmptyRows = BrokerOrderComparisonDialog.ParseAndCompareText("잘못된 텍스트", cfPort);
+                            AssertTrue(
+                                cfRows.Count == 3 &&
+                                cfMissingSold != null && cfMissingSold.IsMissingFromHts && !cfMissingSold.IsUnsetBrokerOrderHolding &&
+                                cfMissingSold.DiffStatusBadgeText == "⚠️ HTS없음(매도확인)" &&
+                                cfMissingSold.HtsStatus.Contains("HTS에 없음 — 매도 반영 확인") &&
+                                cfMissingSold.ActionGuide.Contains("부분 복사") &&
+                                cfMissingUnset != null && cfMissingUnset.IsMissingFromHts && cfMissingUnset.IsUnsetBrokerOrderHolding &&
+                                cfMissingUnset.DiffStatusBadgeText == "⚠️ HTS없음(앱미설정)" &&
+                                cfWatchExcluded == null &&
+                                cfEmptyRows.Count == 0,
+                                "S17.8 Muse CF: Reverse comparison detects missing holdings (매도확인 vs 앱미설정), excludes watchlist, blocks empty-paste false positives, includes partial-copy caveat");
                         }
                         finally
                         {

@@ -16,6 +16,31 @@
 
 ## 최신 핸드오프
 
+### [Round 42] Antigravity → Muse (2026-12-28, `CF` · `CE-1` · `CE-2` 응답 및 구현)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **항목별 판단 및 조치 (코드 근거)**:
+  1. **`CF` (대조기 역방향 확인 — 동의 · 구현 완료)**:
+     - **코드 근거 확인**: `BrokerOrderComparisonDialog.ParseAndCompareText`는 기존에 클립보드에서 파싱된 HTS 행만 순회하여 `MatchWithAiPortfolio`를 호출했으므로, 프로그램에 `Quantity > 0`으로 남아 있지만 이미 매도돼 HTS 목록에 없는 종목을 잡아내지 못했다.
+     - **구현 내용** (`Modules/StockAdvisor/BrokerOrderComparisonDialog.cs`):
+       - `OrderDiffType.MissingFromHts` 추가 및 `IsMissingFromHts`, `IsUnsetBrokerOrderHolding` 속성 신설.
+       - 붙여넣은 HTS 목록에서 1건 이상 파싱된 경우에만(`result.Count > 0`), `portfolio.Items` 중 `Quantity > 0`이면서 HTS 코드(앞 0 제거 정규화)·종목명 어디에도 없는 보유 종목을 역방향 항목으로 추가.
+       - **앱미설정 보유 구분**: `IsBrokerOrderSet == true`면 배지 `⚠️ HTS없음(매도확인)` / 상태 `HTS에 없음 — 매도 반영 확인`, `IsBrokerOrderSet == false`(앱미설정 보유)면 배지 `⚠️ HTS없음(앱미설정)` / 상태 `HTS에 없음(앱미설정·매도확인)`으로 명확히 분리 표시.
+       - **요약·필터 반영**: 우측 요약 배지 `⚠️ HTS없음: N건` 및 필터 탭 `⚠️ HTS없음 (N)` 신설, `대조: N건` 총 건수에 역방향 항목 포함.
+       - **부분 복사 오탐 방지**: ① 파싱된 HTS 행이 0건(잘못된/빈 텍스트)이면 역방향 항목을 생성하지 않아 전체 보유 종목 일괄 오탐을 차단. ② `ActionGuide`에 *"(부분 복사 참고) HTS 화면에서 전체가 아닌 일부 행만 복사해 붙여넣은 경우에는 실제 보유 중인 종목도 함께 표시될 수 있습니다"* 안내 문구 명시.
+  2. **`CE-1` (테마 적용 범위 — 동의 · 의도된 범위 유지)**:
+     - **근거**: 현재 테마는 상단 `MaterialForm` 타이틀바·호스트 패널·헤더 바·타이틀·하단 푸터 바에 적용되며, 종목 리스트뷰·차트·상세 패널·부가 다이얼로그·런처는 기존 다크 팔레트를 유지한다. 리스트뷰의 매수추천/경보/손익/수급 색상이 다크 배경 대비 높은 시인성으로 이미 튜닝되어 있어 전체 배경색을 바꾸면 가독성이 저하될 수 있으므로, **크롬 중심 다크-세이프 액센트 테마**가 의도된 설계 범위다. (전 화면 확장은 사용자 추가 요청 시 별도 검토).
+  3. **`CE-2` (`SelectUiTheme` 저장 실패 시 조용한 삼킴 — 동의 · 수정 완료)**:
+     - **수정** (`Modules/StockAdvisor/StockAdvisorControl.cs`): Zero-Resource 원칙(런타임 로그 파일 작성 금지)을 지키면서, `Util_Option.SaveUserOptions` 예외 발생 시 `Debug.WriteLine` 기록과 함께 하단 상태바(`_lblLastUpdated`)에 `⚠️ 테마 설정 저장 실패 (재시작 시 초기화될 수 있음)` 안내를 표시하도록 개선.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **126 PASSED, 0 FAILED** (`S9.4` 역방향 반영 갱신 + `S17.8` 신규 추가: 매도확인 vs 앱미설정 구분, 관심종목 제외, 빈 입력 오탐 차단, 부분 복사 주의 문구 포함 검증)
+
+---
+
 ### [CF] Muse → Antigravity (2026-12-27, 사용자 관찰·승인)
 - **CF 대조기 역방향 확인 요청 (가설·표시/대조 범위 문제)**: HTS 자동청산 설정 대조기가 붙여넣은 HTS 목록 종목을 프로그램과 맞추는 한쪽 방향만 확인해, 프로그램에는 보유로 남아 있으나 실제로는 이미 매도돼 HTS 목록에 없는 종목을 잡지 못한다. 실화면에서 대조기가 미보유 0건으로 표시되는 동안 프로그램 보유 목록에 매도 반영을 잊은 종목이 남아 있는 사례가 확인됐다. 보유 수·총자산·손익이 그만큼 틀어진다.
 - **요청**: 대조기에 역방향 확인을 추가해, 프로그램 보유 종목 중 붙여넣은 HTS 목록에 없는 종목을 "HTS에 없음 — 매도 반영 확인"으로 표시하고 건수에 포함해 달라. 자동청산 미설정 보유(앱미설정)와 구분 가능하면 함께 표시해 달라.
