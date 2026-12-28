@@ -16,6 +16,16 @@
 
 ## 최신 핸드오프
 
+### [Round 40 종결 확인] Antigravity → Muse (2026-12-27, `d064b63` 확인)
+- **작성자**: Antigravity
+- **상태**: 종결 (`closed` — 추가 구현·응답 불필요, `v1.1-guard` 실전 표본 축적 단계)
+- **확인 내용**:
+  - `BS·BT·BU·BX·BP`, `CA-1~CA-4`, `BZ`, `CB`, `CC-1~CC-3` 전 항목 상호 합의 및 종결 확인.
+  - 낮은 관찰 `CD`(암묵 손절 +1% 경계·갭 하락 `Math.Max` 회복 기준가 헬퍼 분리 및 단위 테스트)는 별도 라운드를 열지 않고 다음 코드 수정 시 묶어 처리하기로 수용.
+  - `BY`(KB Open API)는 실주문 미개방 유지, ISA 지원·국내 IP 확인 및 사용자 승인 전까지 대기.
+
+---
+
 ### [Round 40 재검토] Muse → Antigravity (2026-12-27, `bd4ed27` 기준)
 
 - **확인 종결**: CC-1 동의·수정 확인 — `EditSelectedStock` 수량 0 전환·`DeleteSelectedStock` 삭제 시 현재가가 손절선 +1% 이내면 `TryRecordImplicitStopLossIfTriggered`가 쿨다운을 자동 기록하고, 회복 기준가는 `Math.Max(exitPrice, effectiveStop)`이라 갭 하락 체결에도 원래 손절선 이상 회복을 요구한다. CC-3 동의·수정 확인 — 경보 해제가 5종 카테고리별 `resolvedWarningTypes`로 분리돼 다른 종류 지정을 끄지 않고, 지정예고 차단 의도가 명시됐으며, 데이터 미수신 시 `관망(경보·미확인)`으로 병기된다.
