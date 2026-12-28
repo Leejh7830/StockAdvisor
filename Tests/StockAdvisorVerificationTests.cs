@@ -2375,13 +2375,17 @@ class StockAdvisorVerificationTests
                                     File.ReadAllText(legacyRecFail).Contains("\"keep\":true"),
                                     "S21.2 Muse CP: Failed _meta migration falls back to legacy root with warning and zero data loss");
 
-                                // S21.3 [Round 59 CP 보완] 성적표 경로가 Util.MetaFolder 단일 정본으로 통일됨을 검증
+                                // S21.3 [Round 59 CP 보완] 성적표 경로가 Util.MetaFolder 단일 정본으로 통일됨을 검증 (격리된 임시 루트 사용 — 실저장소 무접촉)
                                 string prevMetaOv = GateHelper.Util.MetaFolderOverride;
+                                string prevRepoOv = RecommendationLogService.RepositoryRootOverride;
+                                string tempFakeRepo = Path.Combine(Path.GetTempPath(), "stockadvisor_fake_repo_" + Guid.NewGuid().ToString("N"));
                                 string tempUnifiedMeta = Path.Combine(Path.GetTempPath(), "stockadvisor_unified_meta_" + Guid.NewGuid().ToString("N"));
                                 try
                                 {
+                                    Directory.CreateDirectory(tempFakeRepo);
                                     Directory.CreateDirectory(tempUnifiedMeta);
                                     GateHelper.Util.MetaFolderOverride = tempUnifiedMeta;
+                                    RecommendationLogService.RepositoryRootOverride = tempFakeRepo;
                                     RecommendationLogService.LogFilePathOverride = null;
                                     RecommendationLogService.ResetStateForTesting();
                                     string resolvedDir = RecommendationLogService.ResolveScorecardDirectory();
@@ -2394,7 +2398,9 @@ class StockAdvisorVerificationTests
                                 finally
                                 {
                                     GateHelper.Util.MetaFolderOverride = prevMetaOv;
+                                    RecommendationLogService.RepositoryRootOverride = prevRepoOv;
                                     RecommendationLogService.ResetStateForTesting();
+                                    if (Directory.Exists(tempFakeRepo)) Directory.Delete(tempFakeRepo, true);
                                     if (Directory.Exists(tempUnifiedMeta)) Directory.Delete(tempUnifiedMeta, true);
                                 }
                             }

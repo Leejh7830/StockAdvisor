@@ -42,6 +42,11 @@ namespace GateHelper.StockAdvisor.Services
         private static string _cachedCodeCommit = null;
 
         /// <summary>
+        /// 테스트용 저장소 루트 경로 오버라이드 (null이면 실앱에서 FindRepositoryRoot 사용, 단 Util.MetaFolderOverride가 설정된 테스트에서는 실저장소 자동 이관 차단)
+        /// </summary>
+        public static string RepositoryRootOverride { get; set; } = null;
+
+        /// <summary>
         /// 테스트용 시장 날짜 공급자 (null이면 운영 기본값 KR: KST / US: ET 사용)
         /// </summary>
         public static Func<MarketRegion, DateTime> MarketDateProvider { get; set; } = null;
@@ -176,8 +181,13 @@ namespace GateHelper.StockAdvisor.Services
             {
                 if (!_isMetaMigrated)
                 {
-                    string repoRoot = FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory)
-                                      ?? FindRepositoryRoot(Environment.CurrentDirectory);
+                    // [안전 격리 가드] 테스트 등에서 Util.MetaFolderOverride만 설정한 경우 실제 저장소 루트/실데이터를 절대 건드리지 않음
+                    string repoRoot = !string.IsNullOrWhiteSpace(RepositoryRootOverride)
+                        ? RepositoryRootOverride
+                        : (string.IsNullOrWhiteSpace(Util.MetaFolderOverride)
+                            ? (FindRepositoryRoot(AppDomain.CurrentDomain.BaseDirectory) ?? FindRepositoryRoot(Environment.CurrentDirectory))
+                            : null);
+
                     if (!string.IsNullOrWhiteSpace(repoRoot))
                     {
                         // 1) 프로젝트 루트 직하 레거시 파일 이관
