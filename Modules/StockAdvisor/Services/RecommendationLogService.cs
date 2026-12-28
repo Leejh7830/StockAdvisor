@@ -359,7 +359,7 @@ namespace GateHelper.StockAdvisor.Services
                 horizon_unit = "trading_days",
                 strategy_version = ResolveStrategyVersion(),
                 code_commit = ResolveCodeCommit(),
-                is_post_stoploss_reentry = !string.IsNullOrWhiteSpace(item.LastStopLossDate),
+                is_post_stoploss_reentry = StockVerdictHelper.IsWithinPostStopLossWindow(item, 14),
                 rank_rule_version = priorityInfo != null ? BuyPriorityRankService.RankRuleVersion : null,
                 priority_rank = priorityInfo != null ? (int?)priorityInfo.Rank : null,
                 priority_candidate_count = priorityInfo != null ? (int?)priorityInfo.CandidateCount : null,

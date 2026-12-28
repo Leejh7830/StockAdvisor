@@ -619,7 +619,7 @@ namespace GateHelper.StockAdvisor.Services
             int nonEmptyTitleCount = 0;
             int parsedDateCount = 0;
             int unparsedRiskTitleCount = 0;
-            bool overheatResolved = false;
+            var resolvedWarningTypes = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < checkCount; i++)
             {
                 var entry = arr[i];
@@ -659,20 +659,22 @@ namespace GateHelper.StockAdvisor.Services
 
                 bool isResolvedOrCancelled = title.Contains("해제") || title.Contains("해소") || title.Contains("미해당") || title.Contains("무혐의") || title.Contains("혐의없음") || title.Contains("철회");
 
-                // 1. [Muse BZ] 거래소 시장경보 (투자주의/투자경고/투자위험/단기과열/매매거래정지 예고, 최근 30일 이내)
-                // 공시는 최신순 정렬이므로 최신 해제 공시가 먼저 발견되면 그보다 과거의 지정 공시로 재점등되지 않도록 차단
-                bool isMarketWarningTitle = title.Contains("매매거래정지 예고") ||
-                                            title.Contains("투자위험") ||
-                                            title.Contains("투자경고") ||
-                                            title.Contains("투자주의") ||
-                                            title.Contains("단기과열");
-                if (isMarketWarningTitle)
+                // 1. [Muse BZ/CC-3] 거래소 시장경보 (투자주의/투자경고/투자위험/단기과열/매매거래정지 예고, 최근 30일 이내)
+                // 공시는 최신순 정렬이며 경보 종류별로 해제·지정을 독립 추적해 '단기과열 해제'가 과거 '투자경고 지정'을 끄지 않게 분리
+                string warnCategory = null;
+                if (title.Contains("매매거래정지 예고")) warnCategory = "매매거래정지 예고";
+                else if (title.Contains("투자위험")) warnCategory = "투자위험";
+                else if (title.Contains("투자경고")) warnCategory = "투자경고";
+                else if (title.Contains("투자주의")) warnCategory = "투자주의";
+                else if (title.Contains("단기과열")) warnCategory = "단기과열";
+
+                if (warnCategory != null)
                 {
-                    if (ageDays <= OverheatWarningLookbackDays && !res.HasOverheatWarning && !overheatResolved)
+                    if (ageDays <= OverheatWarningLookbackDays && !res.HasOverheatWarning && !resolvedWarningTypes.Contains(warnCategory))
                     {
                         if (isResolvedOrCancelled)
                         {
-                            overheatResolved = true;
+                            resolvedWarningTypes.Add(warnCategory);
                         }
                         else
                         {

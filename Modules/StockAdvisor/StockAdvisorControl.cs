@@ -1114,23 +1114,10 @@ namespace GateHelper.StockAdvisor
                     _portfolio.DepositCash += sellProceeds;
                 }
 
-                // 3. [Muse CB] 손절선 준수 청산 시 재진입 대기 기록 저장 (전량 청산 후 당일 재등록/재추천 왕복 차단)
+                // 3. [Muse CB/CC-1] 손절선 준수 청산 시 재진입 대기 기록 저장 (갭 하락 체결 시 원래 손절선과 체결가 중 높은 쪽 기준)
                 if (string.Equals(dlg.ExitReason, "손절선 준수", StringComparison.OrdinalIgnoreCase))
                 {
-                    DateTime mktNow = _activeMarket == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
-                    string slDateStr = mktNow.ToString("yyyy-MM-dd");
-                    string normSl = BuyPriorityRankService.NormalizeCode(item.StockCode);
-                    if (_portfolio.StopLossCooldowns == null)
-                    {
-                        _portfolio.StopLossCooldowns = new Dictionary<string, StopLossCooldownRecord>(StringComparer.OrdinalIgnoreCase);
-                    }
-                    _portfolio.StopLossCooldowns[normSl] = new StopLossCooldownRecord
-                    {
-                        StopLossDate = slDateStr,
-                        StopLossPrice = sellPrice
-                    };
-                    item.LastStopLossDate = slDateStr;
-                    item.LastStopLossPrice = sellPrice;
+                    RecordStopLossCooldown(item, sellPrice);
                 }
 
                 // 4. 포트폴리오 수량 차감 또는 전량 청산 제거
@@ -1225,6 +1212,11 @@ namespace GateHelper.StockAdvisor
                         item.IsReservedBuyOrderSet = false;
                         item.WasReservedBuyCancelAlerted = false;
                     }
+                    // [Muse CC-1] 보유 -> 관심(수량 0) 전환 시 현재가가 손절선 이하(+1% 이내)였다면 HTS 손절 청산으로 자동 인식해 쿨다운 기록
+                    if (!wasWatchlistBeforeEdit && item.Quantity <= 0)
+                    {
+                        TryRecordImplicitStopLossIfTriggered(item);
+                    }
                     var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash);
 
                     SavePortfolio();
@@ -1255,10 +1247,51 @@ namespace GateHelper.StockAdvisor
             var confirm = MessageBox.Show($"[{item.StockName}({item.StockCode})] 종목을 포트폴리오에서 삭제하시겠습니까?", "종목 삭제", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
             if (confirm == DialogResult.Yes)
             {
+                // [Muse CC-1] 보유 종목을 손절선 이하(+1% 이내) 상태에서 삭제하면 HTS 자동청산 반영으로 자동 인식해 당일 재등록 차단
+                if (!item.IsWatchlist)
+                {
+                    TryRecordImplicitStopLossIfTriggered(item);
+                }
                 _portfolio.Items.Remove(item);
                 SavePortfolio();
                 UpdateUi();
                 _ = RefreshMarketThermometerAsync();
+            }
+        }
+
+        private void RecordStopLossCooldown(StockHoldingItem item, decimal exitPrice)
+        {
+            if (item == null || _portfolio == null || string.IsNullOrWhiteSpace(item.StockCode)) return;
+            DateTime mktNow = _activeMarket == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
+            string slDateStr = mktNow.ToString("yyyy-MM-dd");
+            decimal effectiveStop = item.TargetStopPrice > 0m
+                ? item.TargetStopPrice
+                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, _activeMarket == MarketRegion.US ? 2 : 0) : 0m);
+            // [Muse CC-1] 갭 하락 체결로 체결가가 손절선보다 낮아져도 회복 기준은 원래 손절선과 체결가 중 높은 쪽 사용
+            decimal recoveryRefPrice = Math.Max(exitPrice, effectiveStop);
+            string normSl = BuyPriorityRankService.NormalizeCode(item.StockCode);
+            if (_portfolio.StopLossCooldowns == null)
+            {
+                _portfolio.StopLossCooldowns = new Dictionary<string, StopLossCooldownRecord>(StringComparer.OrdinalIgnoreCase);
+            }
+            _portfolio.StopLossCooldowns[normSl] = new StopLossCooldownRecord
+            {
+                StopLossDate = slDateStr,
+                StopLossPrice = recoveryRefPrice
+            };
+            item.LastStopLossDate = slDateStr;
+            item.LastStopLossPrice = recoveryRefPrice;
+        }
+
+        private void TryRecordImplicitStopLossIfTriggered(StockHoldingItem item)
+        {
+            if (item == null) return;
+            decimal effectiveStop = item.TargetStopPrice > 0m
+                ? item.TargetStopPrice
+                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, _activeMarket == MarketRegion.US ? 2 : 0) : 0m);
+            if (effectiveStop > 0m && item.CurrentPrice > 0m && item.CurrentPrice <= effectiveStop * 1.01m)
+            {
+                RecordStopLossCooldown(item, item.CurrentPrice);
             }
         }
 

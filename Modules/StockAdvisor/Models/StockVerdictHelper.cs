@@ -596,14 +596,20 @@ namespace GateHelper.StockAdvisor.Models
                 }
 
                 // [데이터 무결성 방어 2] 수급·재무·공시 조회 실패("데이터없음") 시 안전/중립으로 간주하지 않고 신규 매수 보류
+                // [Muse CC-3] 이미 확인된 시장경보가 있으면 데이터 미수신 보류에도 경보 상태를 병기해 가려지지 않게 함
                 bool isIntelMissing = !item.IsSupplyDataValid || !item.IsFinanceDataValid || !item.IsDisclosureDataValid ||
                                       (!string.IsNullOrEmpty(item.LandmineBadge) && item.LandmineBadge.Contains("데이터없음"));
                 if (isIntelMissing)
                 {
+                    bool hasConfirmedWarn = IsMarketWarningActive(item);
                     info.Type = ActionVerdictType.HoldOrWatch;
-                    info.BadgeText = "관망";
-                    info.TitleText = "[ 수급·재무·공시 데이터 미수신 : 안전 미확인 매수 보류 ]";
-                    info.GuideText = $"차트·점수({item.FinalScore}점)는 양호하나 수급·재무·공시 중 일부 데이터 조회에 실패했습니다. 데이터 없음은 안전이 아니므로 정상 조회 후 진입을 검토하세요.";
+                    info.BadgeText = hasConfirmedWarn ? "관망(경보·미확인)" : "관망";
+                    info.TitleText = hasConfirmedWarn
+                        ? "[ 시장경보 지정 + 일부 데이터 미수신 : 매수 보류 ]"
+                        : "[ 수급·재무·공시 데이터 미수신 : 안전 미확인 매수 보류 ]";
+                    info.GuideText = hasConfirmedWarn
+                        ? $"거래소 시장경보가 확인되었으며 일부 재무·수급 데이터도 미수신 상태입니다. 경보 해제 및 정상 조회 후 진입을 검토하세요."
+                        : $"차트·점수({item.FinalScore}점)는 양호하나 수급·재무·공시 중 일부 데이터 조회에 실패했습니다. 데이터 없음은 안전이 아니므로 정상 조회 후 진입을 검토하세요.";
                     info.BuyPriceText = $"• 매수가: [핵심 데이터 미확인 보류] (재조회 후 기준선: {buy1Str})";
                     info.BackColor = Color.FromArgb(36, 32, 24);
                     info.ForeColor = Color.FromArgb(255, 205, 110);
@@ -980,6 +986,24 @@ namespace GateHelper.StockAdvisor.Models
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// [Muse CC-2] 손절 후 재진입 표본 오염 방지: 손절일로부터 1~maxDays(기본 14일) 이내의 재진입만 true로 태깅한다.
+        /// (오래전 손절 이력이 영구히 is_post_stoploss_reentry=true로 남는 문제 차단)
+        /// </summary>
+        public static bool IsWithinPostStopLossWindow(StockHoldingItem item, int maxDays = 14, DateTime? marketNowOverride = null)
+        {
+            if (item == null || string.IsNullOrWhiteSpace(item.LastStopLossDate)) return false;
+            if (!DateTime.TryParseExact(item.LastStopLossDate.Trim(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out DateTime slDate))
+            {
+                return false;
+            }
+            MarketRegion market = MarketFormatHelper.DetectMarket(item.StockCode);
+            DateTime utcNow = (UtcNowProvider != null ? UtcNowProvider() : DateTime.UtcNow);
+            DateTime mktNow = marketNowOverride ?? TimeZoneInfo.ConvertTimeFromUtc(utcNow, market == MarketRegion.US ? UsEasternTimeZone : KstTimeZone);
+            double elapsedDays = (mktNow.Date - slDate.Date).TotalDays;
+            return elapsedDays >= 1.0 && elapsedDays <= maxDays;
         }
 
         /// <summary>

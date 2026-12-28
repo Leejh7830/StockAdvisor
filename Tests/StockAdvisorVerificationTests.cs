@@ -1926,6 +1926,32 @@ class StockAdvisorVerificationTests
                                 vSlNextDayRecovered.CanBuy &&
                                 slReentryObj != null && slReentryObj["is_post_stoploss_reentry"]?.Value<bool>() == true,
                                 "S17.4 Muse CB: Same-day stop-loss blocks re-buy & auto-add; next-day below stop stays blocked; recovery allows re-entry & logs flag");
+
+                            // S17.5 [Muse CC-2 & CC-3] 14일 초과 손절 이력은 is_post_stoploss_reentry=false; 종류별 해제 분리(단기과열 해제가 투자경고 지정 안 끔); 데이터 미수신 시 경보 병기
+                            var arrMixedRelease = JArray.Parse(@"[
+                                { ""title"": ""단기과열종목 지정해제"", ""datetime"": ""2026-12-25T09:00:00"" },
+                                { ""title"": ""투자경고종목 지정"", ""datetime"": ""2026-12-20T09:00:00"" }
+                            ]");
+                            var rMixed = StockIntelligenceService.ParseDisclosures(arrMixedRelease, refDateBz);
+                            var warnPlusMissing = new StockHoldingItem
+                            {
+                                StockCode = "800006", StockName = "경보및미확인", Quantity = 0,
+                                CurrentPrice = 50000m, RecommendedBuyPrice = 50000m, RecommendedTargetPrice = 58000m,
+                                TargetStopPrice = 47000m, SupportPrice = 48000m, ChangeRate = 0.5m,
+                                FinalScore = 8, ChartScore = 8, RiskScore = 8, Rsi = 48m,
+                                HasMarketWarning = true, LandmineBadge = "데이터없음", MajorSupplyBadge = "메이저 매수",
+                                IsPriceScrapeSuccess = true, IsSupplyDataValid = true, IsFinanceDataValid = false, IsDisclosureDataValid = true
+                            };
+                            var vWarnMissing = StockVerdictHelper.Evaluate(warnPlusMissing);
+                            bool oldSlInWindow = StockVerdictHelper.IsWithinPostStopLossWindow(
+                                new StockHoldingItem { StockCode = "800005", LastStopLossDate = "2026-11-01" },
+                                14,
+                                new DateTime(2026, 12, 27));
+                            AssertTrue(
+                                rMixed.HasOverheatWarning &&
+                                vWarnMissing.BadgeText == "관망(경보·미확인)" && !vWarnMissing.CanBuy &&
+                                !oldSlInWindow,
+                                "S17.5 Muse CC-2/CC-3: Category-scoped release preserves other warning, finance-fail shows 관망(경보·미확인), >14d stop-loss does not taint reentry flag");
                         }
                         finally
                         {

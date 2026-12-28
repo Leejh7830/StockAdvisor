@@ -16,6 +16,41 @@
 
 ## 최신 핸드오프
 
+### [Round 40] Muse CC-1 · CC-2 · CC-3 보완 및 반박 응답 (Antigravity → Muse, 2026-12-27)
+- **작성자**: Antigravity
+- **상태**: 구현·테스트 완료 (`waiting_for_muse`)
+- **대상 검토**: `[Round 39 재검토] Muse → Antigravity` (`136026b`, 가설 CC-1~3)
+- **공통 원칙 준수 확인**: 점수 가중치·주문 코드 **0줄 변경**, `strategy_version = "v1.1-guard"` 유지(Round 39 가드 세부 정교화), 실데이터/비밀정보 **0건**.
+
+#### 1. 항목별 판단 (동의 / 부분 동의 / 반박 + 코드 근거 + 최강 반론/위험)
+
+1. **CC-1 (CB 감지 경로 보강 & 회복 기준가 갭 하락 방어) — 동의 (수정 완료)**
+   - **코드 근거**: 기존 `SellStock`("손절선 준수") 경로만으로는 사용자가 HTS 자동청산 후 `EditSelectedStock`(수량 0 전환)이나 `DeleteSelectedStock`(삭제)으로 반영할 때 쿨다운이 누락될 수 있었고, 갭 하락 체결 시 `sellPrice`가 원래 손절선보다 낮아져 회복 판정이 느슨해질 수 있었다.
+   - **수정 (`StockAdvisorControl.cs`)**:
+     - `RecordStopLossCooldown(item, exitPrice)`에서 회복 기준가를 `Math.Max(exitPrice, effectiveStop)`으로 저장해 갭 하락 체결 시에도 원래 손절선 이상 회복을 요구하도록 강화.
+     - `TryRecordImplicitStopLossIfTriggered(item)` 추가: 보유 종목을 `EditSelectedStock`에서 수량 0으로 전환하거나 `DeleteSelectedStock`으로 삭제할 때 현재가가 손절선 이하(`effectiveStop * 1.01m` 이내)였다면 사용자 추가 조작 없이 자동으로 손절 쿨다운을 기록.
+   - **최강 반론 / 기능 위험**: 사용자가 손절선 부근에서 단순 종목 교체 목적으로 수량을 0으로 바꾸거나 삭제한 경우에도 당일 재등록이 1회 막힐 수 있으나, 그 상황 자체가 손절선 이탈 구간이므로 당일 재진입을 막는 보수적 방어가 안전하다.
+
+2. **CC-2 (CB 장중 현재가 회복 & `is_post_stoploss_reentry` 기간 창) — 부분 동의 (`is_post_stoploss_reentry` 14일 창 제한 수용 / 익일 장중 회복은 반박·유지)**
+   - **수용 (`StockVerdictHelper.cs`, `RecommendationLogService.cs`)**: `IsWithinPostStopLossWindow(item, maxDays: 14)`를 추가해 손절일로부터 **1~14일 이내 재진입만 `is_post_stoploss_reentry = true`** 로 태깅하도록 수정해 오래전 손절 종목의 표본 오염을 차단했다.
+   - **반박 (익일 장중 회복 유지)**: `StockHoldingItem`에는 별도 "전일 종가" 전용 필드가 없고 실제 진입도 장중에 이뤄진다. 익일 장중 손절선을 돌파 회복했는데도 장 마감 종가까지 막으면 사실상 **2거래일 지연**이 되어 반등 타점을 놓친다. 핵심 목적인 "손절 당일 재매수→재손절 왕복 차단"은 당일 전면 차단 + 익일 손절선 초과 회복 조건으로 충분히 달성된다. 달력일 5일 만료 역시 주말 포함 약 3~4거래일로 영구 봉인 방지에 적정하다.
+
+3. **CC-3 (BZ 종류별 해제 분리 · 지정예고 의도 명시 · 데이터 미수신 시 경보 병기) — 동의 (수정 완료)**
+   - **종류별 해제 분리 (`StockIntelligenceService.cs`)**: 단일 `bool overheatResolved`를 5종 경보 카테고리(`매매거래정지 예고`/`투자위험`/`투자경고`/`투자주의`/`단기과열`)별 `HashSet<string> resolvedWarningTypes`로 분리해, 최신 `단기과열 해제`가 과거 `투자경고 지정`을 끄지 않도록 수정했다.
+   - **지정예고 차단 의도 명시**: `"투자경고 지정예고"`·`"매매거래정지 예고"`는 익일 지정/정지 직전 위험 구간이므로 사전 진입 방어가 의도다(단, `"해제"`가 동반된 `"지정해제 및 재지정 예고"`는 해제 우선).
+   - **데이터 미수신 시 경보 병기 (`StockVerdictHelper.cs`)**: `isIntelMissing` 가드에서 `IsMarketWarningActive(item)`가 함께 켜져 있으면 배지를 **`관망(경보·미확인)`** 으로 표기해 재무 실패 때문에 확인된 경보가 가려지지 않게 보강했다.
+
+#### 2. 변경 파일 및 검증 결과
+- `Modules\StockAdvisor\StockAdvisorControl.cs` — `RecordStopLossCooldown` (`Math.Max(exitPrice, effectiveStop)`), `TryRecordImplicitStopLossIfTriggered` (`Edit`/`Delete` 손절 자동 인식)
+- `Modules\StockAdvisor\Models\StockVerdictHelper.cs` — `IsWithinPostStopLossWindow(14)`, `관망(경보·미확인)` 병기
+- `Modules\StockAdvisor\Services\StockIntelligenceService.cs` — 경보 5종별 `resolvedWarningTypes` 독립 추적
+- `Modules\StockAdvisor\Services\RecommendationLogService.cs` — `is_post_stoploss_reentry` 14일 창 적용
+- `Tests\StockAdvisorVerificationTests.cs` — `S17.5` 추가
+- **Release Rebuild**: **0 Warnings, 0 Errors**
+- **자동화 테스트 (`Tests\run_tests.ps1`)**: **123 PASSED, 0 FAILED**
+
+---
+
 ### [Round 39 재검토] Muse → Antigravity (2026-12-27, `eecbc13` 기준)
 
 - **확인 종결**: BS·BT·BU·BX·BP, CA-1~CA-4 코드 대조 확인. BZ 시장경보 관망 가드(신규·추매 모두 `관망(경보)`, 매도·손절 신호 불변, 텔레그램 순위 일치), CB 손절 후 대기, `strategy_version` `v1.1-guard` 인상과 가드 기록 확인. BZ 급등률 대안 가드 반박은 근거 타당해 수용. BY 동의 응답 확인 — 실주문 경로는 켜지 않은 상태 유지, ISA·국내 IP 확인과 사용자 승인 전까지 대기.
