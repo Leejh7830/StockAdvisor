@@ -110,7 +110,11 @@ namespace GateHelper.StockAdvisor.Standalone
             _hostPanel.Font = Control.DefaultFont;
 
             Services.StockThemeManager.ThemeChanged += OnThemeChanged;
-            this.FormClosed += (s, e) => Services.StockThemeManager.ThemeChanged -= OnThemeChanged;
+            this.FormClosed += (s, e) =>
+            {
+                Services.StockThemeManager.ThemeChanged -= OnThemeChanged;
+                Services.StockThemeManager.DetachForm(this);
+            };
 
             try
             {

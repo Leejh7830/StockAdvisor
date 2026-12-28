@@ -54,6 +54,9 @@
 - **검증 결과**:
   - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
   - `Tests\run_tests.ps1`: **125 PASSED, 0 FAILED** (`S17.6`, `S17.7` 신규 통과)
+- **Round 41-hotfix (실행 중 테마 전환 시 내부 버튼/패널 회색 덮어쓰기 수정)**:
+  - **원인**: `MaterialSkinManager.Theme` / `ColorScheme` 변경 시 `_formsToManage`에 등록된 `MaterialForm` 하위 모든 커스텀 버튼·패널의 `BackColor`를 `#323232`로 재귀 덮어쓰는 `UpdateBackgrounds()` 부작용 발생.
+  - **수정**: `StockThemeManager.AttachForm` 직후 `RemoveFormToManage(form)`로 관리 목록에서 분리하고 `ApplyTheme` 시 `ColorScheme`만 교체 + `form.Invalidate(false)`로 타이틀바만 즉시 재도색(`MaterialForm.OnPaint`는 `ColorScheme`을 직접 참조하므로 타이틀바는 정상 변경, 내부 커스텀 버튼/패널 색상은 100% 보존). 아울러 다크 테마 6종의 상단 스트립(`darkPrimary`) 톤을 타이틀바와 일치시켜 이중 줄무늬 제거.
 
 ---
 
