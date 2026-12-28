@@ -32,6 +32,7 @@ namespace GateHelper.StockAdvisor
 
         // UI 컨트롤 요소
         private Panel _pnlHeader;
+        private Label _lblHeaderTitle;
         private Button _btnMarketKr;
         private Button _btnMarketUs;
         private Label _lblTrafficLight;
@@ -46,6 +47,7 @@ namespace GateHelper.StockAdvisor
         private static readonly List<StockAlertLogItem> _alertHistory = new List<StockAlertLogItem>();
         private ToolStripMenuItem _mnuEarningsRadar; // 실적 발표 D-Day 레이더 (부가 도구 메뉴)
         private ToolStripMenuItem _mnuMoneyFlow;     // 자금 흐름 & 섹터·테마 대장주 (부가 도구 메뉴)
+        private ToolStripMenuItem _mnuThemeRoot;     // UI 테마 변경 서브메뉴 (부가 도구 메뉴)
 
         private Timer _autoSyncTimer;
         private DateTime _lastAutoPriceSyncTime = DateTime.MinValue;
@@ -149,6 +151,8 @@ namespace GateHelper.StockAdvisor
             MarketFormatHelper.ActiveMarket = initialMarket;
             InitializeComponent();
             BuildUiLayout();
+            ApplyThemeSpec(StockThemeManager.GetCurrentSpec());
+            StockThemeManager.ThemeChanged += ApplyThemeSpec;
             UpdateMarketToggleStyles();
             var initOpts = Util_Option.LoadUserOptions();
             _enableMarketNews = initOpts.EnableMarketNews;
@@ -1259,16 +1263,55 @@ namespace GateHelper.StockAdvisor
             }
         }
 
+        private void SelectUiTheme(StockThemePreset preset)
+        {
+            try
+            {
+                var opts = Util_Option.LoadUserOptions();
+                opts.UiTheme = preset.ToString();
+                Util_Option.SaveUserOptions(opts);
+            }
+            catch { }
+
+            StockThemeManager.ApplyTheme(preset);
+        }
+
+        private void ApplyThemeSpec(StockThemeSpec spec)
+        {
+            if (spec == null || this.IsDisposed) return;
+
+            if (this.InvokeRequired)
+            {
+                try { this.BeginInvoke(new Action(() => ApplyThemeSpec(spec))); } catch { }
+                return;
+            }
+
+            this.BackColor = spec.HostBackColor;
+            if (_pnlHeader != null) _pnlHeader.BackColor = spec.HeaderBackColor;
+            if (_lblHeaderTitle != null) _lblHeaderTitle.ForeColor = spec.HeaderTitleColor;
+            if (_pnlFooter != null) _pnlFooter.BackColor = spec.FooterBackColor;
+
+            if (_mnuThemeRoot != null)
+            {
+                foreach (ToolStripItem item in _mnuThemeRoot.DropDownItems)
+                {
+                    if (item is ToolStripMenuItem mi && mi.Tag is StockThemePreset p)
+                    {
+                        mi.Checked = (p == spec.Preset);
+                    }
+                }
+            }
+
+            this.Invalidate(true);
+        }
+
         private void RecordStopLossCooldown(StockHoldingItem item, decimal exitPrice)
         {
             if (item == null || _portfolio == null || string.IsNullOrWhiteSpace(item.StockCode)) return;
             DateTime mktNow = _activeMarket == MarketRegion.US ? StockVerdictHelper.UsNow : StockVerdictHelper.KstNow;
             string slDateStr = mktNow.ToString("yyyy-MM-dd");
-            decimal effectiveStop = item.TargetStopPrice > 0m
-                ? item.TargetStopPrice
-                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, _activeMarket == MarketRegion.US ? 2 : 0) : 0m);
-            // [Muse CC-1] 갭 하락 체결로 체결가가 손절선보다 낮아져도 회복 기준은 원래 손절선과 체결가 중 높은 쪽 사용
-            decimal recoveryRefPrice = Math.Max(exitPrice, effectiveStop);
+            // [Muse CC-1 / CD] 갭 하락 체결로 체결가가 손절선보다 낮아져도 회복 기준은 원래 손절선과 체결가 중 높은 쪽 사용
+            decimal recoveryRefPrice = WatchlistAutoReconcileService.ComputeStopLossRecoveryPrice(item, exitPrice, _activeMarket);
             string normSl = BuyPriorityRankService.NormalizeCode(item.StockCode);
             if (_portfolio.StopLossCooldowns == null)
             {
@@ -1285,11 +1328,7 @@ namespace GateHelper.StockAdvisor
 
         private void TryRecordImplicitStopLossIfTriggered(StockHoldingItem item)
         {
-            if (item == null) return;
-            decimal effectiveStop = item.TargetStopPrice > 0m
-                ? item.TargetStopPrice
-                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, _activeMarket == MarketRegion.US ? 2 : 0) : 0m);
-            if (effectiveStop > 0m && item.CurrentPrice > 0m && item.CurrentPrice <= effectiveStop * 1.01m)
+            if (WatchlistAutoReconcileService.ShouldRecordImplicitStopLoss(item, _activeMarket))
             {
                 RecordStopLossCooldown(item, item.CurrentPrice);
             }

@@ -119,6 +119,30 @@ namespace GateHelper.StockAdvisor.Services
             return resetCount;
         }
 
+        /// <summary>
+        /// [Muse CD] 갭 하락 체결 시에도 원래 손절선과 체결가 중 높은 쪽을 회복 기준가로 산출합니다.
+        /// </summary>
+        public static decimal ComputeStopLossRecoveryPrice(StockHoldingItem item, decimal exitPrice, MarketRegion market)
+        {
+            if (item == null) return Math.Max(0m, exitPrice);
+            decimal effectiveStop = item.TargetStopPrice > 0m
+                ? item.TargetStopPrice
+                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, market == MarketRegion.US ? 2 : 0) : 0m);
+            return Math.Max(exitPrice, effectiveStop);
+        }
+
+        /// <summary>
+        /// [Muse CD] 보유 종목이 수정(수량 0) 또는 삭제될 때 현재가가 손절선 +1% 이내인지 판정합니다.
+        /// </summary>
+        public static bool ShouldRecordImplicitStopLoss(StockHoldingItem item, MarketRegion market)
+        {
+            if (item == null) return false;
+            decimal effectiveStop = item.TargetStopPrice > 0m
+                ? item.TargetStopPrice
+                : (item.SupportPrice > 0m ? Math.Round(item.SupportPrice * 0.97m, market == MarketRegion.US ? 2 : 0) : 0m);
+            return effectiveStop > 0m && item.CurrentPrice > 0m && item.CurrentPrice <= effectiveStop * 1.01m;
+        }
+
         private static string NormalizeCode(string code)
         {
             string trimmed = (code ?? string.Empty).Trim();

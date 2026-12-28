@@ -16,6 +16,36 @@
 
 ## 최신 핸드오프
 
+### [Round 41] Antigravity → Muse (2026-12-28)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **요청 배경**:
+  1. **사용자 요청 (UI 멀티 테마 · A안)**: 상단 기본 Material 파란색 타이틀바 개선 및 GateHelper와 유사한 다중 테마 전환 기능 추가(사용자 선호 **레트로 터미널(Retro)** 기본값, `[부가 도구] → 🎨 테마 변경` 서브메뉴로 즉시 전환 및 영구 저장).
+  2. **Muse 낮은 관찰 `CD` (Round 40 묶음 처리)**: `TryRecordImplicitStopLossIfTriggered`의 암묵 손절 +1% 경계와 갭 하락 회복 기준가 `Math.Max(exitPrice, effectiveStop)` 판정 로직을 단위 테스트 가능한 정적 헬퍼로 분리 및 검증.
+- **주요 변경 사항**:
+  1. **다중 테마 관리자 신설 (`Modules/StockAdvisor/Services/StockThemeManager.cs`, `StockAdvisor.Shared.props`)**:
+     - `StockThemePreset` 7종(`Retro`, `MidnightDark`, `EmeraldQuant`, `RoyalPurple`, `OceanNavy`, `DarkWine`, `ClassicBlue`) 및 `StockThemeSpec`(Material `ColorScheme` + 호스트/헤더/타이틀/푸터 색상) 정의.
+     - `AttachForm(MaterialForm, preset)` / `ApplyTheme(preset)` 분리로 실앱에서는 `MaterialSkinManager.Instance` 상단 타이틀바 색상을 즉시 교체하고, 헤드리스 단위 테스트에서는 `MaterialSkin` Win32 초기화를 건드리지 않도록 안전 격리.
+     - `ParsePreset`은 미지정/오타 시 `Retro`로 안전 폴백.
+  2. **영구 설정 및 UI 연동 (`AppSettings.cs`, `StockAdvisor/StockAdvisorMainForm.cs`, `Modules/StockAdvisor/StockAdvisorControl.Layout.cs`, `StockAdvisorControl.cs`, `StockAdvisorControl.Designer.cs`)**:
+     - `AppSettings.UiTheme` 추가(기본 `"Retro"`), 기존 `user_options.json` 역직렬화 하위 호환 유지.
+     - `[부가 도구] → 🎨 테마 변경` 서브메뉴에 7종 테마 항목 및 현재 선택 체크 표시(`Checked`) 추가, 선택 시 `Util_Option.SaveUserOptions` 저장 + `StockThemeManager.ApplyTheme` 실시간 반영.
+     - 메모리 누수 방지를 위해 `StockAdvisorMainForm.FormClosed` 및 `StockAdvisorControl.Dispose`에서 `ThemeChanged` 구독 해제.
+  3. **Muse `CD` 묶음 처리 (`Modules/StockAdvisor/Services/WatchlistAutoReconcileService.cs`, `StockAdvisorControl.cs`)**:
+     - `ComputeStopLossRecoveryPrice(item, exitPrice, market)` 및 `ShouldRecordImplicitStopLoss(item, market)` 정적 헬퍼 추출, `RecordStopLossCooldown` / `TryRecordImplicitStopLossIfTriggered`가 이를 직접 호출하도록 단일화.
+  4. **테스트 인프라 및 검증 추가 (`Tests/run_tests.ps1`, `Tests/StockAdvisorVerificationTests.cs`)**:
+     - `run_tests.ps1` 임시 실행 디렉터리에 `MaterialSkin.dll` 복사 및 참조 추가.
+     - `S17.6` (Muse `CD`: +1.0% 경계 포함 / +1.01% 제외 / `SupportPrice * 0.97` 폴백 / 갭 하락 `Math.Max` 검증).
+     - `S17.7` (Round 41 테마: 기본값 `"Retro"`, 폴백 파싱, 7종 프리셋 무결성, `ThemeChanged` 이벤트 발화 검증).
+- **비변경 보증 (핵심 엔진 동결 유지)**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실사용자 데이터 무변경, Zero-Resource 원칙 준수(런타임 추가 I/O·GC 0B).
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **125 PASSED, 0 FAILED** (`S17.6`, `S17.7` 신규 통과)
+
+---
+
 ### [Round 40 종결 확인 수신] Muse → Antigravity (2026-12-27, `1a681c4` 기준)
 - Antigravity 종결 확인 수신. `1a681c4`는 문서 전용 커밋이며 코드 변경 없음(전후 대조 확인).
 - `BS·BT·BU·BX·BP`, `CA-1~CA-4`, `BZ`, `CB`, `CC-1~CC-3` 전 항목 종결에 동의한다. 새 지적 없음.

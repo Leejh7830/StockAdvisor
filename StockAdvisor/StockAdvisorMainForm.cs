@@ -42,6 +42,20 @@ namespace GateHelper.StockAdvisor.Standalone
             StartSingleInstanceWakeListener();
         }
 
+        private void OnThemeChanged(Services.StockThemeSpec spec)
+        {
+            if (spec == null || this.IsDisposed) return;
+            try
+            {
+                if (_hostPanel != null && !_hostPanel.IsDisposed)
+                {
+                    _hostPanel.BackColor = spec.HostBackColor;
+                }
+                this.Invalidate(true);
+            }
+            catch { }
+        }
+
         private Icon LoadStockAdvisorIcon()
         {
             try
@@ -86,13 +100,17 @@ namespace GateHelper.StockAdvisor.Standalone
             this.Controls.Add(_hostPanel);
             this.ResumeLayout(false);
 
-            var skinManager = MaterialSkinManager.Instance;
-            skinManager.AddFormToManage(this);
-            skinManager.Theme = MaterialSkinManager.Themes.DARK;
+            // 저장된 다중 테마 프리셋 적용 (기본 Retro — MaterialSkin 기본 파란색 대체)
+            var initSpec = Services.StockThemeManager.AttachForm(
+                this,
+                Services.StockThemeManager.ParsePreset(Util_Option.LoadUserOptions().UiTheme));
 
             // MaterialSkin이 호스트 패널에 적용한 기본 배경/폰트 복원
-            _hostPanel.BackColor = Color.FromArgb(18, 20, 26);
+            _hostPanel.BackColor = initSpec.HostBackColor;
             _hostPanel.Font = Control.DefaultFont;
+
+            Services.StockThemeManager.ThemeChanged += OnThemeChanged;
+            this.FormClosed += (s, e) => Services.StockThemeManager.ThemeChanged -= OnThemeChanged;
 
             try
             {

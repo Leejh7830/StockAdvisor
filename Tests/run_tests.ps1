@@ -67,11 +67,15 @@ New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 try {
     Copy-Item $exePath $tempDir -Force
     Copy-Item (Join-Path $releaseDir "Newtonsoft.Json.dll") $tempDir -Force
+    $materialSkinDll = Join-Path $releaseDir "MaterialSkin.dll"
+    if (Test-Path $materialSkinDll) {
+        Copy-Item $materialSkinDll $tempDir -Force
+    }
 
     $testExe = Join-Path $tempDir "StockAdvisorVerificationTests.exe"
     $srcFile = Join-Path $PSScriptRoot "StockAdvisorVerificationTests.cs"
 
-    & $csc /nologo /target:exe /out:$testExe /r:"$tempDir\StockAdvisor.exe" /r:"$tempDir\Newtonsoft.Json.dll" /r:System.Drawing.dll /r:System.Windows.Forms.dll $srcFile
+    & $csc /nologo /target:exe /out:$testExe /r:"$tempDir\StockAdvisor.exe" /r:"$tempDir\Newtonsoft.Json.dll" /r:"$tempDir\MaterialSkin.dll" /r:System.Drawing.dll /r:System.Windows.Forms.dll $srcFile
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     & $testExe

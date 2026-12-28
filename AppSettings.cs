@@ -43,6 +43,9 @@ namespace GateHelper
         public bool EnableKrAlerts { get; set; }
         public bool EnableUsAlerts { get; set; }
 
+        // UI 테마 프리셋 이름 (기본: GateHelper Retro 감성 다크)
+        public string UiTheme { get; set; }
+
         public AppSettings() // 옵션 변수들
         {
             RemoveDuplicates = true;
@@ -67,6 +70,7 @@ namespace GateHelper
             EnableMoneyFlowLeader = false;
             EnableKrAlerts = true;
             EnableUsAlerts = true;
+            UiTheme = "Retro";
         }
     }
 }

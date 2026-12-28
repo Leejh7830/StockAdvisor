@@ -1952,6 +1952,52 @@ class StockAdvisorVerificationTests
                                 vWarnMissing.BadgeText == "관망(경보·미확인)" && !vWarnMissing.CanBuy &&
                                 !oldSlInWindow,
                                 "S17.5 Muse CC-2/CC-3: Category-scoped release preserves other warning, finance-fail shows 관망(경보·미확인), >14d stop-loss does not taint reentry flag");
+
+                            // S17.6 [Muse CD] 암묵 손절 +1% 경계(ShouldRecordImplicitStopLoss) 및 갭하락 회복 기준가(ComputeStopLossRecoveryPrice) 단위 검증
+                            var slBorderWithin = new StockHoldingItem { StockCode = "800010", TargetStopPrice = 10000m, CurrentPrice = 10100m }; // 정확히 +1.0% -> 암묵 손절 기록
+                            var slBorderAbove = new StockHoldingItem { StockCode = "800010", TargetStopPrice = 10000m, CurrentPrice = 10101m };  // +1.01% -> 기록 안 함
+                            var slFallbackSupport = new StockHoldingItem { StockCode = "800011", TargetStopPrice = 0m, SupportPrice = 10000m, CurrentPrice = 9790m }; // effectiveStop = 9700, 9790 <= 9797 -> 기록
+                            decimal recGapDown = WatchlistAutoReconcileService.ComputeStopLossRecoveryPrice(slBorderWithin, 9200m, MarketRegion.KR);
+                            decimal recAboveStop = WatchlistAutoReconcileService.ComputeStopLossRecoveryPrice(slBorderWithin, 10050m, MarketRegion.KR);
+                            AssertTrue(
+                                WatchlistAutoReconcileService.ShouldRecordImplicitStopLoss(slBorderWithin, MarketRegion.KR) &&
+                                !WatchlistAutoReconcileService.ShouldRecordImplicitStopLoss(slBorderAbove, MarketRegion.KR) &&
+                                WatchlistAutoReconcileService.ShouldRecordImplicitStopLoss(slFallbackSupport, MarketRegion.KR) &&
+                                recGapDown == 10000m &&
+                                recAboveStop == 10050m,
+                                "S17.6 Muse CD: Implicit stop-loss +1% boundary & gap-down recovery price Math.Max(exitPrice, effectiveStop)");
+
+                            // S17.7 [Round 41] 멀티 테마 매니저 기본값(Retro) · 파싱 · 이벤트 발화 검증
+                            var defaultSettings = new GateHelper.AppSettings();
+                            var parsedFallback = StockThemeManager.ParsePreset("NonExistentTheme");
+                            var parsedEmerald = StockThemeManager.ParsePreset("EmeraldQuant");
+                            bool allSchemesValid = StockThemeManager.AllPresets.Count == 7;
+                            foreach (var ts in StockThemeManager.AllPresets)
+                            {
+                                if (string.IsNullOrWhiteSpace(ts.Key) || string.IsNullOrWhiteSpace(ts.DisplayName) ||
+                                    ts.HostBackColor.IsEmpty || ts.HeaderBackColor.IsEmpty || ts.HeaderTitleColor.IsEmpty || ts.FooterBackColor.IsEmpty)
+                                    allSchemesValid = false;
+                            }
+                            StockThemePreset? firedPreset = null;
+                            Action<StockThemeSpec> themeHandler = s => firedPreset = s?.Preset;
+                            StockThemeManager.ThemeChanged += themeHandler;
+                            try
+                            {
+                                StockThemeManager.ApplyTheme(StockThemePreset.MidnightDark);
+                            }
+                            finally
+                            {
+                                StockThemeManager.ThemeChanged -= themeHandler;
+                                StockThemeManager.ApplyTheme(StockThemePreset.Retro);
+                            }
+                            AssertTrue(
+                                defaultSettings.UiTheme == "Retro" &&
+                                parsedFallback == StockThemePreset.Retro &&
+                                parsedEmerald == StockThemePreset.EmeraldQuant &&
+                                allSchemesValid &&
+                                firedPreset == StockThemePreset.MidnightDark &&
+                                StockThemeManager.CurrentPreset == StockThemePreset.Retro,
+                                "S17.7 Round 41 Theme: Default Retro preset, fallback parsing, 7 valid MaterialSchemes, and ThemeChanged event");
                         }
                         finally
                         {

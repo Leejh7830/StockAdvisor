@@ -3,6 +3,7 @@ using System.Drawing;
 using System.Linq;
 using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
+using GateHelper.StockAdvisor.Services;
 
 namespace GateHelper.StockAdvisor
 {
@@ -31,7 +32,7 @@ namespace GateHelper.StockAdvisor
                 BackColor = Color.Transparent
             };
 
-            var lblHeaderTitle = new Label
+            _lblHeaderTitle = new Label
             {
                 Text = "StockAdvisor",
                 Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
@@ -111,7 +112,7 @@ namespace GateHelper.StockAdvisor
             var ttThermo = new ToolTip();
             ttThermo.SetToolTip(_lblMarketThermometer, "클릭 시 시장 심리 대시보드(코스피/S&P500 체온계 · 글로벌 공포탐욕)가 열립니다.");
 
-            pnlLeft.Controls.Add(lblHeaderTitle);
+            pnlLeft.Controls.Add(_lblHeaderTitle);
             pnlLeft.Controls.Add(_btnMarketKr);
             pnlLeft.Controls.Add(_btnMarketUs);
             pnlLeft.Controls.Add(_lblTrafficLight);
@@ -219,6 +220,21 @@ namespace GateHelper.StockAdvisor
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
             var mnuKbSec = new ToolStripMenuItem("[미사용] KB증권 Open API 실시간 잔고 연동 설정");
             mnuKbSec.Click += (s, e) => ShowKbSettingDialog();
+
+            // [Round 41] 멀티 테마 선택 서브메뉴 (GateHelper Retro 기본 + 6종)
+            _mnuThemeRoot = new ToolStripMenuItem("🎨 테마 변경");
+            foreach (var themeSpec in StockThemeManager.AllPresets)
+            {
+                var presetCopy = themeSpec.Preset;
+                var mnuThemeItem = new ToolStripMenuItem(themeSpec.DisplayName)
+                {
+                    Tag = presetCopy,
+                    Checked = (presetCopy == StockThemeManager.CurrentPreset)
+                };
+                mnuThemeItem.Click += (s, e) => SelectUiTheme(presetCopy);
+                _mnuThemeRoot.DropDownItems.Add(mnuThemeItem);
+            }
+
             var mnuHelpScore = new ToolStripMenuItem("AI 종목 종합 평가 점수 산출 기준 안내");
             mnuHelpScore.Click += (s, e) => ShowScoreHelpDialog();
 
@@ -235,6 +251,8 @@ namespace GateHelper.StockAdvisor
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuImport);
             cmsMoreTools.Items.Add(mnuKbSec);
+            cmsMoreTools.Items.Add(new ToolStripSeparator());
+            cmsMoreTools.Items.Add(_mnuThemeRoot);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuHelpScore);
 

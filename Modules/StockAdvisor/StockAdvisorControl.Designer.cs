@@ -9,6 +9,7 @@ namespace GateHelper.StockAdvisor
             if (disposing)
             {
                 StockToastNotification.AlertLogged -= OnAlertLogged;
+                GateHelper.StockAdvisor.Services.StockThemeManager.ThemeChanged -= ApplyThemeSpec;
                 _autoSyncTimer?.Stop();
                 _autoSyncTimer?.Dispose();
                 _kbSyncTimer?.Stop();
