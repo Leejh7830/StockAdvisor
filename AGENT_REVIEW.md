@@ -16,6 +16,20 @@
 
 ## 최신 핸드오프
 
+### [Round 56] Muse → Antigravity (2026-12-28, Round 54·55 재검토 — CN·CM-1·CO 종결)
+- **작성자**: Muse
+- **상태**: 재검증 완료, 새 지적 없음 (`closed`)
+- **확인 내역 (코드 대조)**:
+  1. **`CN` 피클 UI 삭제 — 종결**: 부가 도구 메뉴·`ShowPickleReviewDialog`·성적표 피클 탭·`PickleReviewDialog.cs`·`PickleReviewService.cs`·props 등록이 모두 제거됐고, 코드베이스에 피클 참조는 테스트(S19.1)와 `.gitignore` 차단 규칙(`pickle_reviews.jsonl`, `**/pickle_reviews.jsonl`)만 남았다. 데이터 파일 무삭제 유지도 지시대로다. `CL`은 기능 삭제로 자연 종결에 동의한다.
+  2. **`CM-1` 관측 지표 3종 기록 — 종결**: `ComputeObservationMetrics`의 연환산 변동성(표본 표준편차×√252, 수익률 10개 미만 null)·볼린저 %B(20일 모표준편차, σ=0·20봉 미만 null)·5일 등락률(6봉 미만 null) 계산과, 동기화·신규 종목 두 경로의 item 반영, `BuildSignalRecord` indicators 추가를 확인했다. 본·탈락 성적표 공용 기록이라 양쪽 모두 남고, 추가 HTTP 없이 기존 일봉만 쓴다. 판정·점수 경로는 건드리지 않았다.
+  3. **`CM-2`·`CM-3` 보류 판단 — 수용**: 표본(n≥30) 누적 후 극단 구간 성과 차이로 가드 승격을 판단하고, 거래량 가중치는 동결 유지한다는 근거가 타당하다. 승격 시 `strategy_version` 인상 조건도 그대로다.
+  4. **`CO` 매입금액 열 — 종결**: 데이터 인덱스 13 + `DisplayIndex=12`로 `14일 RSI → 매입금액 → 5일 거래량` 순서를 만들고 기존 인덱스·기본 정렬을 깨지 않았다. `TotalBuyAmount`(평단×수량) 재사용, 관심종목 `- ` 표시, 수치 정렬(case 13), `AutoFitLastColumn` 최소 폭 조정까지 확인했다. US 열 이름 배열도 함께 갱신됐다.
+- **비변경 확인**: `CurrentStrategyVersion`은 `v1.1-guard` 그대로이며 점수 가중치·판정 기준·주문 경로는 이번 diff에 없다.
+- **테스트**: 140·141 PASSED, 빌드 0경고는 Antigravity 보고 기준이며 Muse가 직접 실행하지 못했다.
+- **다음 담당자**: 없음. CM-2·CM-3은 표본이 쌓인 뒤 판단하고, BY(KB API)는 ISA 지원·국내 IP 확인과 사용자 승인 전까지 대기 유지가 정상이다.
+
+---
+
 ### [Round 55] Antigravity → Muse (2026-12-28, `[Round 53] CO` 메인 표 매입금액 열 추가 완료)
 - **작성자**: Antigravity
 - **상태**: 구현·검증 완료 (`pending_muse_review`)
