@@ -2331,6 +2331,55 @@ class StockAdvisorVerificationTests
                                 coCmpDesc.Compare(lviBig, lviSmall) < 0 &&
                                 coCmpDesc.Compare(lviSmall, lviWatch) < 0,
                                 "S20.5 Muse CO: Purchase amount formats BuyPrice*Quantity for KR/US, '-' for watchlist, and sorts numerically (case 13)");
+
+                            // ============================================================
+                            // [Suite 21] Muse CP — 성적표 4종 _meta 자동 이관 및 실패 시 폴백·무손실 검증
+                            // ============================================================
+                            string tempRootCp = Path.Combine(Path.GetTempPath(), "stockadvisor_cp_" + Guid.NewGuid().ToString("N"));
+                            string tempMetaCp = Path.Combine(tempRootCp, "_meta");
+                            string tempFailRootCp = Path.Combine(Path.GetTempPath(), "stockadvisor_cp_fail_" + Guid.NewGuid().ToString("N"));
+                            try
+                            {
+                                Directory.CreateDirectory(tempRootCp);
+                                Directory.CreateDirectory(tempMetaCp);
+                                File.WriteAllText(Path.Combine(tempRootCp, "recommendations.jsonl"), "{\"id\":1}\n{\"id\":2}\n", System.Text.Encoding.UTF8);
+                                File.WriteAllText(Path.Combine(tempMetaCp, "recommendations.jsonl"), "{\"id\":1}\n", System.Text.Encoding.UTF8); // 기존 타겟 병합 테스트
+                                File.WriteAllText(Path.Combine(tempRootCp, "outcomes.jsonl"), "{\"out\":1}\n", System.Text.Encoding.UTF8);
+                                File.WriteAllText(Path.Combine(tempRootCp, "rejected_signals.jsonl"), "{\"rej\":1}\n", System.Text.Encoding.UTF8);
+                                File.WriteAllText(Path.Combine(tempRootCp, "rejected_outcomes.jsonl"), "{\"rejout\":1}\n", System.Text.Encoding.UTF8);
+
+                                var migOk = RecommendationLogService.MigrateScorecardFilesToMeta(tempRootCp, tempMetaCp);
+                                var mergedRecs = File.ReadAllLines(Path.Combine(tempMetaCp, "recommendations.jsonl"));
+                                bool allMoved = migOk.Success && !migOk.UsedFallback && migOk.MovedCount == 4 &&
+                                                mergedRecs.Length == 2 &&
+                                                File.Exists(Path.Combine(tempMetaCp, "outcomes.jsonl")) &&
+                                                File.Exists(Path.Combine(tempMetaCp, "rejected_signals.jsonl")) &&
+                                                File.Exists(Path.Combine(tempMetaCp, "rejected_outcomes.jsonl")) &&
+                                                !File.Exists(Path.Combine(tempRootCp, "recommendations.jsonl")) &&
+                                                !File.Exists(Path.Combine(tempRootCp, "outcomes.jsonl"));
+                                AssertTrue(allMoved,
+                                    "S21.1 Muse CP: Migrates all 4 scorecard files to _meta with dedup merge and cleans legacy root");
+
+                                // S21.2 이동 실패 시 폴백 + 경고 + 기존 루트 원본 100% 보존
+                                Directory.CreateDirectory(tempFailRootCp);
+                                string blockedMetaPath = Path.Combine(tempFailRootCp, "_meta");
+                                File.WriteAllText(blockedMetaPath, "blocker file preventing directory creation", System.Text.Encoding.UTF8);
+                                string legacyRecFail = Path.Combine(tempFailRootCp, "recommendations.jsonl");
+                                File.WriteAllText(legacyRecFail, "{\"keep\":true}\n", System.Text.Encoding.UTF8);
+
+                                var migFail = RecommendationLogService.MigrateScorecardFilesToMeta(tempFailRootCp, blockedMetaPath);
+                                AssertTrue(
+                                    !migFail.Success && migFail.UsedFallback &&
+                                    !string.IsNullOrWhiteSpace(migFail.Warning) &&
+                                    File.Exists(legacyRecFail) &&
+                                    File.ReadAllText(legacyRecFail).Contains("\"keep\":true"),
+                                    "S21.2 Muse CP: Failed _meta migration falls back to legacy root with warning and zero data loss");
+                            }
+                            finally
+                            {
+                                if (Directory.Exists(tempRootCp)) Directory.Delete(tempRootCp, true);
+                                if (Directory.Exists(tempFailRootCp)) Directory.Delete(tempFailRootCp, true);
+                            }
                         }
                         finally
                         {

@@ -15,8 +15,9 @@
   & "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\MSBuild.exe" StockAdvisor.csproj /p:Configuration=Release /t:Rebuild
   ```
 - **빌드 무결성 원칙**: **0 Warnings, 0 Errors** 무결점 유지 필수.
-- **🔒 실제 사용자 데이터 철벽 보호**:
+- **🔒 실제 사용자 데이터 철벽 보호 및 `_meta` 단일 관리 원칙**:
   - `bin\Release\_meta\stock_portfolio.dat`, `stock_trade_journal.json`, `stock_alert_history.json`, `user_options.json`은 실제 투자 데이터이므로 절대 삭제·초기화·덮어쓰기 금지.
+  - **향후 새로 생성되는 모든 사용자 관련 파일(설정·캐시·이력·성적표·복기 등)은 반드시 `_meta/` 폴더 하위에만 생성·관리하며, 저장소 루트나 실행 파일 루트에 직접 생성하지 않는다.** (`.gitignore`에서 `_meta/` 및 `**/_meta/` 통째 차단 유지).
 - **📦 Git 커밋 및 푸시 슬림화 원칙**:
   - **커밋(`git commit`)**: 독립된 기능이나 버그가 완전히 완결·검증되었을 때 의미 있는 단위로 수행.
   - **원격 푸시(`git push`)**: 전체 작업 덩어리가 마무리되었거나 사용자가 명시적으로 요청했을 때 수행.

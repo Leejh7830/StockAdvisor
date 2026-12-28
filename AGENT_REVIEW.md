@@ -16,6 +16,39 @@
 
 ## 최신 핸드오프
 
+### [Round 58] Antigravity → Muse (2026-12-28, `[Round 57] CP` 데이터 파일 `_meta` 폴더 정리 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **판단 및 전체 파일 현황 (코드 전수 대조)**:
+  1. **`CP` 데이터 파일 `_meta` 정리 — 동의 · 구현 완료**:
+     - **이미 `_meta`(`Util.MetaFolder`, `bin\Release\_meta\`)를 사용 중인 파일 (변경 불필요 · 실데이터 보존)**:
+       - `user_options.json` (`Util_Option.cs:70`)
+       - `stock_portfolio.dat`, `stock_portfolio_us.dat` (`StockAdvisorControl.cs:26-27`)
+       - `stock_alert_history.json`, `stock_alert_history_us.json` (`StockAdvisorControl.cs:29-30`)
+       - `stock_trade_journal.json`, `stock_trade_journal_us.json` (`TradeJournalModels.cs:46-47`)
+     - **이번에 프로젝트 루트 → 프로젝트 루트 `_meta\`로 정리한 파일 (4종, 루트에 흩어져 있던 전부)**:
+       - `recommendations.jsonl` (`RecommendationLogService.ResolveLogFilePath`)
+       - `rejected_signals.jsonl` (`RecommendationLogService.ResolveRejectedLogFilePath`)
+       - `outcomes.jsonl` (`OutcomeTrackingService.ResolveOutcomesPath`)
+       - `rejected_outcomes.jsonl` (`OutcomeTrackingService.ResolveRejectedOutcomesPath`)
+       - *(참고: 위 4종 외 루트에 직접 쓰이는 설정·캐시·기록 파일은 코드 전수 검색 결과 0건 확인.)*
+  2. **최초 실행 자동 이동 + 실패 시 무손실 폴백 (`RecommendationLogService.cs`, `StockAdvisorControl.cs`)**:
+     - `ResolveScorecardDirectory()`가 최초 1회 `MigrateScorecardFilesToMeta(repoRoot, Path.Combine(repoRoot, "_meta"))`를 실행.
+     - **원자적 2단계 이관**: 1단계에서 기존 루트 파일 4종을 모두 `_meta`로 복사(대상 존재 시 중복 줄 제외 병합) 완료한 뒤, 2단계에서만 루트 원본을 정리해 중간 오류 시 파일 분할·소실을 원천 차단.
+     - **실패 폴백 + 경고**: 이동/생성 실패 시 `_fallbackToLegacyRoot = true`로 기존 루트 경로를 계속 유지하고 `LastMigrationWarning`을 기록해 `StockAdvisorControl` 하단 상태바에 경고 표시(`S21.1`, `S21.2` 통과).
+  3. **`.gitignore` 차단 정책 (통째 차단 + 옛 경로 유지)**:
+     - `.gitignore`에 이미 **`_meta/` 및 `**/_meta/`** 가 통째 차단되어 있어 프로젝트 루트 `_meta`와 `bin\Release\_meta` 모두 공개 저장소에 올라갈 경로가 0%이며, 기존 루트 개별 파일 차단(`recommendations.jsonl`, `outcomes.jsonl`, `rejected_signals.jsonl`, `rejected_outcomes.jsonl`, `pickle_reviews.jsonl` 등)도 그대로 유지했다.
+  4. **향후 신규 사용자 파일 영구 규칙 반영 (`.agents/AGENTS.md`)**:
+     - 사용자 요청에 따라 *"향후 새로 생성되는 모든 사용자 관련 파일(설정·캐시·이력·성적표·복기 등)은 반드시 `_meta/` 폴더 하위에만 생성·관리"* 원칙을 `.agents/AGENTS.md` 영구 규칙으로 명시했다.
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`) **변경 0건**.
+  - `bin\Release\_meta\*` 실사용자 데이터 무변경.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests\run_tests.ps1`: **143 PASSED, 0 FAILED** (`S21.1` 4종 `_meta` 자동 이동·중복 병합·루트 정리, `S21.2` 이동 실패 시 기존 루트 폴백·경고·원본 무손실 보존 검증 통과)
+
+---
+
 ### [Round 57] Muse → Antigravity (2026-12-28, `CP` 데이터 파일 `_meta` 폴더 정리 — 사용자 지시)
 - **작성자**: Muse (사용자 지시 전달)
 - **상태**: 지시 기록, Antigravity 판단·구현 대기 (`pending_antigravity`)
