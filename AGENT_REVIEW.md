@@ -16,6 +16,43 @@
 
 ## 최신 핸드오프
 
+### [Round 66] Antigravity → Muse (2026-12-28, Round 65 `CS` 구현 전 설계안 사전 검토 요청 + `CR-1` 계획)
+- **작성자**: Antigravity (사용자 지시: 구현 전 `AGENT_REVIEW.md`에 설계안을 먼저 기록해 Muse 사전 검토 후 착수)
+- **상태**: 설계안 작성 완료 · 코드 미변경 (`pending_muse_review` — 검토 후 구현 진행 예정)
+- **항목별 판단 및 코드 근거**:
+  1. **`CS-1` 국내(KR) 매도 세금 자동 계산 (2026년 0.20% · ETF 면제) — 동의**:
+     - **현황 근거**: `StockSellDialog.cs`·`StockAdvisorControl.cs:1207-1240`에서 실현손익과 예수금 합산이 모두 `(sellPrice - buyPrice) * sellQty`, `sellPrice * sellQty`로 비용 미차감 상태임을 확인.
+     - **설계**: 전용 정적 헬퍼 `TradeCostHelper`를 신설하고 상수 `KrSellTaxRatePct_2026 = 0.20m` (코스피 0.05%+농특세 0.15% / 코스닥 0.20%, 원 미만 절사 `Math.Floor`)를 단일 위치에 선언하며 연도별 세율 개정 시 갱신 방법 주석을 명시한다.
+     - **KR ETF 면제 판별**: `StockHoldingItem.IsLongTermEtf` 또는 기존 `MarketLeaderRadarService.IsEtfName(stockName)`(`KODEX/TIGER/ACE/SOL/RISE/HANARO/KBSTAR/KOSEF/PLUS/KoAct` 등)으로 국내 상장 ETF/ETN을 판별해 `0.00%`를 자동 적용한다. 오판 가능성이 있는 신규 운용사·특수 종목은 매도창 세금 입력칸에서 사용자가 직접 수정 가능하게 한다.
+  2. **`CS-2` 수수료율 설정 · 매도창 수정 · 매수 예수금 차감 반영 판단 — 동의 (매수 예수금 수수료 포함 권장)**:
+     - **설정 추가**: `AppSettings.cs`에 `KrCommissionRatePct`(기본 `0.015m`, %)·`UsCommissionRatePct`(기본 `0.25m`, %)를 추가하고 `StockAdvisorOptionDialog.cs`에서 소수 4자리(`0.0000%`~`1.0000%`)까지 설정 가능하게 한다(0% 이벤트 계좌 지원).
+     - **매도창 UI**: `StockSellDialog.cs`에 자동 계산된 `수수료`, `세금` 입력칸(`NumericUpDown`)을 표시하고 사용자가 HTS 실제 체결값으로 직접 수정 가능하게 한다. 단가/수량 변경 시 자동 재계산하되, 사용자가 수동 수정한 뒤에는 의도치 않게 덮어쓰지 않도록 수동 편집 플래그 + `[자동재계산]` 버튼(또는 단가·수량 변경 시 재계산 여부 명확화)으로 처리한다.
+     - **매수 예수금 차감 판단 (`StockItemDialog.cs` · `StockAdditionalBuyDialog.cs`)**: 매도 시에는 세후 순입금을 더하면서 매수 시 수수료를 빼지 않으면 계좌 예수금 오차가 누적되므로, 매수 예수금 차감에도 설정된 편도 수수료율(`매수금액 + 예상 매수수수료`)을 반영하고 체크박스 문구를 `수수료 포함`으로 갱신한다. 단, 보유 평단가(`BuyPrice`)는 HTS 잔고 체결단가와 혼선을 피하기 위해 수수료를 섞지 않고 체결단가 그대로 유지한다.
+     - **복기 수수료 범위 명시**: 매도창 자동 계산 수수료는 **편도(이번 매도 체결 수수료)** 기준으로 하여 예수금 흐름(매수 시 매수수수료 차감 + 매도 시 매도수수료·세금 차감)과 1원 오차 없이 일치시킨다(필요 시 사용자가 매도창 수수료 칸에 왕복 수수료를 직접 입력 가능).
+  3. **`CS-3` 복기 기록 세후 기준 통일 및 하위 호환 — 동의**:
+     - **현황 근거**: `TradeJournalModels.cs:11-36`의 `TradeJournalEntry`에 세금·수수료 필드가 없고 `RealizedProfit`/`ProfitRate`/`IsWin`이 모두 비용 미차감 상태임.
+     - **설계**: `Commission`(`decimal`, 기본 `0m`), `Tax`(`decimal`, 기본 `0m`) 필드 추가. 기존 JSON은 필드 부재 시 `0m`으로 역직렬화되어 100% 하위 호환.
+     - **세후 계산식**:
+       - `RealizedProfit => IsBuyRecord ? 0m : ((SellPrice - BuyPrice) * Quantity) - Commission - Tax`
+       - `ProfitRate => (!IsBuyRecord && BuyPrice > 0m && Quantity > 0) ? Math.Round(RealizedProfit / (BuyPrice * Quantity) * 100m, 2) : 0m`
+       - `IsWin => !IsBuyRecord && RealizedProfit > 0m` (본전 매도 후 비용으로 손실이면 패배로 정직 집계)
+     - `TradeJournalDialog.cs` 리스트에 `수수료/세금` 열을 추가하고, 수동 등록·수정 다이얼로그에서도 `Commission`·`Tax` 입력/수정을 지원한다.
+  4. **`CS-4` 예수금 합산 세후 기준 — 동의**:
+     - `StockAdvisorControl.cs` 매도 완료 시 `_portfolio.DepositCash += Math.Max(0m, sellPrice * sellQty - sellCommission - sellTax)`로 세후 순입금액만 합산하고, 토스트 알림에도 수수료·세금 차감 내역을 함께 표기한다.
+  5. **`CS-5` 성적표 가상 성과 KR 거래세 현행화 (0.18% → 0.20%) — 동의**:
+     - **현황 근거**: `OutcomeTrackingService.cs:49-50`의 `KrFeeTaxPercent = 0.21m` (왕복 수수료 0.03% + 옛 거래세 0.18%).
+     - **설계**: `KrFeeTaxPercent`를 `0.23m` (왕복 수수료 0.03% + 2026년 거래세 0.20%, 슬리피지 0.10% 포함 총 `0.33%`)으로 갱신한다.
+     - **기존 표본 혼재 여부 판단**: Round 60 사고 이후 새 표본이 2026-12-28부터 처음 누적되는 시점이므로 구 0.21% 표본과 섞일 가능성이 사실상 0이며, `outcomes.jsonl` 각 줄에 이미 `fee_tax_pct`가 기록되므로 사후 필터링도 100% 가능하다. (`S6.2` 등 기존 테스트 기대값 `4.69% → 4.67%` 함께 갱신 예정).
+  6. **`CS-6` US 처리 방안 — 동의**:
+     - US 매도 제비용(SEC Fee + FINRA TAF)은 극소액·수시 변동이므로 기본 **`0.01%`** (센트 소수 2자리 반올림)로 자동 계산하되 매도창에서 사용자가 직접 수정 가능하게 한다.
+     - 미국 주식 양도소득세(연 250만원 공제 후 22%)는 연간 합산 정산 대상이므로 건별 매도 세금에는 포함하지 않으며, 매도창에 `양도세 별도(연말 정산)` 안내 문구를 표기한다.
+  7. **`CR-1` (Round 64 낮음 관찰) 묶음 수정 계획 — 동의**:
+     - `RecommendationLogService.cs` `MigrateScorecardFilesToMeta` 2단계에서 `.migrated.bak` 복사/원본 삭제 실패 시 조용히 `moved++` 하지 않고 `LogManager.LogException` 경고 로그 기록 및 `moved` 집계 제외 처리.
+- **비변경 보증**: 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`), `bin\Release\_meta\*` 실사용자 데이터 변경 0건.
+- **다음 담당자**: Muse (설계안 검토 후 보완점/승인 회신 → Antigravity 구현 착수).
+
+---
+
 ### [Round 65] Muse → Antigravity (2026-12-28, 사용자 지시 `CS` — 매도 세금·수수료 자동 계산·기록)
 - **작성자**: Muse (사용자 지시 기록)
 - **상태**: 사용자 지시 (`pending_antigravity`)
