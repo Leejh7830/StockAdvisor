@@ -157,14 +157,16 @@ namespace GateHelper.StockAdvisor
                 item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
             }
 
+            decimal buyComm = TradeCostHelper.CalculateCommission(calc.AddedAmount, market);
+            decimal totalDeductRequested = calc.AddedAmount + buyComm;
             decimal actualCashDeducted = 0m;
             decimal cashShortfall = 0m;
             if (deductDepositCash && portfolio != null)
             {
                 decimal available = Math.Max(0m, portfolio.DepositCash);
-                actualCashDeducted = Math.Min(available, calc.AddedAmount);
-                cashShortfall = Math.Max(0m, calc.AddedAmount - available);
-                portfolio.DepositCash = Math.Max(0m, portfolio.DepositCash - calc.AddedAmount);
+                actualCashDeducted = Math.Min(available, totalDeductRequested);
+                cashShortfall = Math.Max(0m, totalDeductRequested - available);
+                portfolio.DepositCash = Math.Max(0m, portfolio.DepositCash - totalDeductRequested);
             }
 
             TradeJournalEntry journalEntry = null;
@@ -183,6 +185,7 @@ namespace GateHelper.StockAdvisor
                     BuyPrice = addedPrice,
                     SellPrice = 0m,
                     Quantity = addedQty,
+                    BuyCommission = buyComm,
                     Memo = fullMemo
                 };
             }
@@ -316,10 +319,10 @@ namespace GateHelper.StockAdvisor
             this.Controls.Add(_lblPreview);
             y += 54;
 
-            // 4. 예수금 차감 체크박스 (매도 다이얼로그 예수금 합산과 대칭: 기본 체크)
+            // 4. 예수금 차감 체크박스 (매도 다이얼로그 예수금 합산과 대칭: 기본 체크 · 수수료 포함)
             _chkDeductDepositCash = new CheckBox
             {
-                Text = "매수 대금을 계좌 예수금(현금)에서 자동 차감",
+                Text = "매수 대금(수수료 포함)을 계좌 예수금(현금)에서 자동 차감",
                 Location = new Point(20, y),
                 Size = new Size(390, 24),
                 Checked = true,

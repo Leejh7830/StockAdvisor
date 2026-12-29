@@ -15,14 +15,24 @@ namespace GateHelper.StockAdvisor
 
         private NumericUpDown _numSellPrice;
         private NumericUpDown _numSellQty;
+        private NumericUpDown _numBuyCommission;
+        private NumericUpDown _numSellCommission;
+        private NumericUpDown _numSellTax;
+        private Label _lblTaxRuleNote;
         private Label _lblEstProfit;
         private ComboBox _cboExitReason;
         private TextBox _txtMemo;
         private CheckBox _chkRegisterJournal;
         private CheckBox _chkAddToDepositCash;
+        private bool _isUpdatingAutoCosts = false;
+        private bool _userEditedCosts = false;
 
         public decimal SellPrice => _numSellPrice.Value;
         public int SellQuantity => (int)_numSellQty.Value;
+        public decimal BuyCommission => _numBuyCommission.Value;
+        public decimal SellCommission => _numSellCommission.Value;
+        public decimal SellTax => _numSellTax.Value;
+        public decimal NetProceeds => (_numSellPrice.Value * (int)_numSellQty.Value) - _numSellCommission.Value - _numSellTax.Value;
         public bool RegisterToTradeJournal => _chkRegisterJournal.Checked;
         public bool AddProceedsToDepositCash => _chkAddToDepositCash.Checked;
         public string ExitReason => _cboExitReason.SelectedItem?.ToString() ?? "수동 청산";
@@ -33,13 +43,14 @@ namespace GateHelper.StockAdvisor
             _item = item ?? throw new ArgumentNullException(nameof(item));
             _market = MarketFormatHelper.DetectMarket(_item.StockCode);
             InitializeUi();
+            RecalculateAutoCosts(force: true);
             UpdateEstimatedProfit();
         }
 
         private void InitializeUi()
         {
             this.Text = $"종목 판매 — {_item.StockName}";
-            this.Size = new Size(440, 442);
+            this.Size = new Size(465, 580);
             this.FormBorderStyle = FormBorderStyle.FixedDialog;
             this.MaximizeBox = false;
             this.MinimizeBox = false;
@@ -97,7 +108,7 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.White,
                 Font = new Font("Malgun Gothic", 10f, FontStyle.Bold)
             };
-            _numSellPrice.ValueChanged += (s, e) => UpdateEstimatedProfit();
+            _numSellPrice.ValueChanged += (s, e) => { RecalculateAutoCosts(force: false); UpdateEstimatedProfit(); };
             SmartPriceStepHelper.Attach(_numSellPrice);
 
             var btnCurPrice = CreateSmallQuickButton("현재가", new Point(315, y), 85);
@@ -135,7 +146,7 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.White,
                 Font = new Font("Malgun Gothic", 10f, FontStyle.Bold)
             };
-            _numSellQty.ValueChanged += (s, e) => UpdateEstimatedProfit();
+            _numSellQty.ValueChanged += (s, e) => { RecalculateAutoCosts(force: false); UpdateEstimatedProfit(); };
 
             var btnHalf = CreateSmallQuickButton("50%", new Point(315, y), 40);
             btnHalf.Click += (s, e) => _numSellQty.Value = Math.Max(1, maxQty / 2);
@@ -147,13 +158,118 @@ namespace GateHelper.StockAdvisor
             this.Controls.Add(_numSellQty);
             this.Controls.Add(btnHalf);
             this.Controls.Add(btnAll);
-            y += 40;
+            y += 38;
 
-            // 4. 예상 실현 손익 박스
+            // 3-2. [Muse CS / CT-1 / CT-5] 수수료 및 매도 세금 자동 계산 + 수동 수정 영역
+            decimal ratePct = TradeCostHelper.GetConfiguredCommissionRatePct(_market);
+            string unitStr = isUs ? "$" : "원";
+
+            var lblSellComm = new Label
+            {
+                Text = $"매도 수수료 ({unitStr})",
+                Location = new Point(20, y + 4),
+                Size = new Size(105, 22),
+                ForeColor = Color.FromArgb(215, 228, 245)
+            };
+            _numSellCommission = new NumericUpDown
+            {
+                Location = new Point(130, y),
+                Size = new Size(115, 25),
+                Minimum = 0,
+                Maximum = 100000000,
+                ThousandsSeparator = true,
+                DecimalPlaces = isUs ? 2 : 0,
+                BackColor = Color.FromArgb(28, 34, 48),
+                ForeColor = Color.White,
+                Font = new Font("Malgun Gothic", 9.2f)
+            };
+            _numSellCommission.ValueChanged += (s, e) =>
+            {
+                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                UpdateEstimatedProfit();
+            };
+
+            var lblBuyComm = new Label
+            {
+                Text = "매수수수료",
+                Location = new Point(252, y + 4),
+                Size = new Size(68, 22),
+                ForeColor = Color.FromArgb(165, 185, 210),
+                Font = new Font("Malgun Gothic", 8.2f)
+            };
+            _numBuyCommission = new NumericUpDown
+            {
+                Location = new Point(322, y),
+                Size = new Size(105, 25),
+                Minimum = 0,
+                Maximum = 100000000,
+                ThousandsSeparator = true,
+                DecimalPlaces = isUs ? 2 : 0,
+                BackColor = Color.FromArgb(28, 34, 48),
+                ForeColor = Color.White,
+                Font = new Font("Malgun Gothic", 9.2f)
+            };
+            _numBuyCommission.ValueChanged += (s, e) =>
+            {
+                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                UpdateEstimatedProfit();
+            };
+
+            this.Controls.Add(lblSellComm);
+            this.Controls.Add(_numSellCommission);
+            this.Controls.Add(lblBuyComm);
+            this.Controls.Add(_numBuyCommission);
+            y += 32;
+
+            var lblSellTax = new Label
+            {
+                Text = isUs ? "제비용 ($)" : "매도 세금 (원)",
+                Location = new Point(20, y + 4),
+                Size = new Size(105, 22),
+                ForeColor = Color.FromArgb(215, 228, 245)
+            };
+            _numSellTax = new NumericUpDown
+            {
+                Location = new Point(130, y),
+                Size = new Size(115, 25),
+                Minimum = 0,
+                Maximum = 100000000,
+                ThousandsSeparator = true,
+                DecimalPlaces = isUs ? 2 : 0,
+                BackColor = Color.FromArgb(28, 34, 48),
+                ForeColor = Color.White,
+                Font = new Font("Malgun Gothic", 9.2f)
+            };
+            _numSellTax.ValueChanged += (s, e) =>
+            {
+                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                UpdateEstimatedProfit();
+            };
+
+            var btnAutoCalc = CreateSmallQuickButton("자동계산", new Point(352, y), 75);
+            btnAutoCalc.Click += (s, e) => { _userEditedCosts = false; RecalculateAutoCosts(force: true); UpdateEstimatedProfit(); };
+
+            this.Controls.Add(lblSellTax);
+            this.Controls.Add(_numSellTax);
+            this.Controls.Add(btnAutoCalc);
+            y += 28;
+
+            _lblTaxRuleNote = new Label
+            {
+                Text = $"수수료율 {ratePct:0.####}% 적용",
+                Location = new Point(130, y),
+                Size = new Size(305, 18),
+                Font = new Font("Malgun Gothic", 8.0f),
+                ForeColor = Color.FromArgb(140, 210, 245)
+            };
+            this.Controls.Add(_lblTaxRuleNote);
+            y += 24;
+
+            // 4. 예상 실현 손익 박스 (세후 왕복 손익 + 예수금 세후 입금액 병기)
             var pnlEst = new Panel
             {
                 Location = new Point(20, y),
-                Size = new Size(380, 42),
+                Size = new Size(408, 52),
                 BackColor = Color.FromArgb(24, 30, 44),
                 BorderStyle = BorderStyle.FixedSingle
             };
@@ -161,19 +277,19 @@ namespace GateHelper.StockAdvisor
             {
                 Dock = DockStyle.Fill,
                 TextAlign = ContentAlignment.MiddleCenter,
-                Font = new Font("Malgun Gothic", 9.5f, FontStyle.Bold),
+                Font = new Font("Malgun Gothic", 9.0f, FontStyle.Bold),
                 ForeColor = Color.FromArgb(0, 230, 140)
             };
             pnlEst.Controls.Add(_lblEstProfit);
             this.Controls.Add(pnlEst);
-            y += 54;
+            y += 62;
 
-            // 5. 판매 대금 예수금 자동 합산 체크박스 (디폴트 체크됨)
+            // 5. 판매 대금 예수금 자동 합산 체크박스 (디폴트 체크됨 — 세후 순입금액 기준)
             _chkAddToDepositCash = new CheckBox
             {
-                Text = "판매 대금을 계좌 예수금(현금)에 자동 합산",
+                Text = "세후 판매 대금(매도금 − 매도수수료 − 세금)을 예수금에 자동 합산",
                 Location = new Point(20, y),
-                Size = new Size(380, 24),
+                Size = new Size(410, 24),
                 Checked = true,
                 ForeColor = Color.FromArgb(120, 235, 175),
                 Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
@@ -338,18 +454,50 @@ namespace GateHelper.StockAdvisor
             return btn;
         }
 
+        private void RecalculateAutoCosts(bool force)
+        {
+            if (_userEditedCosts && !force) return;
+
+            decimal sellAmount = _numSellPrice.Value * (int)_numSellQty.Value;
+            decimal buyAmount = _item.BuyPrice * (int)_numSellQty.Value;
+            decimal ratePct = TradeCostHelper.GetConfiguredCommissionRatePct(_market);
+            decimal sellComm = TradeCostHelper.CalculateCommission(sellAmount, _market, ratePct);
+            decimal buyComm = TradeCostHelper.CalculateCommission(buyAmount, _market, ratePct);
+            var taxRes = TradeCostHelper.CalculateSellTax(sellAmount, _market, _item.StockName, _item.IsLongTermEtf);
+
+            _isUpdatingAutoCosts = true;
+            try
+            {
+                _numSellCommission.Value = Math.Max(0m, Math.Min(_numSellCommission.Maximum, sellComm));
+                _numBuyCommission.Value = Math.Max(0m, Math.Min(_numBuyCommission.Maximum, buyComm));
+                _numSellTax.Value = Math.Max(0m, Math.Min(_numSellTax.Maximum, taxRes.TaxAmount));
+                _lblTaxRuleNote.Text = $"수수료 {ratePct:0.####}% | {taxRes.TaxRuleLabel}";
+                _lblTaxRuleNote.ForeColor = taxRes.IsEtfExempt
+                    ? Color.FromArgb(110, 240, 175)
+                    : Color.FromArgb(145, 200, 245);
+            }
+            finally
+            {
+                _isUpdatingAutoCosts = false;
+            }
+        }
+
         private void UpdateEstimatedProfit()
         {
             decimal sellPrice = _numSellPrice.Value;
             int qty = (int)_numSellQty.Value;
             decimal buyPrice = _item.BuyPrice;
-            decimal pnl = (sellPrice - buyPrice) * qty;
-            decimal rate = buyPrice > 0 ? Math.Round((sellPrice - buyPrice) / buyPrice * 100m, 2) : 0m;
+            decimal totalCost = _numBuyCommission.Value + _numSellCommission.Value + _numSellTax.Value;
+            decimal netPnl = ((sellPrice - buyPrice) * qty) - totalCost;
+            decimal buyTotal = buyPrice * qty;
+            decimal netRate = buyTotal > 0m ? Math.Round(netPnl / buyTotal * 100m, 2) : 0m;
+            decimal netProceeds = (sellPrice * qty) - _numSellCommission.Value - _numSellTax.Value;
             string mode = (qty >= _item.Quantity) ? "전량 청산" : $"부분 매도 (잔여 {_item.Quantity - qty:N0}주)";
 
-            _lblEstProfit.Text = $"[{mode}]  예상 손익: {MarketFormatHelper.FormatSignedAmount(pnl, _market)} ({rate:+0.00;-0.00}%)";
-            if (pnl > 0) _lblEstProfit.ForeColor = Color.FromArgb(0, 230, 140);
-            else if (pnl < 0) _lblEstProfit.ForeColor = Color.FromArgb(255, 100, 110);
+            _lblEstProfit.Text = $"[{mode}] 세후 손익: {MarketFormatHelper.FormatSignedAmount(netPnl, _market)} ({netRate:+0.00;-0.00}%)\n" +
+                                 $"예수금 순입금: {MarketFormatHelper.FormatPrice(netProceeds, _market)} (총비용 {MarketFormatHelper.FormatPrice(totalCost, _market)})";
+            if (netPnl > 0) _lblEstProfit.ForeColor = Color.FromArgb(0, 230, 140);
+            else if (netPnl < 0) _lblEstProfit.ForeColor = Color.FromArgb(255, 100, 110);
             else _lblEstProfit.ForeColor = Color.FromArgb(200, 210, 225);
         }
     }

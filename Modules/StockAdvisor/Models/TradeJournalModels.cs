@@ -6,6 +6,119 @@ using Newtonsoft.Json;
 namespace GateHelper.StockAdvisor.Models
 {
     /// <summary>
+    /// [Muse CS / CT-1~CT-5] 매수·매도 수수료 및 증권거래세·제비용 단일 계산 SSOT
+    ///
+    /// [연도별 국내 증권거래세율 갱신 가이드]
+    /// - 2026년 기준: 코스피 0.05%(증권거래세) + 0.15%(농어촌특별세) = 0.20%, 코스닥 0.20% (합산 동일 0.20%)
+    /// - 국내 상장 ETF / ETN: 증권거래세법상 거래세 0.00% 면제
+    /// - 향후 세법 개정 시 아래 `KrSellTaxRatePct_2026` 상수 1곳을 갱신하고,
+    ///   성적표 가상 성과 기준(`OutcomeTrackingService.KrFeeTaxPercent`)도 함께 맞춥니다.
+    /// </summary>
+    public static class TradeCostHelper
+    {
+        public const decimal DefaultKrCommissionRatePct = 0.015m; // 국내 온라인 표준 0.015% (편도)
+        public const decimal DefaultUsCommissionRatePct = 0.25m;  // 미국 온라인 표준 0.25% (편도)
+        public const decimal KrSellTaxRatePct_2026 = 0.20m;       // 2026년 국내 일반주식 매도세율 0.20%
+        public const decimal UsSellFeeRatePct = 0.01m;            // 미국 SEC/FINRA 제비용 기본 0.01% (양도세 연말 별도 정산)
+
+        /// <summary>
+        /// 테스트에서 AppSettings 파일 I/O 없이 시장별 수수료율을 주입할 때 사용 (실앱에서는 null)
+        /// </summary>
+        public static Func<MarketRegion, decimal> CommissionRateProviderOverride { get; set; }
+
+        public static decimal GetConfiguredCommissionRatePct(MarketRegion market)
+        {
+            if (CommissionRateProviderOverride != null)
+            {
+                return ClampRate(CommissionRateProviderOverride(market));
+            }
+
+            try
+            {
+                var opts = Util_Option.LoadUserOptions();
+                if (opts != null)
+                {
+                    return market == MarketRegion.US
+                        ? ClampRate(opts.UsCommissionRatePct)
+                        : ClampRate(opts.KrCommissionRatePct);
+                }
+            }
+            catch { }
+
+            return market == MarketRegion.US ? DefaultUsCommissionRatePct : DefaultKrCommissionRatePct;
+        }
+
+        public static decimal ClampRate(decimal ratePct)
+        {
+            if (ratePct < 0m) return 0m;
+            if (ratePct > 5m) return 5m;
+            return ratePct;
+        }
+
+        /// <summary>
+        /// 국내 상장 ETF/ETN 거래세 면제 여부 판별 (IsLongTermEtf 플래그 또는 종목명 브랜드/ETF·ETN 키워드)
+        /// </summary>
+        public static bool IsTaxExemptKrEtfOrEtn(string stockName, bool isLongTermEtf = false)
+        {
+            if (isLongTermEtf) return true;
+            if (string.IsNullOrWhiteSpace(stockName)) return false;
+
+            string upper = stockName.ToUpperInvariant();
+            if (upper.Contains("ETN") || upper.Contains("ETF") || upper.Contains("KOACT") || upper.StartsWith("1Q "))
+            {
+                return true;
+            }
+            return Services.MarketLeaderRadarService.IsEtfStock(stockName);
+        }
+
+        /// <summary>
+        /// 편도 위탁수수료 계산 (KR: 원 미만 절사, US: 센트 소수 2자리 반올림)
+        /// </summary>
+        public static decimal CalculateCommission(decimal amount, MarketRegion market, decimal? customRatePct = null)
+        {
+            if (amount <= 0m) return 0m;
+            decimal ratePct = customRatePct.HasValue ? ClampRate(customRatePct.Value) : GetConfiguredCommissionRatePct(market);
+            if (ratePct <= 0m) return 0m;
+
+            decimal raw = amount * (ratePct / 100m);
+            return market == MarketRegion.US
+                ? Math.Round(raw, 2, MidpointRounding.AwayFromZero)
+                : Math.Floor(raw);
+        }
+
+        /// <summary>
+        /// 매도 세금/제비용 계산
+        /// - KR 일반주식: 2026년 0.20% (원 미만 절사)
+        /// - KR ETF/ETN: 0.00% 면제
+        /// - US: SEC/FINRA 제비용 0.01% (센트 반올림, 양도세 별도)
+        /// </summary>
+        public static (decimal TaxAmount, bool IsEtfExempt, string TaxRuleLabel) CalculateSellTax(
+            decimal sellAmount,
+            MarketRegion market,
+            string stockName,
+            bool isLongTermEtf = false)
+        {
+            if (market == MarketRegion.US)
+            {
+                decimal usFee = sellAmount > 0m
+                    ? Math.Round(sellAmount * (UsSellFeeRatePct / 100m), 2, MidpointRounding.AwayFromZero)
+                    : 0m;
+                return (usFee, false, $"SEC/FINRA {UsSellFeeRatePct:0.00}% · 양도세 별도");
+            }
+
+            if (IsTaxExemptKrEtfOrEtn(stockName, isLongTermEtf))
+            {
+                return (0m, true, "ETF/ETN 거래세 면제 (0%)");
+            }
+
+            decimal krTax = sellAmount > 0m
+                ? Math.Floor(sellAmount * (KrSellTaxRatePct_2026 / 100m))
+                : 0m;
+            return (krTax, false, $"2026 거래세 {KrSellTaxRatePct_2026:0.00}%");
+        }
+    }
+
+    /// <summary>
     /// 독립 매매 복기 및 전략 승률 통계 기록 항목 (AI 진단평가 로직과 100% 분리)
     /// </summary>
     public class TradeJournalEntry
@@ -23,19 +136,36 @@ namespace GateHelper.StockAdvisor.Models
         public decimal BuyPrice { get; set; } = 0m;
         public decimal SellPrice { get; set; } = 0m;
         public int Quantity { get; set; } = 0;
+        /// <summary>
+        /// [Muse CS/CT-1] 매수 수수료 (기존 기록은 0으로 로드되어 100% 하위 호환)
+        /// </summary>
+        public decimal BuyCommission { get; set; } = 0m;
+        /// <summary>
+        /// [Muse CS/CT-1] 매도 수수료 (기존 기록은 0으로 로드되어 100% 하위 호환)
+        /// </summary>
+        public decimal Commission { get; set; } = 0m;
+        /// <summary>
+        /// [Muse CS] 매도 세금·제비용 (KR 거래세 / US SEC·FINRA, 기존 기록은 0으로 로드)
+        /// </summary>
+        public decimal Tax { get; set; } = 0m;
         public string Memo { get; set; } = string.Empty;
 
         [JsonIgnore]
         public bool IsBuyRecord => string.Equals(TradeType, "추가매수", StringComparison.OrdinalIgnoreCase);
 
         [JsonIgnore]
-        public decimal RealizedProfit => IsBuyRecord ? 0m : (SellPrice - BuyPrice) * Quantity;
+        public decimal TotalCost => BuyCommission + Commission + Tax;
 
         [JsonIgnore]
-        public decimal ProfitRate => (!IsBuyRecord && BuyPrice > 0m) ? Math.Round((SellPrice - BuyPrice) / BuyPrice * 100m, 2) : 0m;
+        public decimal RealizedProfit => IsBuyRecord ? 0m : ((SellPrice - BuyPrice) * Quantity) - TotalCost;
 
         [JsonIgnore]
-        public bool IsWin => !IsBuyRecord && SellPrice > BuyPrice;
+        public decimal ProfitRate => (!IsBuyRecord && BuyPrice > 0m && Quantity > 0)
+            ? Math.Round(RealizedProfit / (BuyPrice * Quantity) * 100m, 2)
+            : 0m;
+
+        [JsonIgnore]
+        public bool IsWin => !IsBuyRecord && RealizedProfit > 0m;
     }
 
     /// <summary>

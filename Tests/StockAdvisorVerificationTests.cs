@@ -437,8 +437,8 @@ class StockAdvisorVerificationTests
                 var rows1 = File.ReadAllLines(tempOut).Select(ParseJsonRawDates).ToList();
                 var kr5 = rows1.First(x => x["ticker"]?.ToString() == "005930" && x["horizon_days"]?.Value<int>() == 5);
                 var us5 = rows1.First(x => x["ticker"]?.ToString() == "NVDA" && x["horizon_days"]?.Value<int>() == 5);
-                AssertTrue(kr5["ts"]?.ToString() == krTs && kr5["gross_return_pct"]?.Value<decimal>() == 5.00m && kr5["net_return_pct"]?.Value<decimal>() == 4.69m,
-                    "S6.2 KR 5d exact ticker+ts join, gross +5.00% vs net +4.69%");
+                AssertTrue(kr5["ts"]?.ToString() == krTs && kr5["gross_return_pct"]?.Value<decimal>() == 5.00m && kr5["net_return_pct"]?.Value<decimal>() == 4.67m,
+                    "S6.2 KR 5d exact ticker+ts join, gross +5.00% vs net +4.67% (2026 0.20% tax)");
                 AssertTrue(us5["ts"]?.ToString() == usTs && us5["gross_return_pct"]?.Value<decimal>() == 10.00m && us5["net_return_pct"]?.Value<decimal>() == 9.39m,
                     "S6.3 US 5d exact ticker+ts join, gross +10.00% vs net +9.39%");
 
@@ -540,16 +540,16 @@ class StockAdvisorVerificationTests
                                r0660_5["first_hit"]?.ToString() == "same_day_both",
                         "S6.9 Same-day target+stop touch flagged honestly as first_hit='same_day_both'");
 
-                    // [S6.10] 익일 시가 진입 수익률(102000->105000 = +2.94% - 0.31% = +2.63%), 지수 초과수익(+4.69% - 2.00% = +2.69%), 요약 표본규칙(n<30)
+                    // [S6.10] 익일 시가 진입 수익률(102000->105000 = +2.94% - 0.33% = +2.61%), 지수 초과수익(+4.67% - 2.00% = +2.67%), 요약 표본규칙(n<30)
                     var summaries = OutcomeTrackingService.SummarizeOutcomes(tempOutV2);
                     var sum5 = summaries.FirstOrDefault(s => s.HorizonDays == 5 && s.HorizonUnit == "trading_days");
                     AssertTrue(r5930_5["next_open_price"]?.Value<decimal>() == 102000m &&
-                               r5930_5["next_open_net_return_pct"]?.Value<decimal>() == 2.63m &&
+                               r5930_5["next_open_net_return_pct"]?.Value<decimal>() == 2.61m &&
                                r5930_5["benchmark_return_pct"]?.Value<decimal>() == 2.00m &&
-                               r5930_5["excess_return_pct"]?.Value<decimal>() == 2.69m &&
+                               r5930_5["excess_return_pct"]?.Value<decimal>() == 2.67m &&
                                r5930_5["window_definition"]?.ToString() == "T+1_to_T+N_trading_days" &&
                                sum5 != null && sum5.SampleCount == 2 && !sum5.MeetsMinSampleThreshold,
-                        "S6.10 Next-open return, benchmark excess return (+2.69%), window_definition, and min-sample guard verified");
+                        "S6.10 Next-open return, benchmark excess return (+2.67%), window_definition, and min-sample guard verified");
 
                     // [Muse H·K] 오래된 신호(신호일 2026-08-01)에 최근 11월 캔들만 조회된 경우(>14일 갭 & 신호일 이전 캔들 없음)
                     // -> unverifiable_window_expired 마커 기록(재조회 차단) + SummarizeOutcomes 집계 제외
@@ -769,14 +769,20 @@ class StockAdvisorVerificationTests
                     addItem.IsReservedBuyOrderSet = true;
                     addItem.WasReservedBuyCancelAlerted = true;
                     var addPortfolio = new PortfolioData { DepositCash = 200000m };
+                    var prevCommProviderS8 = TradeCostHelper.CommissionRateProviderOverride;
+                    TradeCostHelper.CommissionRateProviderOverride = m => m == MarketRegion.US ? 0.25m : 0.015m;
+                    try
+                    {
                     var addRes = StockAdditionalBuyDialog.ApplyAdditionalBuy(
                         addItem, addPortfolio, 5, 13000m, deductDepositCash: true, registerJournal: true, memo: "눌림 추매", market: MarketRegion.KR);
+                    // 65,000 + floor(65,000 * 0.015%) = 65,009원 차감 -> 200,000 - 65,009 = 134,991원
                     AssertTrue(addRes.Applied && addItem.Quantity == 15 && addItem.BuyPrice == 11000m &&
                                !addItem.IsReservedBuyOrderSet && !addItem.WasReservedBuyCancelAlerted &&
-                               addPortfolio.DepositCash == 135000m &&
+                               addPortfolio.DepositCash == 134991m &&
                                addRes.JournalEntry != null && addRes.JournalEntry.IsBuyRecord &&
+                               addRes.JournalEntry.BuyCommission == 9m &&
                                addRes.JournalEntry.RealizedProfit == 0m && !addRes.JournalEntry.IsWin,
-                        "S8.2 ApplyAdditionalBuy updates qty/avg, clears reserved-buy flags, deducts cash, creates buy journal entry");
+                        "S8.2 ApplyAdditionalBuy updates qty/avg, clears reserved-buy flags, deducts cash+buyFee, creates buy journal entry");
 
                     var vZeroQty = StockAdditionalBuyDialog.ValidateInput(0, 10000m, 10000m, MarketRegion.KR);
                     var vZeroPrice = StockAdditionalBuyDialog.ValidateInput(5, 0m, 10000m, MarketRegion.KR);
@@ -785,35 +791,43 @@ class StockAdvisorVerificationTests
                     AssertTrue(!vZeroQty.IsValid && !vZeroPrice.IsValid && vSwap.IsValid && vSwap.NeedsConfirmation && vOk.IsValid && !vOk.NeedsConfirmation,
                         "S8.3 Additional-buy input validation blocks <=0 and flags swap/outlier suspect");
 
-                    // [Muse AA] 예수금보다 추가 매입액이 클 때 실제 차감액과 부족분을 분리 반환(조용한 전액 차감 과장 방지)
+                    // [Muse AA/CS] 예수금보다 추가 매입액(+수수료)이 클 때 실제 차감액과 부족분을 분리 반환(조용한 전액 차감 과장 방지)
                     var lowCashPortfolio = new PortfolioData { DepositCash = 20000m };
                     var lowCashItem = CreateHealthyBuyCandidate();
                     lowCashItem.Quantity = 2;
                     lowCashItem.BuyPrice = 10000m;
                     var clampRes = StockAdditionalBuyDialog.ApplyAdditionalBuy(
                         lowCashItem, lowCashPortfolio, 5, 10000m, deductDepositCash: true, registerJournal: false, memo: "", market: MarketRegion.KR);
+                    // 50,000 + floor(50,000 * 0.015%) = 50,007원 요청 -> 부족분 30,007원
                     AssertTrue(clampRes.Applied && clampRes.AddedAmount == 50000m &&
-                               clampRes.ActualCashDeducted == 20000m && clampRes.CashShortfall == 30000m &&
+                               clampRes.ActualCashDeducted == 20000m && clampRes.CashShortfall == 30007m &&
                                lowCashPortfolio.DepositCash == 0m,
-                        "S8.4 Muse AA: Cash clamp reports ActualCashDeducted (20000) and CashShortfall (30000) transparently");
+                        "S8.4 Muse AA/CS: Cash clamp reports ActualCashDeducted (20000) and CashShortfall (30007 incl fee) transparently");
 
-                    // [신규 매수 예수금 차감] 보유 전환 차감 · 체크 해제 미차감 · 부족 클램프 · 기본값 검증
+                    // [신규 매수 예수금 차감] 보유 전환 차감(수수료 포함) · 체크 해제 미차감 · 부족 클램프 · 기본값 검증
                     var newBuyPort = new PortfolioData { DepositCash = 500000m };
-                    var buyDeductOk = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 5, 70000m, deductRequested: true);
-                    AssertTrue(buyDeductOk.Deducted && buyDeductOk.RequestedAmount == 350000m &&
-                               buyDeductOk.ActualDeducted == 350000m && buyDeductOk.Shortfall == 0m &&
-                               newBuyPort.DepositCash == 150000m,
-                        "S8.5 New buy / convert-to-holding deducts qty*buyPrice from DepositCash");
+                    var buyDeductOk = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 5, 70000m, deductRequested: true, market: MarketRegion.KR);
+                    // 350,000 + floor(350,000 * 0.015%) = 350,052원 차감 -> 잔액 149,948원
+                    AssertTrue(buyDeductOk.Deducted && buyDeductOk.RequestedAmount == 350052m &&
+                               buyDeductOk.ActualDeducted == 350052m && buyDeductOk.Shortfall == 0m &&
+                               newBuyPort.DepositCash == 149948m,
+                        "S8.5 New buy / convert-to-holding deducts qty*buyPrice + buyCommission from DepositCash");
 
-                    var buyDeductOff = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 2, 50000m, deductRequested: false);
-                    AssertTrue(!buyDeductOff.Deducted && buyDeductOff.ActualDeducted == 0m && newBuyPort.DepositCash == 150000m,
+                    var buyDeductOff = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 2, 50000m, deductRequested: false, market: MarketRegion.KR);
+                    AssertTrue(!buyDeductOff.Deducted && buyDeductOff.ActualDeducted == 0m && newBuyPort.DepositCash == 149948m,
                         "S8.6 Unchecked deduct option leaves DepositCash untouched (no double deduction)");
 
-                    var buyClamp = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 4, 50000m, deductRequested: true);
-                    AssertTrue(buyClamp.Deducted && buyClamp.RequestedAmount == 200000m &&
-                               buyClamp.ActualDeducted == 150000m && buyClamp.Shortfall == 50000m &&
+                    var buyClamp = StockItemDialog.ApplyDepositCashDeduction(newBuyPort, 4, 50000m, deductRequested: true, market: MarketRegion.KR);
+                    // 200,000 + floor(200,000 * 0.015%) = 200,030원 요청 -> 실차감 149,948원, 부족분 50,082원
+                    AssertTrue(buyClamp.Deducted && buyClamp.RequestedAmount == 200030m &&
+                               buyClamp.ActualDeducted == 149948m && buyClamp.Shortfall == 50082m &&
                                newBuyPort.DepositCash == 0m,
-                        "S8.7 New buy cash shortfall clamps to 0 and reports ActualDeducted + Shortfall (AA rule)");
+                        "S8.7 New buy cash shortfall clamps to 0 and reports ActualDeducted + Shortfall incl fee (AA/CS rule)");
+                    }
+                    finally
+                    {
+                        TradeCostHelper.CommissionRateProviderOverride = prevCommProviderS8;
+                    }
 
                     var watchItemForDlg = CreateHealthyBuyCandidate();
                     watchItemForDlg.Quantity = 0;
@@ -2416,6 +2430,96 @@ class StockAdvisorVerificationTests
                                         File.ReadAllText(Path.Combine(tempUnifiedMeta, "recommendations.jsonl")).Contains("\"cq2\":1");
                                     AssertTrue(untouchedOnPureResolve && migratedOnOptIn,
                                         "S21.4 Muse CQ-2: ResolveScorecardDirectory is pure (no file move) and only explicit RunOneTimeLegacyMigration migrates with .migrated.bak");
+
+                                    // [S22.1~S22.5] Muse CS / CT-1~CT-5 / CR-1: 매도 세금·수수료 자동 계산, 세후 복기·하위호환, US 제비용, 백업 실패 경고
+                                    var prevCommS22 = TradeCostHelper.CommissionRateProviderOverride;
+                                    try
+                                    {
+                                        TradeCostHelper.CommissionRateProviderOverride = m => m == MarketRegion.US ? 0.25m : 0.015m;
+
+                                        // S22.1 KR 일반주 0.20%, KR ETF/ETN 면제(0%), US SEC/FINRA 0.01%
+                                        var krTaxNormal = TradeCostHelper.CalculateSellTax(1000000m, MarketRegion.KR, "삼성전자", isLongTermEtf: false);
+                                        var krTaxEtf = TradeCostHelper.CalculateSellTax(1000000m, MarketRegion.KR, "KODEX 200", isLongTermEtf: false);
+                                        var krTaxKoAct = TradeCostHelper.CalculateSellTax(1000000m, MarketRegion.KR, "KoAct AI인프라액티브", isLongTermEtf: false);
+                                        var krTaxEtn = TradeCostHelper.CalculateSellTax(1000000m, MarketRegion.KR, "신한 인버스 ETN", isLongTermEtf: false);
+                                        var usTax = TradeCostHelper.CalculateSellTax(10000m, MarketRegion.US, "NVDA", isLongTermEtf: false);
+                                        AssertTrue(
+                                            krTaxNormal.TaxAmount == 2000m && !krTaxNormal.IsEtfExempt &&
+                                            krTaxEtf.TaxAmount == 0m && krTaxEtf.IsEtfExempt && krTaxEtf.TaxRuleLabel.Contains("ETF/ETN") &&
+                                            krTaxKoAct.TaxAmount == 0m && krTaxKoAct.IsEtfExempt &&
+                                            krTaxEtn.TaxAmount == 0m && krTaxEtn.IsEtfExempt &&
+                                            usTax.TaxAmount == 1.00m && usTax.TaxRuleLabel.Contains("양도세 별도"),
+                                            "S22.1 Muse CS/CT-5: KR 0.20% tax, KR ETF/ETN/KoAct 0% exempt with label, US 0.01% SEC/FINRA with cap-gains note");
+
+                                        // S22.2 시장별 편도 수수료 및 0% 무료 계좌
+                                        decimal krComm = TradeCostHelper.CalculateCommission(1000000m, MarketRegion.KR);
+                                        decimal usComm = TradeCostHelper.CalculateCommission(1000m, MarketRegion.US);
+                                        decimal freeComm = TradeCostHelper.CalculateCommission(1000000m, MarketRegion.KR, customRatePct: 0m);
+                                        AssertTrue(krComm == 150m && usComm == 2.50m && freeComm == 0m,
+                                            "S22.2 Muse CS: Commission calculates KR floor(0.015%), US round2(0.25%), and 0% free account");
+
+                                        // S22.3 복기 세후 왕복 손익/수익률/승패 및 구 JSON 하위 호환(비용 0 로드)
+                                        var breakEvenEntry = new TradeJournalEntry
+                                        {
+                                            TradeType = "매도",
+                                            BuyPrice = 10000m,
+                                            SellPrice = 10000m,
+                                            Quantity = 10,
+                                            BuyCommission = 15m,
+                                            Commission = 15m,
+                                            Tax = 200m
+                                        };
+                                        string legacyJson = "[{\"StockCode\":\"005930\",\"StockName\":\"삼성전자\",\"BuyPrice\":70000,\"SellPrice\":77000,\"Quantity\":10}]";
+                                        var legacyParsed = Newtonsoft.Json.JsonConvert.DeserializeObject<List<TradeJournalEntry>>(legacyJson);
+                                        AssertTrue(
+                                            breakEvenEntry.TotalCost == 230m &&
+                                            breakEvenEntry.RealizedProfit == -230m &&
+                                            breakEvenEntry.ProfitRate == -0.23m &&
+                                            !breakEvenEntry.IsWin &&
+                                            legacyParsed != null && legacyParsed.Count == 1 &&
+                                            legacyParsed[0].BuyCommission == 0m && legacyParsed[0].Commission == 0m && legacyParsed[0].Tax == 0m &&
+                                            legacyParsed[0].RealizedProfit == 70000m && legacyParsed[0].IsWin,
+                                            "S22.3 Muse CS/CT-1: After-tax round-trip PnL/ProfitRate/IsWin accurate and legacy JSON loads with 0 cost");
+
+                                        // S22.4 US 매수 예수금 차감(수수료 포함) + BuildEditedEntry 비용 보존·갱신
+                                        var usPort = new PortfolioData { DepositCash = 1000m };
+                                        var usBuyRes = StockItemDialog.ApplyDepositCashDeduction(usPort, 5, 100m, deductRequested: true, market: MarketRegion.US);
+                                        var editedFeeEntry = TradeJournalDialog.BuildEditedEntry(
+                                            breakEvenEntry, DateTime.Now, "삼성전자", "005930", "골든 눌림목", "목표가 익절", 10, 10000m, 11000m, "수정", 20m, 22m, 220m);
+                                        AssertTrue(
+                                            usBuyRes.Deducted && usBuyRes.RequestedAmount == 501.25m && usPort.DepositCash == 498.75m &&
+                                            editedFeeEntry.BuyCommission == 20m && editedFeeEntry.Commission == 22m && editedFeeEntry.Tax == 220m &&
+                                            editedFeeEntry.RealizedProfit == 9738m,
+                                            "S22.4 Muse CS/CT-2: US buy deduction includes 0.25% fee and BuildEditedEntry preserves/updates fee+tax");
+                                    }
+                                    finally
+                                    {
+                                        TradeCostHelper.CommissionRateProviderOverride = prevCommS22;
+                                    }
+
+                                    // S22.5 [Muse CR-1] 2단계 백업/삭제 실패 시 조용히 moved 집계하지 않고 경고 반환
+                                    string tempCr1Src = Path.Combine(Path.GetTempPath(), "stockadvisor_cr1_src_" + Guid.NewGuid().ToString("N"));
+                                    string tempCr1Dst = Path.Combine(Path.GetTempPath(), "stockadvisor_cr1_dst_" + Guid.NewGuid().ToString("N"));
+                                    try
+                                    {
+                                        Directory.CreateDirectory(tempCr1Src);
+                                        Directory.CreateDirectory(tempCr1Dst);
+                                        string cr1Rec = Path.Combine(tempCr1Src, "recommendations.jsonl");
+                                        File.WriteAllText(cr1Rec, "{\"cr1\":true}\n", System.Text.Encoding.UTF8);
+                                        Directory.CreateDirectory(cr1Rec + ".migrated.bak");
+                                        var cr1Res = RecommendationLogService.MigrateScorecardFilesToMeta(tempCr1Src, tempCr1Dst);
+                                        AssertTrue(
+                                            cr1Res.Success && cr1Res.MovedCount == 0 &&
+                                            !string.IsNullOrWhiteSpace(cr1Res.Warning) &&
+                                            File.Exists(Path.Combine(tempCr1Dst, "recommendations.jsonl")) &&
+                                            File.Exists(cr1Rec),
+                                            "S22.5 Muse CR-1: Backup step failure logs warning, excludes from MovedCount, and preserves original + canonical copy");
+                                    }
+                                    finally
+                                    {
+                                        if (Directory.Exists(tempCr1Src)) Directory.Delete(tempCr1Src, true);
+                                        if (Directory.Exists(tempCr1Dst)) Directory.Delete(tempCr1Dst, true);
+                                    }
                                 }
                                 finally
                                 {

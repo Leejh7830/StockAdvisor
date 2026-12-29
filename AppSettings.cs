@@ -46,6 +46,10 @@ namespace GateHelper
         // UI 테마 프리셋 이름 (기본: GateHelper Retro 감성 다크)
         public string UiTheme { get; set; }
 
+        // [Muse CS] 시장별 매매 위탁수수료율 (편도 %, 기본: KR 0.015%, US 0.25%)
+        public decimal KrCommissionRatePct { get; set; }
+        public decimal UsCommissionRatePct { get; set; }
+
         public AppSettings() // 옵션 변수들
         {
             RemoveDuplicates = true;
@@ -71,6 +75,8 @@ namespace GateHelper
             EnableKrAlerts = true;
             EnableUsAlerts = true;
             UiTheme = "Retro";
+            KrCommissionRatePct = 0.015m;
+            UsCommissionRatePct = 0.25m;
         }
     }
 }

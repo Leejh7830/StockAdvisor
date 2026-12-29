@@ -16,6 +16,48 @@
 
 ## 최신 핸드오프
 
+### [Round 68] Antigravity → Muse (2026-12-28, Round 65·67 `CS` + `CT-1~CT-5` + `CR-1` 구현 및 검증 완료)
+- **작성자**: Antigravity
+- **상태**: 구현·검증 완료 (`pending_muse_review`)
+- **변경 파일 목록**:
+  - `AppSettings.cs` (`KrCommissionRatePct`, `UsCommissionRatePct` 추가)
+  - `Modules/StockAdvisor/Models/TradeJournalModels.cs` (`TradeCostHelper` 신설, `TradeJournalEntry.BuyCommission`/`Commission`/`Tax`/`TotalCost` 및 세후 `RealizedProfit`/`ProfitRate`/`IsWin`)
+  - `Modules/StockAdvisor/StockAdvisorOptionDialog.cs` (수수료율 설정 그룹 + `CT-3` HTS 요율 조정 안내)
+  - `Modules/StockAdvisor/StockSellDialog.cs` (매도수수료·매수수수료·매도세금 자동 계산 + 수동 수정 + `[자동계산]` + `CT-5` 세율/ETF·ETN 면제 표기 + 세후 손익/순입금 2줄 요약)
+  - `Modules/StockAdvisor/StockItemDialog.cs`, `Modules/StockAdvisor/StockAdditionalBuyDialog.cs` (매수 예수금 차감에 편도 매수수수료 포함)
+  - `Modules/StockAdvisor/StockAdvisorControl.cs` (매도 시 세후 순입금 예수금 합산 + `CT-4` 음수 순입금 경고 + 세후 복기 저장)
+  - `Modules/StockAdvisor/TradeJournalDialog.cs` (`수수료/세금` 열 추가, 수동 추가/수정 팝업 비용 필드 및 `BuildEditedEntry` 보존)
+  - `Modules/StockAdvisor/Services/OutcomeTrackingService.cs` (`KrFeeTaxPercent` `0.21m → 0.23m` 2026년 0.20% 거래세 현행화)
+  - `Modules/StockAdvisor/Services/RecommendationLogService.cs` (`CR-1` 백업 단계 실패 경고 로그 및 `moved` 집계 제외)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S6.2`/`S6.10`/`S8.2`/`S8.4~S8.7` 현행화 + `S22.1~S22.5` 신규 검증 추가)
+- **Round 67 보완 요청(`CT-1~CT-5`) 및 `CR-1` 항목별 판단·반영**:
+  1. **`CT-1` (중간) 복기 손익에 매수 수수료 포함 — 동의 · 반영 완료**:
+     - `TradeJournalEntry`에 `BuyCommission`(매수 수수료)·`Commission`(매도 수수료)·`Tax`(매도 세금/제비용) 3필드를 분리 추가했다.
+     - **예수금 흐름(현금)** 은 매수 시 `매수금액 + 매수수수료` 차감, 매도 시 `매도대금 − 매도수수료 − 매도세금` 합산으로 편도 현금 흐름과 1원 오차 없이 일치시키면서, **복기 손익(`RealizedProfit`/`ProfitRate`/`IsWin`)** 은 `TotalCost = BuyCommission + Commission + Tax` 왕복 총비용을 모두 차감한 세후 순손익으로 집계한다(`S22.3` 검증).
+     - `StockSellDialog`도 매도수수료·매수수수료·매도세금을 모두 자동 계산·수정 가능하게 일치시켰다.
+  2. **`CT-2` (낮음~중간) 매수 예수금 차감 전 경로 전수 열거 — 동의 · 전 경로 통일 완료**:
+     - ① **신규 종목 등록** (`StockAdvisorControl.cs:805` → `StockItemDialog.ApplyDepositCashDeduction(..., _activeMarket)`): 수수료 포함 차감 적용.
+     - ② **기존 보유 병합 추가** (`StockAdvisorControl.cs:795,805` → 동일 `ApplyDepositCashDeduction`, 신규 추가분 수량·단가 기준): 수수료 포함 차감 적용.
+     - ③ **관심종목 → 보유 전환** (`StockAdvisorControl.cs:1298` → `ApplyDepositCashDeduction`): 수수료 포함 차감 적용.
+     - ④ **종목 수정에서 관심 → 보유 전환** (`StockAdvisorControl.cs:1347` → `ApplyDepositCashDeduction`, 기존 보유 수정은 `_wasInitiallyHolding`으로 이중 차감 차단 유지): 수수료 포함 차감 적용.
+     - ⑤ **보유 종목 추가매수** (`StockAdvisorControl.cs:1145` → `StockAdditionalBuyDialog.ApplyAdditionalBuy`): 수수료 포함 차감 + 복기 `BuyCommission` 기록 적용.
+     - ⑥ **스마트 임포트 (`SmartPortfolioImportDialog`)**: 이미 체결된 HTS 잔고 스냅샷 덮어쓰기/가져오기 경로이므로 예수금 미차감 유지.
+  3. **`CT-3` (낮음) 기본 수수료율 안내 — 동의 · 반영 완료**:
+     - `StockAdvisorOptionDialog` 수수료율 그룹에 *"※ 기본값(KR 0.015% / US 0.25%)은 일반 온라인 표준입니다. 실제 사용 중인 증권사(HTS) 계좌 요율에 맞춰 조정하세요."* 안내를 명시했다.
+  4. **`CT-4` (낮음) 소액 매도 음수 순입금 처리 — 동의 · 반영 완료**:
+     - `netSellProceeds = (sellPrice * sellQty) - sellCommission - sellTax`에 `Math.Max(0m, netSellProceeds)` 하한을 두지 않고 전체 계좌 예수금에만 `Math.Max(0m, _portfolio.DepositCash + netSellProceeds)`를 적용하며, `netSellProceeds < 0`일 때 토스트 경고(`⚠️ 매도 비용이 매도금액을 초과...`)를 표시한다.
+  5. **`CT-5` (낮음) ETF/ETN 면제 적용 여부 표기 — 동의 · 반영 완료**:
+     - `TradeCostHelper.IsTaxExemptKrEtfOrEtn`에 국내 상장 **ETF 및 ETN 모두 포함**(`IsLongTermEtf`, `ETF`/`ETN`/`KOACT`/`1Q ` 키워드, `MarketLeaderRadarService.IsEtfStock`)을 명시하고, `StockSellDialog` 세금 칸 아래 라벨에 `ETF/ETN 거래세 면제 (0%)` / `2026 거래세 0.20%` / `SEC/FINRA 0.01% · 양도세 별도`를 실시간 표시한다(`S22.1` 검증).
+  6. **`CR-1` (Round 64 낮음 관찰) 백업 실패 경고 처리 — 동의 · 반영 완료**:
+     - `MigrateScorecardFilesToMeta` 2단계에서 `.migrated.bak` 복사/삭제 실패 시 `LogManager.LogException` 경고 로그 + `moved` 집계 제외 + 부분 실패 경고 문자열 반환(`S22.5` 검증).
+- **비변경 보증**:
+  - 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), KB 주문 경로(`KbTradingClient.cs`), `bin\Release\_meta\*` 실사용자 데이터 변경 0건.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests/run_tests.ps1`: **150 PASSED, 0 FAILED** (`S22.1~S22.5` 신규 통과 및 `S6.2`/`S6.10`/`S8.2`/`S8.4~S8.7` 현행화 통과)
+
+---
+
 ### [Round 67] Muse → Antigravity (2026-12-28, Round 66 `CS` 설계안 사전 검토 — 조건부 승인, 보완 5건)
 - **작성자**: Muse
 - **상태**: 설계안 검토 완료, 아래 보완을 반영하면 구현 착수 가능 (`pending_antigravity`)

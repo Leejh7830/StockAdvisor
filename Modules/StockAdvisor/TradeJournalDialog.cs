@@ -174,11 +174,12 @@ namespace GateHelper.StockAdvisor
             _lvJournal.Columns.Add("진입 전략", 105, HorizontalAlignment.Center);
             _lvJournal.Columns.Add("청산 사유", 105, HorizontalAlignment.Center);
             _lvJournal.Columns.Add("수량", 55, HorizontalAlignment.Right);
-            _lvJournal.Columns.Add("매수가", 85, HorizontalAlignment.Right);
-            _lvJournal.Columns.Add("매도가", 85, HorizontalAlignment.Right);
-            _lvJournal.Columns.Add("실현손익", 100, HorizontalAlignment.Right);
-            _lvJournal.Columns.Add("수익률", 75, HorizontalAlignment.Right);
-            _lvJournal.Columns.Add("복기 메모", 185);
+            _lvJournal.Columns.Add("매수가", 80, HorizontalAlignment.Right);
+            _lvJournal.Columns.Add("매도가", 80, HorizontalAlignment.Right);
+            _lvJournal.Columns.Add("수수료/세금", 85, HorizontalAlignment.Right);
+            _lvJournal.Columns.Add("세후손익", 100, HorizontalAlignment.Right);
+            _lvJournal.Columns.Add("세후수익률", 75, HorizontalAlignment.Right);
+            _lvJournal.Columns.Add("복기 메모", 175);
 
             _lvJournal.DoubleClick += (s, e) => EditSelectedEntry();
 
@@ -291,6 +292,8 @@ namespace GateHelper.StockAdvisor
                 lvi.SubItems.Add($"{item.Quantity:N0}");
                 lvi.SubItems.Add(MarketFormatHelper.FormatPriceValue(item.BuyPrice, m));
                 lvi.SubItems.Add(item.IsBuyRecord ? "-" : MarketFormatHelper.FormatPriceValue(item.SellPrice, m));
+                var subCost = lvi.SubItems.Add(item.TotalCost > 0m ? MarketFormatHelper.FormatPriceValue(item.TotalCost, m) : "-");
+                subCost.ForeColor = Color.FromArgb(180, 195, 215);
 
                 var subProfit = lvi.SubItems.Add(item.IsBuyRecord ? "-" : MarketFormatHelper.FormatSignedAmount(item.RealizedProfit, m));
                 var subRate = lvi.SubItems.Add(item.IsBuyRecord ? "-" : $"{item.ProfitRate:+0.00;-0.00;0.00}%");
@@ -386,6 +389,9 @@ namespace GateHelper.StockAdvisor
             private NumericUpDown _nudQty;
             private NumericUpDown _nudBuy;
             private NumericUpDown _nudSell;
+            private NumericUpDown _nudBuyComm;
+            private NumericUpDown _nudSellComm;
+            private NumericUpDown _nudTax;
             private DateTimePicker _dtpDate;
             private TextBox _txtMemo;
 
@@ -395,7 +401,7 @@ namespace GateHelper.StockAdvisor
                 _portfolioItems = portfolioItems ?? new List<StockHoldingItem>();
 
                 this.Text = origin == null ? "새 매매 복기 기록 추가" : "매매 복기 기록 수정";
-                this.Size = new Size(460, 450);
+                this.Size = new Size(465, 520);
                 this.FormBorderStyle = FormBorderStyle.FixedDialog;
                 this.MaximizeBox = false;
                 this.MinimizeBox = false;
@@ -481,6 +487,15 @@ namespace GateHelper.StockAdvisor
                 var lblSell = new Label { Text = isUsEntry ? "매도 단가($):" : "매도 단가(원):", Location = new Point(16, y + 3), AutoSize = true };
                 _nudSell = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
                 SmartPriceStepHelper.Attach(_nudSell);
+                y += 32;
+
+                var lblComm = new Label { Text = isUsEntry ? "매수/매도수수료($):" : "매수/매도수수료(원):", Location = new Point(16, y + 3), AutoSize = true, ForeColor = Color.FromArgb(185, 200, 220) };
+                _nudBuyComm = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                _nudSellComm = new NumericUpDown { Location = new Point(280, y), Width = 145, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
+                y += 32;
+
+                var lblTax = new Label { Text = isUsEntry ? "매도 제비용($):" : "매도 세금(원):", Location = new Point(16, y + 3), AutoSize = true, ForeColor = Color.FromArgb(185, 200, 220) };
+                _nudTax = new NumericUpDown { Location = new Point(135, y), Width = 135, Maximum = 100000000, DecimalPlaces = isUsEntry ? 2 : 0, ThousandsSeparator = true, BackColor = Color.FromArgb(28, 34, 48), ForeColor = Color.White };
                 y += 34;
 
                 var lblMemo = new Label { Text = "한줄 복기 메모:", Location = new Point(16, y + 3), AutoSize = true };
@@ -514,7 +529,10 @@ namespace GateHelper.StockAdvisor
                         (int)_nudQty.Value,
                         _nudBuy.Value,
                         _nudSell.Value,
-                        _txtMemo.Text.Trim());
+                        _txtMemo.Text.Trim(),
+                        _nudBuyComm.Value,
+                        _nudSellComm.Value,
+                        _nudTax.Value);
                     this.DialogResult = DialogResult.OK;
                     this.Close();
                 };
@@ -532,6 +550,7 @@ namespace GateHelper.StockAdvisor
                     lblLoad, _cboLoadStock, lblName, _txtName, _txtCode,
                     lblStrat, _cboStrategy, _cboReason,
                     lblQty, _nudQty, _dtpDate, lblBuy, _nudBuy, lblSell, _nudSell,
+                    lblComm, _nudBuyComm, _nudSellComm, lblTax, _nudTax,
                     lblMemo, _txtMemo, btnSave, btnCancel
                 });
             }
@@ -546,6 +565,9 @@ namespace GateHelper.StockAdvisor
                 _nudQty.Value = Math.Max(1, _origin.Quantity);
                 _nudBuy.Value = Math.Max(0, _origin.BuyPrice);
                 _nudSell.Value = Math.Max(0, _origin.SellPrice);
+                _nudBuyComm.Value = Math.Max(0, Math.Min(_nudBuyComm.Maximum, _origin.BuyCommission));
+                _nudSellComm.Value = Math.Max(0, Math.Min(_nudSellComm.Maximum, _origin.Commission));
+                _nudTax.Value = Math.Max(0, Math.Min(_nudTax.Maximum, _origin.Tax));
                 _dtpDate.Value = _origin.TradeDate;
                 _txtMemo.Text = _origin.Memo;
             }
@@ -559,7 +581,7 @@ namespace GateHelper.StockAdvisor
         }
 
         /// <summary>
-        /// [Muse CG-5] 매매 복기 수정 저장 시 원본 TradeType("추가매수"/"매도")을 보존합니다.
+        /// [Muse CG-5 / CS] 매매 복기 수정 저장 시 원본 TradeType("추가매수"/"매도")과 수수료·세금을 보존합니다.
         /// </summary>
         public static TradeJournalEntry BuildEditedEntry(
             TradeJournalEntry origin,
@@ -571,7 +593,10 @@ namespace GateHelper.StockAdvisor
             int quantity,
             decimal buyPrice,
             decimal sellPrice,
-            string memo)
+            string memo,
+            decimal? buyCommission = null,
+            decimal? sellCommission = null,
+            decimal? tax = null)
         {
             return new TradeJournalEntry
             {
@@ -585,6 +610,9 @@ namespace GateHelper.StockAdvisor
                 Quantity = quantity,
                 BuyPrice = buyPrice,
                 SellPrice = sellPrice,
+                BuyCommission = buyCommission ?? (origin?.BuyCommission ?? 0m),
+                Commission = sellCommission ?? (origin?.Commission ?? 0m),
+                Tax = tax ?? (origin?.Tax ?? 0m),
                 Memo = memo ?? string.Empty
             };
         }

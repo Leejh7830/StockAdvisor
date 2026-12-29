@@ -21,6 +21,8 @@ namespace GateHelper.StockAdvisor
         private CheckBox _chkEnableMobilePush;
         private TextBox _txtTelegramToken;
         private TextBox _txtTelegramChatId;
+        private NumericUpDown _numKrCommissionRate;
+        private NumericUpDown _numUsCommissionRate;
         private Button _btnDetectChatId;
         private Button _btnTestPush;
         private Button _btnScoreHelp;
@@ -41,8 +43,8 @@ namespace GateHelper.StockAdvisor
         private void InitializeComponent()
         {
             Text = "주식 리스크 참모 환경 설정 (StockAdvisor Options)";
-            ClientSize = new Size(640, 820);
-            MinimumSize = new Size(640, 820);
+            ClientSize = new Size(640, 860);
+            MinimumSize = new Size(640, 720);
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
@@ -54,6 +56,7 @@ namespace GateHelper.StockAdvisor
             var pnlMain = new Panel
             {
                 Dock = DockStyle.Fill,
+                AutoScroll = true,
                 Padding = new Padding(20, 16, 20, 16),
                 BackColor = Color.FromArgb(18, 22, 32)
             };
@@ -398,11 +401,80 @@ namespace GateHelper.StockAdvisor
                 lblTgChat, _txtTelegramChatId, _btnDetectChatId, _btnTestPush
             });
 
+            // 3-3. 그룹 4: [Muse CS / CT-3] 매매 위탁수수료율 설정 (KR/US 편도 %)
+            var grpFees = new GroupBox
+            {
+                Text = "💸 매매 위탁수수료율 설정 (편도 % · 매수/매도 예수금·복기 자동 반영)",
+                Location = new Point(5, 722),
+                Size = new Size(590, 82),
+                ForeColor = Color.FromArgb(255, 210, 110),
+                Font = new Font("Malgun Gothic", 9.2f, FontStyle.Bold),
+                Padding = new Padding(12)
+            };
+
+            var lblKrFee = new Label
+            {
+                Text = "국내(KR) 수수료율(%):",
+                Location = new Point(16, 27),
+                Size = new Size(140, 22),
+                Font = new Font("Malgun Gothic", 8.8f),
+                ForeColor = Color.FromArgb(215, 228, 245)
+            };
+            _numKrCommissionRate = new NumericUpDown
+            {
+                Location = new Point(160, 24),
+                Size = new Size(92, 24),
+                DecimalPlaces = 4,
+                Increment = 0.005m,
+                Minimum = 0m,
+                Maximum = 5m,
+                Value = TradeCostHelper.DefaultKrCommissionRatePct,
+                BackColor = Color.FromArgb(28, 34, 48),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f)
+            };
+
+            var lblUsFee = new Label
+            {
+                Text = "미국(US) 수수료율(%):",
+                Location = new Point(280, 27),
+                Size = new Size(140, 22),
+                Font = new Font("Malgun Gothic", 8.8f),
+                ForeColor = Color.FromArgb(215, 228, 245)
+            };
+            _numUsCommissionRate = new NumericUpDown
+            {
+                Location = new Point(424, 24),
+                Size = new Size(92, 24),
+                DecimalPlaces = 4,
+                Increment = 0.01m,
+                Minimum = 0m,
+                Maximum = 5m,
+                Value = TradeCostHelper.DefaultUsCommissionRatePct,
+                BackColor = Color.FromArgb(28, 34, 48),
+                ForeColor = Color.White,
+                Font = new Font("Segoe UI", 9f)
+            };
+
+            var lblFeeGuide = new Label
+            {
+                Text = "※ 기본값(KR 0.015% / US 0.25%)은 일반 온라인 표준입니다. 실제 사용 중인 증권사(HTS) 계좌 요율에 맞춰 조정하세요.",
+                Location = new Point(16, 54),
+                Size = new Size(560, 20),
+                Font = new Font("Malgun Gothic", 8.0f),
+                ForeColor = Color.FromArgb(165, 185, 210)
+            };
+
+            grpFees.Controls.AddRange(new Control[]
+            {
+                lblKrFee, _numKrCommissionRate, lblUsFee, _numUsCommissionRate, lblFeeGuide
+            });
+
             // 4. 하단 버튼 바
             var pnlBottom = new Panel
             {
-                Location = new Point(5, 695),
-                Size = new Size(590, 45)
+                Location = new Point(5, 810),
+                Size = new Size(590, 44)
             };
 
             _btnSave = CreateButton("설정 저장 (OK)", Color.FromArgb(16, 56, 40), Color.FromArgb(0, 230, 118), Color.FromArgb(220, 255, 235));
@@ -422,6 +494,7 @@ namespace GateHelper.StockAdvisor
 
             // 메인 패널에 배치
             pnlMain.Controls.Add(pnlBottom);
+            pnlMain.Controls.Add(grpFees);
             pnlMain.Controls.Add(grpMobilePush);
             pnlMain.Controls.Add(grpDocs);
             pnlMain.Controls.Add(grpSync);
@@ -446,6 +519,8 @@ namespace GateHelper.StockAdvisor
             var appOpts = Util_Option.LoadUserOptions();
             _chkEnableKrAlerts.Checked = appOpts.EnableKrAlerts;
             _chkEnableUsAlerts.Checked = appOpts.EnableUsAlerts;
+            _numKrCommissionRate.Value = TradeCostHelper.ClampRate(appOpts.KrCommissionRatePct);
+            _numUsCommissionRate.Value = TradeCostHelper.ClampRate(appOpts.UsCommissionRatePct);
 
             _chkEnableMobilePush.Checked = _portfolio.EnableMobilePushAlert;
             _txtTelegramToken.Text = _portfolio.TelegramBotToken ?? string.Empty;
@@ -494,6 +569,8 @@ namespace GateHelper.StockAdvisor
                 var appOpts = Util_Option.LoadUserOptions();
                 appOpts.EnableKrAlerts = _chkEnableKrAlerts.Checked;
                 appOpts.EnableUsAlerts = _chkEnableUsAlerts.Checked;
+                appOpts.KrCommissionRatePct = TradeCostHelper.ClampRate(_numKrCommissionRate.Value);
+                appOpts.UsCommissionRatePct = TradeCostHelper.ClampRate(_numUsCommissionRate.Value);
                 Util_Option.SaveUserOptions(appOpts);
             }
             catch { }

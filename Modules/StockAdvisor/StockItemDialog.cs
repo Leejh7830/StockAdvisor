@@ -39,18 +39,22 @@ namespace GateHelper.StockAdvisor
         public bool DeductFromDepositCash => chkDeductDepositCash != null && chkDeductDepositCash.Enabled && chkDeductDepositCash.Checked;
 
         /// <summary>
-        /// 신규 매수/보유 전환 시 계좌 예수금에서 매수금액(수량×평단, 수수료 미포함)을 차감합니다.
+        /// [Muse CS / CT-2] 신규 매수/보유 전환/병합 추가 시 계좌 예수금에서 매수금액 + 매수수수료(편도)를 차감합니다.
         /// (매도 합산·추가매수 차감과 동일 규칙 및 AA 클램프 규칙 통일: 음수 방지 + 실제 차감액/부족분 투명 반환)
         /// </summary>
         public static (bool Deducted, decimal RequestedAmount, decimal ActualDeducted, decimal Shortfall)
-            ApplyDepositCashDeduction(PortfolioData portfolio, int quantity, decimal buyPrice, bool deductRequested)
+            ApplyDepositCashDeduction(PortfolioData portfolio, int quantity, decimal buyPrice, bool deductRequested, MarketRegion? market = null, bool includeCommission = true)
         {
             if (!deductRequested || portfolio == null || quantity <= 0 || buyPrice <= 0m)
             {
                 return (false, 0m, 0m, 0m);
             }
 
-            decimal requested = quantity * buyPrice;
+            decimal baseAmount = quantity * buyPrice;
+            decimal buyComm = includeCommission
+                ? TradeCostHelper.CalculateCommission(baseAmount, market ?? MarketFormatHelper.ActiveMarket)
+                : 0m;
+            decimal requested = baseAmount + buyComm;
             decimal available = Math.Max(0m, portfolio.DepositCash);
             decimal actual = Math.Min(available, requested);
             decimal shortfall = Math.Max(0m, requested - available);
@@ -165,9 +169,12 @@ namespace GateHelper.StockAdvisor
                 chkDeductDepositCash.Checked = true;
             }
 
-            decimal estAmount = numQuantity.Value * numBuyPrice.Value;
-            string amtStr = estAmount > 0m ? MarketFormatHelper.FormatPrice(estAmount, _dialogMarket) : "0";
-            chkDeductDepositCash.Text = $"예수금에서 매수금액 차감 (예상: {amtStr} · 수수료 미포함)";
+            decimal estBase = numQuantity.Value * numBuyPrice.Value;
+            decimal estComm = TradeCostHelper.CalculateCommission(estBase, _dialogMarket);
+            decimal estTotal = estBase + estComm;
+            string amtStr = estTotal > 0m ? MarketFormatHelper.FormatPrice(estTotal, _dialogMarket) : "0";
+            string commStr = estComm > 0m ? $" · 수수료 {MarketFormatHelper.FormatPrice(estComm, _dialogMarket)} 포함" : " · 수수료 포함";
+            chkDeductDepositCash.Text = $"예수금에서 매수금액 차감 (예상: {amtStr}{commStr})";
         }
 
         private void InitializeCustomUi()

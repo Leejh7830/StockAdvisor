@@ -46,8 +46,8 @@ namespace GateHelper.StockAdvisor.Services
         public const int MinSampleSizeForTuning = 30;
 
         // 시장별 왕복 거래비용 + 슬리피지 기준 (백분율 %)
-        // KR: 왕복 위탁수수료 0.03% (0.015%×2) + 증권거래세 0.18% = 0.21%, 슬리피지 0.10% (0.05%×2) -> 합계 0.31%
-        public const decimal KrFeeTaxPercent = 0.21m;
+        // [Muse CS-5] KR: 왕복 위탁수수료 0.03% (0.015%×2) + 2026년 증권거래세 0.20% = 0.23%, 슬리피지 0.10% (0.05%×2) -> 합계 0.33%
+        public const decimal KrFeeTaxPercent = 0.23m;
         public const decimal KrSlippagePercent = 0.10m;
 
         // US: 왕복 위탁수수료 0.50% (0.25%×2) + SEC/FINRA 제비용 0.01% = 0.51%, 슬리피지 0.10% (0.05%×2) -> 합계 0.61%

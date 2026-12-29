@@ -802,7 +802,7 @@ namespace GateHelper.StockAdvisor
                         _portfolio.Items.Add(dlg.Item);
                     }
 
-                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, dlg.Item.Quantity, dlg.Item.BuyPrice, dlg.DeductFromDepositCash);
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, dlg.Item.Quantity, dlg.Item.BuyPrice, dlg.DeductFromDepositCash, _activeMarket);
 
                     SavePortfolio();
                     UpdateUi(); // AI 진단 중이더라도 등록 즉시 화면에 0.01초 만에 표시!
@@ -1204,11 +1204,16 @@ namespace GateHelper.StockAdvisor
 
                 decimal sellPrice = dlg.SellPrice;
                 int sellQty = dlg.SellQuantity;
-                decimal realizedProfit = (sellPrice - item.BuyPrice) * sellQty;
-                decimal profitRate = item.BuyPrice > 0m ? Math.Round((sellPrice - item.BuyPrice) / item.BuyPrice * 100m, 2) : 0m;
+                decimal buyCommission = dlg.BuyCommission;
+                decimal sellCommission = dlg.SellCommission;
+                decimal sellTax = dlg.SellTax;
+                decimal totalCost = buyCommission + sellCommission + sellTax;
+                decimal realizedProfit = ((sellPrice - item.BuyPrice) * sellQty) - totalCost;
+                decimal buyTotal = item.BuyPrice * sellQty;
+                decimal profitRate = buyTotal > 0m ? Math.Round(realizedProfit / buyTotal * 100m, 2) : 0m;
                 bool isFullSell = sellQty >= item.Quantity;
 
-                // 1. 매매복기 등록 옵션이 체크되어 있으면 독립 매매복기 JSON에 자동 기록
+                // 1. 매매복기 등록 옵션이 체크되어 있으면 독립 매매복기 JSON에 자동 기록 (세후 기준 + 왕복 비용)
                 bool sellJournalSaveFailed = false;
                 if (dlg.RegisterToTradeJournal)
                 {
@@ -1223,6 +1228,9 @@ namespace GateHelper.StockAdvisor
                         BuyPrice = item.BuyPrice,
                         SellPrice = sellPrice,
                         Quantity = sellQty,
+                        BuyCommission = buyCommission,
+                        Commission = sellCommission,
+                        Tax = sellTax,
                         Memo = dlg.Memo
                     });
                     sellJournalSaveFailed = !TradeJournalStorage.SaveEntries(entries);
@@ -1232,11 +1240,13 @@ namespace GateHelper.StockAdvisor
                     ToastNotification.Show("매매복기 파일 손상 보호로 이번 매도 복기 저장이 차단되었습니다. (_meta/stock_trade_journal*.json 확인 필요)", "매매복기 저장 차단", ToastIcon.Warning);
                 }
 
-                // 2. 판매 대금 예수금 자동 합산 (체크 시)
-                decimal sellProceeds = sellPrice * sellQty;
+                // 2. [Muse CS / CT-4] 세후 판매 대금(매도금 − 매도수수료 − 매도세금) 예수금 자동 합산 (체크 시)
+                decimal netSellProceeds = (sellPrice * sellQty) - sellCommission - sellTax;
+                bool negativeProceedsWarning = false;
                 if (dlg.AddProceedsToDepositCash)
                 {
-                    _portfolio.DepositCash += sellProceeds;
+                    if (netSellProceeds < 0m) negativeProceedsWarning = true;
+                    _portfolio.DepositCash = Math.Max(0m, _portfolio.DepositCash + netSellProceeds);
                 }
 
                 // 3. [Muse CB/CC-1/CG-16] 손절선 준수 청산 또는 전량 매도 체결가가 손절선 +1% 이내인 경우 재진입 대기 기록 자동 저장
@@ -1261,13 +1271,18 @@ namespace GateHelper.StockAdvisor
                 UpdateUi();
                 _ = RefreshMarketThermometerAsync();
 
-                string cashNote = dlg.AddProceedsToDepositCash ? $"\n• 예수금 +{MarketFormatHelper.Fmt(sellProceeds)} 합산 (현재 {MarketFormatHelper.Fmt(_portfolio.DepositCash)})" : "";
-                string journalNote = dlg.RegisterToTradeJournal ? "\n• 매매복기에 자동 등록되었습니다." : "";
+                string costNote = totalCost > 0m ? $" (비용 -{MarketFormatHelper.Fmt(totalCost)})" : "";
+                string cashNote = dlg.AddProceedsToDepositCash
+                    ? (negativeProceedsWarning
+                        ? $"\n• ⚠️ 매도 비용이 매도금액을 초과({MarketFormatHelper.FmtSigned(netSellProceeds)})해 예수금에서 차감 (현재 {MarketFormatHelper.Fmt(_portfolio.DepositCash)})"
+                        : $"\n• 세후 예수금 +{MarketFormatHelper.Fmt(netSellProceeds)} 합산 (현재 {MarketFormatHelper.Fmt(_portfolio.DepositCash)})")
+                    : "";
+                string journalNote = dlg.RegisterToTradeJournal ? "\n• 매매복기에 세후 손익으로 자동 등록되었습니다." : "";
                 string sellSummary = isFullSell ? $"전량({sellQty:N0}주) 판매 완료" : $"{sellQty:N0}주 부분 판매 (잔여 {item.Quantity:N0}주)";
                 ToastNotification.Show(
-                    $"[{item.StockName}] {MarketFormatHelper.Fmt(sellPrice)} × {sellSummary}\n실현 손익: {MarketFormatHelper.FmtSigned(realizedProfit)} ({profitRate:+0.00;-0.00}%){cashNote}{journalNote}",
+                    $"[{item.StockName}] {MarketFormatHelper.Fmt(sellPrice)} × {sellSummary}\n세후 실현 손익: {MarketFormatHelper.FmtSigned(realizedProfit)} ({profitRate:+0.00;-0.00}%){costNote}{cashNote}{journalNote}",
                     "종목 판매 완료",
-                    realizedProfit >= 0 ? ToastIcon.Success : ToastIcon.Info);
+                    negativeProceedsWarning ? ToastIcon.Warning : (realizedProfit >= 0 ? ToastIcon.Success : ToastIcon.Info));
             }
         }
 
@@ -1291,7 +1306,7 @@ namespace GateHelper.StockAdvisor
                     {
                         item.EntryStrategy = StockHoldingItem.NormalizeEntryStrategy(item);
                     }
-                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash);
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash, _activeMarket);
 
                     SavePortfolio();
                     UpdateUi();
@@ -1344,7 +1359,7 @@ namespace GateHelper.StockAdvisor
                     {
                         TryRecordImplicitStopLossIfTriggered(item);
                     }
-                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash);
+                    var cashRes = StockItemDialog.ApplyDepositCashDeduction(_portfolio, item.Quantity, item.BuyPrice, dlg.DeductFromDepositCash, _activeMarket);
 
                     SavePortfolio();
                     UpdateUi(); // 수정 즉시 화면에 반영!

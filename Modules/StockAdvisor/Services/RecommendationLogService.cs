@@ -152,7 +152,8 @@ namespace GateHelper.StockAdvisor.Services
                 }
 
                 // 2단계: 모든 파일이 정본 _meta에 안착한 뒤에만 레거시 원본을 1세대 백업(*.migrated.bak)으로 보존 후 원경로 정리
-                // [Muse CQ-1] 원본 무백업 삭제 금지 — 정본 경로 오탐/이관 사고 시에도 1세대 복구 가능하며, 재실행 시 .migrated.bak은 재이관 대상에서 제외됨
+                // [Muse CQ-1 / CR-1] 원본 무백업 삭제 금지 + 백업/정리 실패 시 조용히 성공 집계하지 않고 경고 로그 기록 및 moved 집계 제외
+                var backupWarnings = new List<string>();
                 foreach (string fileName in existingLegacyFiles)
                 {
                     string src = Path.Combine(normSrc, fileName);
@@ -161,12 +162,19 @@ namespace GateHelper.StockAdvisor.Services
                     {
                         File.Copy(src, bakPath, overwrite: true);
                         File.Delete(src);
+                        moved++;
                     }
-                    catch { }
-                    moved++;
+                    catch (Exception bakEx)
+                    {
+                        backupWarnings.Add($"{fileName}({bakEx.Message})");
+                        LogManager.LogException(bakEx, LogManager.Level.Warning, "RecommendationLogService.MigrateScorecardFilesToMeta.Backup");
+                    }
                 }
 
-                return (true, false, moved, string.Empty);
+                string partialWarn = backupWarnings.Count > 0
+                    ? $"⚠️ 성적표 정본 병합은 완료했으나 레거시 백업/정리 일부 실패: {string.Join(", ", backupWarnings)}"
+                    : string.Empty;
+                return (true, false, moved, partialWarn);
             }
             catch (Exception ex)
             {
