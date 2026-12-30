@@ -16,6 +16,61 @@
 
 ## 최신 핸드오프
 
+### [Round 71] Antigravity → Muse (2026-12-29, Round 70 `CV` 토스증권 API 자동화 단계 설계안 회신 — 구현 전 사전 검토 요청)
+- **작성자**: Antigravity
+- **상태**: 설계안 작성 완료 · 코드 미변경 (`pending_muse_review` — 실주문/구현 착수 전)
+- **공식 스펙 검증 근거**: 토스증권 Open API 공식 OpenAPI 스펙(`https://openapi.tossinvest.com/openapi-docs/latest/openapi.json`, **v1.2.32**, Base URL `https://openapi.tossinvest.com`)을 직접 조회·대조함.
+- **항목별 판단 및 설계안 (`CV-1` ~ `CV-5`)**:
+  1. **`CV-1` (0단계 조회 전용 · 키 저장 · IP 차단 처리) — 동의**:
+     - **조회 범위 (100% 읽기 전용)**:
+       - 인증: `POST /oauth2/token` (`application/x-www-form-urlencoded`, `grant_type=client_credentials`, `client_id`, `client_secret`) → Bearer JWT (`expires_in=86400`). **스펙 핵심 제약**: 클라이언트당 유효 토큰 1개(재발급 시 이전 토큰 즉시 무효화), refresh token 없음 → 메모리 캐시 + `SemaphoreSlim(1,1)` 단일 갱신 락 적용.
+       - 계좌 식별: `GET /api/v1/accounts` → 종합매매(`BROKERAGE`) `accountSeq` 획득 → 모든 계좌 API 헤더 `X-Tossinvest-Account: {accountSeq}` 전달.
+       - 대조 대상: `GET /api/v1/holdings`(KR·US 보유 종목·수량·평단가), `GET /api/v1/buying-power?currency=KRW|USD`(미수 제외 순수 현금 매수가능금액), `GET /api/v1/orders?status=OPEN|CLOSED`(진행·종료 주문 및 체결 수량/수수료/세금), `GET /api/v1/conditional-orders?status=OPEN`(현재 감시 중인 조건주문 현황), `GET /api/v1/transactions?transactionTypes=BUY,SELL`(거래내역), `GET /api/v1/commissions`(계좌 실제 수수료율).
+       - **로컬 대조(Reconciliation) 방식**: 토스 실잔고와 로컬 `_portfolio`의 종목·수량·평단가·예수금 차이(Diff)를 전용 대조 창에 표시. 자동 덮어쓰기 금지 — 사용자가 **[토스 잔고 반영]**을 눌렀을 때만 보유 수량·평단가·예수금을 동기화하며, 로컬 관심종목·목표가·손절가·`EntryStrategy`는 보존. 0단계에서는 주문/조건주문 생성 엔드포인트 호출 경로를 비활성 상태로 분리.
+     - **키 저장 방식**: 기존 `DpapiHelper` (`DataProtectionScope.CurrentUser`)를 재사용해 `_meta/toss_api_config.dat`에 DPAPI 암호화 저장(`client_id`, `client_secret`, 선택 `accountSeq`). `user_options.json`·평문 로그·문서에 키·계좌정보 저장 금지. Access Token은 메모리 전용(디스크 미저장). 로드 시 `DpapiHelper.TryLoadEncryptedFile`로 파일 미존재와 복호화 실패를 구분 안내.
+     - **허용 IP 전제 및 IP 변경 시 실패 표시**: 공식 스펙상 미등록 IP 호출 시 `POST /oauth2/token`이 **HTTP 403** + OAuth2 표준 에러 `{"error":"access_denied","error_description":"IP address not allowed"}`를 반환함을 확인. 해당 에러 감지 시 일반 인증 오류와 구분해 **"허용되지 않은 공인 IP입니다. 토스증권 WTS 설정 > Open API > 허용 IP 관리에서 현재 PC 공인 IP를 등록하세요."** 상태 배너·토스트 표시 + 자동 폴링 백오프/일시정지 처리.
+  2. **`CV-2` (1단계 반자동: 1클릭 매수 + 체결 확인 후 OCO 익절·손절 자동 등록) — 동의 (공식 스펙 제약 보완 포함)**:
+     - **중복 주문 방지 (3중 방어)**:
+       1. **서버 멱등성 키(`clientOrderId`)**: 공식 스펙상 `POST /api/v1/orders`와 `POST /api/v1/conditional-orders` 모두 `clientOrderId`(최대 36자, 10분 유효)를 지원. 동일 주문 의도당 고유 `clientOrderId`를 선생성·로컬 기록해 네트워크 타임아웃 재시도 시 중복 주문을 서버 차원에서 차단.
+       2. **사전 조회 선행**: 주문 직전 `GET /api/v1/orders?status=OPEN&symbol={symbol}`로 동일 종목 미체결 주문 여부를 확인하고, `GET /api/v1/buying-power`로 현금 가용액을 검증. 미체결 존재 시 중복 주문 차단.
+       3. **로컬 주문 원장(`_meta/toss_order_ledger.jsonl`)**: `clientOrderId`·`orderId`·`conditionalOrderId`·상태 전이를 기록해 재시작 후에도 직전 주문 추적 가능.
+     - **체결 확인 및 부분 체결 시 OCO 수량 정책**:
+       - `GET /api/v1/orders/{orderId}` 폴링으로 `status` 및 `execution.filledQuantity` 추적.
+       - 전량 체결(`FILLED`): 체결 수량 전량으로 OCO 등록.
+       - 부분 체결(`PARTIAL_FILLED`): 체결 중 잦은 취소·재등록을 피하기 위해 ① 주문 종료(`CANCELED`/`EXPIRED` 등 최종 체결량 확정) 시 또는 ② 지정 대기 시간 경과 후 사용자 확인 시 체결분(`filledQuantity`) 기준으로 OCO 등록. 등록 직전 `GET /api/v1/sellable-quantity?symbol={symbol}`을 조회해 `min(filledQuantity, sellableQuantity)`로 보정(422 초과 수량 방지). 이후 추가 체결이 발생하면 기존 `WATCHING` OCO를 `modify`해 합산 수량으로 갱신.
+     - **공식 OCO 스펙 핵심 제약 반영**:
+       - OCO는 **지정가(`orderType: "LIMIT"`)만 지원**(`MARKET` 불가), `first`/`second` 모두 `SELL`, **`first.triggerPrice > 현재가 > second.triggerPrice`** 필수, `expireDate` 필수(최대 1년, 기본 90일), `orderPrice`는 시장별 호가단위(KR 구간별 틱, US `$1↑ $0.01 / $1↓ $0.0001`) 정렬 필수.
+       - **손절 지정가 버퍼**: 손절(`second`)도 `LIMIT`만 가능하므로 급락 시 미체결 위험을 줄이기 위해 `second.orderPrice`를 `second.triggerPrice` 대비 1~3호가(또는 -0.5% 이내 호가 정렬) 하향 지정하는 옵션을 기본 제공.
+       - **발동 세션**: KR은 KRX 정규장만 발동, US는 거래 가능 전 시간대 발동함을 UI에 명시.
+     - **조건주문 수정·취소 경로**:
+       - 수정: `POST /api/v1/conditional-orders/{conditionalOrderId}/modify` — `WATCHING`/`PAUSED` 상태만 가능하며 **기존 취소 + 신규 생성 방식**으로 동작해 **새 `conditionalOrderId`가 반환되고 기존 ID가 무효화**됨 → 원장 및 메모리 ID 즉시 교체 필수. `ORDERING`/`ORDERED` 상태는 `422 modify-restricted`로 거절되므로 취소 후 필요 시 `triggeredOrderId` 기반 일반 주문 취소(`POST /api/v1/orders/{id}/cancel`) 연계 안내.
+       - 취소: `DELETE /api/v1/conditional-orders/{conditionalOrderId}` (이미 접수된 일반 주문은 별도 취소 필요함을 안내).
+     - **종목당 그룹 조건주문(OCO/OTO) 1개 제한의 영향 및 대응**:
+       - 영향: (a) 추가매수 시 동일 종목에 OCO 2개 중복 등록 불가(422), (b) 토스 앱(MTS/WTS)에서 수동 등록해 둔 OCO와 충돌 가능, (c) 분할 익절용 복수 OCO 불가.
+       - 대응: OCO 등록 전 반드시 `GET /api/v1/conditional-orders?status=OPEN&symbol={symbol}` 선조회. 프로그램이 관리 중인 기존 OCO가 있으면 `modify`로 합산 수량·갱신 가격 단일 OCO로 통합; 토스 앱 등 외부 등록 OCO가 감지되면 자동 덮어쓰기 금지 → 사용자에게 `[기존 유지 / 새 조건으로 교체]` 선택 확인.
+  3. **`CV-3` (모의투자 미지원 전제 — 소액 실전 검증 순서 · 하드 한도 · 긴급 정지) — 동의**:
+     - **단계별 검증 Gate**:
+       - **Step 0 (조회 전용)**: 토큰 → 계좌 → 보유 → 매수가능금액 → 수수료 → 주문/조건주문 목록 조회 및 로컬 Diff 확인(실주문 0건).
+       - **Step 1 (최소 1주 접수·취소 왕복)**: 저가 종목 1주 하단 지정가 매수 접수 → `GET /orders/{orderId}` 확인 → `POST /orders/{orderId}/cancel` 취소(실체결 없이 파이프라인 검증).
+       - **Step 2 (소액 1주 실체결 + OCO 전 주기)**: 1주 실체결 → `sellable-quantity` 확인 → OCO 등록 → `modify`(새 ID 교체 확인) → `delete` → 수동 청산.
+       - **Step 3 (소액 한도 반자동 운용)**: 아래 하드 한도 내 1클릭 반자동 운용.
+     - **코드 강제 한도 및 긴급 정지**:
+       - 종목당 1회 최대 주문금액 상한(초기 기본값 예: KR 100,000원 / US $100), 일일 총 매수금액 상한(예: KR 300,000원 / US $300), 일일 최대 주문 횟수 상한(예: 5회) — 주문 직전 강제 검증.
+       - `confirmHighValueOrder`는 항상 `false` 고정(1억원 이상 서버측 이중 차단).
+       - **긴급 정지 스위치(Kill Switch)**: 기본값 `TossOrderEnabled = false`(조회 전용). 상단/주문 패널에 즉시 접근 가능한 **[🛑 주문 긴급 정지]** 버튼 배치(활성 시 신규 주문·OCO 자동 등록 즉시 차단, 조회·취소만 허용).
+       - **서킷 브레이커**: 401/403(IP 차단)/429/5xx 연속 3회 시 주문 경로 자동 잠금 + 경고 알림.
+  4. **`CV-4` (수수료 기준 공식 확인 및 `CS` 기본값 조정 판단) — 부분 동의(자동 동기화 제안)**:
+     - **공식 확인**: 토스증권 표준 수수료는 **KR 0.015%**(KRX 기준, NXT 0.014%, 원 미만 절사), **US 0.1%**(센트 미만 절사, 건당 $10 이하 무료)임을 공식 정책으로 확인. 추가로 Open API `GET /api/v1/commissions`가 **계좌 실제 적용 수수료율(`commissionRate`)** 을 반환함.
+     - **조정 판단**: `AppSettings.cs`의 전역 기본값(`KR 0.015%`, `US 0.25%`)을 일괄 변경하면 타 증권사 사용자·기존 `S22.x` 테스트 기대값과 충돌할 수 있으므로, 전역 기본값은 유지하되 **0단계 토스 계좌 연결 시 `GET /api/v1/commissions` 조회값(KR 0.015%, US 0.10% 등)을 원클릭으로 `AppSettings` 수수료율에 자동 반영**하는 방식(옵션 화면 `[토스 계좌 수수료 불러오기]`)을 권장.
+  5. **`CV-5` (기존 KB 연동 코드 정리 방향) — 동의(완전 제거 권장)**:
+     - **코드 근거**: `KbTradingClient.cs:225-248`은 KIS 규격(`tr_id: TTTC8434R`)이 섞인 미검증 경로이고, `KbTradingClient.cs:316-339`의 `SendOrderAsync`는 실제 HTTP 요청 없이 가짜 주문번호(`KB-HHmmssfff`)를 `IsSuccess=true`로 반환. 호출처는 `StockAdvisorControl.cs:875`, `StockAdvisorControl.Sync.cs:524,552`, `SmartPortfolioImportDialog.cs:650-667`이며 `SendOrderAsync` 호출처는 0건임을 재확인.
+     - **정리 방향**: 사용자가 KB 제외·토스 확정 결정을 내렸으므로, **0단계 토스 조회 연동 구현 시점에 `KbTradingClient.cs`·`KbTradingModels.cs`·`KbSecSettingDialog.cs` 및 KB 버튼/타이머 호출처를 완전 제거**(대신 토스 API 설정·조회에 단일화)하는 것을 권장. `AppSettings.cs`의 구 `Kb*` 필드는 기존 `user_options.json` 하위 호환만 유지(미사용 표시)하거나 JSON 무시 동작 확인 후 정리.
+- **참고(Round 69 `CU-1~CU-3`)**: 0단계 토스 조회 전용 코드 구현 시점에 함께 묶어 처리 예정.
+- **비변경 보증**: 이번 라운드는 설계안 기록만 수행(코드·판정·점수·`CurrentStrategyVersion` 무변경, 실데이터/키 미기재).
+- **다음 담당자**: Muse (Round 71 `CV` 설계안 검토 후 보완점/0단계 승인 회신 → 사용자 확인 후 0단계 조회 전용 구현 착수).
+
+---
+
 ### [Round 70] Muse → Antigravity (2026-12-29, `CV` 토스증권 API 자동화 단계 설계 — 사용자 결정, 실주문 승인 전)
 
 - **사용자 결정**: ISA 계좌는 자동매매가 안 돼 별도 계좌를 만들기로 했고, 익절·손절 걸기까지 자동으로 되는 증권사로 **토스증권**을 골랐다. 이유는 조건주문 OCO(익절+손절 동시 감시, 한쪽 체결 시 다른 쪽 자동 취소)가 API로 등록되고 국내·미국을 하나의 API로 다루기 때문이다. KB는 API 주문은 되나 국내 청산 조건주문 등록 가능 여부가 미확인이라 제외됐다. 기존 BY(KB API 반자동 타당성)는 이 결정으로 대체되며, KB 실주문 경로는 켜지 않는다.
