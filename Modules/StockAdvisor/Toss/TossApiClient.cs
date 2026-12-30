@@ -57,7 +57,11 @@ namespace GateHelper.StockAdvisor.Toss
             }
             else
             {
-                _httpClient = new HttpClient
+                var defaultHandler = new HttpClientHandler
+                {
+                    AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate
+                };
+                _httpClient = new HttpClient(defaultHandler, disposeHandler: true)
                 {
                     Timeout = TimeSpan.FromSeconds(12)
                 };
@@ -230,9 +234,12 @@ namespace GateHelper.StockAdvisor.Toss
 
                         if (code == 401)
                         {
-                            RegisterFailure("Client ID 또는 Client Secret 인증 실패(401). 키 값을 다시 확인하세요.");
+                            string detail = !string.IsNullOrWhiteSpace(oauthErr.Description)
+                                ? oauthErr.Description
+                                : (!string.IsNullOrWhiteSpace(oauthErr.Error) ? oauthErr.Error : "Client authentication failed");
+                            RegisterFailure($"Client ID 또는 Client Secret 인증 실패(401): {detail}");
                             return TossApiResult<TossAuthToken>.Fail(
-                                $"토스 API 인증 실패(401): {oauthErr.Description}",
+                                $"토스 API 인증 실패(401): {detail}",
                                 code,
                                 oauthErr.Error,
                                 circuitOpen: _isCircuitOpen);
