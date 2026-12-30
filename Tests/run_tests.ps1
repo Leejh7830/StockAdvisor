@@ -75,7 +75,7 @@ try {
     $testExe = Join-Path $tempDir "StockAdvisorVerificationTests.exe"
     $srcFile = Join-Path $PSScriptRoot "StockAdvisorVerificationTests.cs"
 
-    & $csc /nologo /target:exe /out:$testExe /r:"$tempDir\StockAdvisor.exe" /r:"$tempDir\Newtonsoft.Json.dll" /r:"$tempDir\MaterialSkin.dll" /r:System.Drawing.dll /r:System.Windows.Forms.dll $srcFile
+    & $csc /nologo /target:exe /out:$testExe /r:"$tempDir\StockAdvisor.exe" /r:"$tempDir\Newtonsoft.Json.dll" /r:"$tempDir\MaterialSkin.dll" /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Net.Http.dll $srcFile
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     & $testExe

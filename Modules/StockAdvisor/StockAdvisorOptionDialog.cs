@@ -26,7 +26,6 @@ namespace GateHelper.StockAdvisor
         private Button _btnDetectChatId;
         private Button _btnTestPush;
         private Button _btnScoreHelp;
-        private Button _btnKbSetting;
         private Button _btnGeminiSetting;
         private Button _btnSave;
         private Button _btnCancel;
@@ -248,20 +247,8 @@ namespace GateHelper.StockAdvisor
                 ForeColor = Color.FromArgb(160, 175, 195)
             };
 
-            _btnKbSetting = CreateButton("KB증권 API 설정", Color.FromArgb(38, 30, 20), Color.FromArgb(255, 180, 50), Color.FromArgb(255, 235, 190));
-            _btnKbSetting.Location = new Point(16, 80);
-            _btnKbSetting.Size = new Size(180, 34);
-            _btnKbSetting.Font = new Font("Malgun Gothic", 8.8f);
-            _btnKbSetting.Click += (s, e) =>
-            {
-                using (var dlg = new KbSecSettingDialog())
-                {
-                    dlg.ShowDialog(this);
-                }
-            };
-
             _btnGeminiSetting = CreateButton("🔑 Gemini API Key 관리", Color.FromArgb(24, 36, 52), Color.FromArgb(100, 190, 255), Color.FromArgb(215, 235, 255));
-            _btnGeminiSetting.Location = new Point(206, 80);
+            _btnGeminiSetting.Location = new Point(16, 80);
             _btnGeminiSetting.Size = new Size(180, 34);
             _btnGeminiSetting.Font = new Font("Malgun Gothic", 8.8f);
             _btnGeminiSetting.Click += (s, e) =>
@@ -273,7 +260,6 @@ namespace GateHelper.StockAdvisor
             };
 
             grpDocs.Controls.Add(_btnGeminiSetting);
-            grpDocs.Controls.Add(_btnKbSetting);
             grpDocs.Controls.Add(lblHelpDesc);
             grpDocs.Controls.Add(_btnScoreHelp);
 
@@ -564,16 +550,20 @@ namespace GateHelper.StockAdvisor
             _portfolio.EnableAutoMarketSwitchForAlerts = _chkAutoMarketSwitch.Checked;
             _portfolio.EnableAutoWatchlistReconcile = _chkAutoWatchlistReconcile.Checked;
 
-            try
+            var appOpts = Util_Option.LoadUserOptions();
+            appOpts.EnableKrAlerts = _chkEnableKrAlerts.Checked;
+            appOpts.EnableUsAlerts = _chkEnableUsAlerts.Checked;
+            appOpts.KrCommissionRatePct = TradeCostHelper.ClampRate(_numKrCommissionRate.Value);
+            appOpts.UsCommissionRatePct = TradeCostHelper.ClampRate(_numUsCommissionRate.Value);
+            if (!Util_Option.SaveUserOptions(appOpts, out string saveErr))
             {
-                var appOpts = Util_Option.LoadUserOptions();
-                appOpts.EnableKrAlerts = _chkEnableKrAlerts.Checked;
-                appOpts.EnableUsAlerts = _chkEnableUsAlerts.Checked;
-                appOpts.KrCommissionRatePct = TradeCostHelper.ClampRate(_numKrCommissionRate.Value);
-                appOpts.UsCommissionRatePct = TradeCostHelper.ClampRate(_numUsCommissionRate.Value);
-                Util_Option.SaveUserOptions(appOpts);
+                MessageBox.Show(this,
+                    $"사용자 옵션(수수료율/알림 설정) 저장에 실패했습니다:\n{saveErr}\n\n권한 또는 파일 잠금을 확인해 주세요.",
+                    "설정 저장 실패",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
             }
-            catch { }
 
             _portfolio.EnableMobilePushAlert = _chkEnableMobilePush.Checked;
             _portfolio.TelegramBotToken = _txtTelegramToken.Text.Trim();

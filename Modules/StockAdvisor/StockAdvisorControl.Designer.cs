@@ -13,8 +13,6 @@ namespace GateHelper.StockAdvisor
                 GateHelper.StockAdvisor.Services.MobilePushAlertService.TelegramSendFailed -= OnTelegramSendFailed;
                 _autoSyncTimer?.Stop();
                 _autoSyncTimer?.Dispose();
-                _kbSyncTimer?.Stop();
-                _kbSyncTimer?.Dispose();
                 _telegramPollTimer?.Stop();
                 _telegramPollTimer?.Dispose();
                 _bulkManageBlinkTimer?.Stop();

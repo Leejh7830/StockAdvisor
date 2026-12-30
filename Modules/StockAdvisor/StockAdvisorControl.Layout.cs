@@ -218,8 +218,8 @@ namespace GateHelper.StockAdvisor
             mnuScorecard.Click += (s, e) => ShowRecommendationScorecardDialog();
             var mnuImport = new ToolStripMenuItem("증권사 계좌 잔고 가져오기 (엑셀/CSV)");
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
-            var mnuKbSec = new ToolStripMenuItem("[미사용] KB증권 Open API 실시간 잔고 연동 설정");
-            mnuKbSec.Click += (s, e) => ShowKbSettingDialog();
+            var mnuTossApi = new ToolStripMenuItem("🏦 토스증권 Open API 연동 (0단계 조회)");
+            mnuTossApi.Click += (s, e) => ShowTossIntegrationForm();
 
             // [Round 41] 멀티 테마 선택 서브메뉴 (GateHelper Retro 기본 + 6종)
             _mnuThemeRoot = new ToolStripMenuItem("🎨 테마 변경");
@@ -250,7 +250,7 @@ namespace GateHelper.StockAdvisor
             cmsMoreTools.Items.Add(mnuScorecard);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(mnuImport);
-            cmsMoreTools.Items.Add(mnuKbSec);
+            cmsMoreTools.Items.Add(mnuTossApi);
             cmsMoreTools.Items.Add(new ToolStripSeparator());
             cmsMoreTools.Items.Add(_mnuThemeRoot);
             cmsMoreTools.Items.Add(new ToolStripSeparator());

@@ -2,12 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using GateHelper.StockAdvisor;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
+using GateHelper.StockAdvisor.Toss;
 
 /// <summary>
 /// StockAdvisor 핵심 안전장치 · 데이터 실패 주입 · 감사 로그 · 공시 필터 · 사후 성과 검증 자동화 테스트 스위트
@@ -2572,7 +2577,180 @@ class StockAdvisorVerificationTests
             StockVerdictHelper.UtcNowProvider = () => DateTime.UtcNow;
         }
 
+        // ============================================================
+        // [Suite 23] Muse CV/CW/CX/CU: 토스 Open API 0단계 조회 전용 · 서킷브레이커 · 대조 · CU-1~3 검증
+        // ============================================================
+        {
+            // S23.1 [Muse CW-1] 401 시 토큰 재발급은 1회만 허용하고, 반복 401이면 서킷 브레이커 즉시 잠금
+            int tokenCalls401 = 0;
+            int apiCalls401 = 0;
+            var handler401 = new FakeHttpMessageHandler((req, ct) =>
+            {
+                if (req.RequestUri.AbsolutePath == "/oauth2/token")
+                {
+                    tokenCalls401++;
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"access_token\":\"tok-" + tokenCalls401 + "\",\"token_type\":\"Bearer\",\"expires_in\":86400}"));
+                }
+                apiCalls401++;
+                return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.Unauthorized, "{\"error\":{\"code\":\"unauthorized\",\"message\":\"invalid token\"}}"));
+            });
+            using (var toss401 = new TossApiClient(new TossApiConfig { ClientId = "test-id", ClientSecret = "test-sec" }, handler401))
+            {
+                var r1 = toss401.GetAccountsAsync().GetAwaiter().GetResult();
+                var r2 = toss401.GetAccountsAsync().GetAwaiter().GetResult(); // 이미 잠겨 추가 토큰 호출 불가
+                AssertTrue(
+                    !r1.IsSuccess && r1.IsAuthCircuitOpen &&
+                    toss401.IsCircuitOpen &&
+                    tokenCalls401 == 2 && apiCalls401 == 2 &&
+                    !r2.IsSuccess && r2.IsAuthCircuitOpen,
+                    "S23.1 Muse CW-1: 401 retries token refresh exactly once, then trips circuit breaker (no token-steal loop)");
+            }
+
+            // S23.2 [Muse CV-1] 403 IP 차단(access_denied / IP address not allowed) 전용 감지 및 잠금 해제
+            var handlerIp = new FakeHttpMessageHandler((req, ct) =>
+                Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.Forbidden, "{\"error\":\"access_denied\",\"error_description\":\"IP address not allowed\"}")));
+            using (var tossIp = new TossApiClient(new TossApiConfig { ClientId = "test-id", ClientSecret = "test-sec" }, handlerIp))
+            {
+                var rip = tossIp.GetAccountsAsync().GetAwaiter().GetResult();
+                bool blockedOk = !rip.IsSuccess && rip.IsIpBlocked && rip.IsAuthCircuitOpen && tossIp.IsIpBlocked && tossIp.IsCircuitOpen;
+                tossIp.ResetCircuitBreaker();
+                AssertTrue(blockedOk && !tossIp.IsIpBlocked && !tossIp.IsCircuitOpen,
+                    "S23.2 Muse CV-1: 403 IP address not allowed trips dedicated IP block state and resets cleanly");
+            }
+
+            // S23.3 [Muse CV-1/CV-4] accounts, holdings, buying-power, commissions, conditional-orders 파싱 및 계좌 마스킹
+            var handlerOk = new FakeHttpMessageHandler((req, ct) =>
+            {
+                string p = req.RequestUri.AbsolutePath;
+                if (p == "/oauth2/token")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"access_token\":\"tok-ok\",\"token_type\":\"Bearer\",\"expires_in\":86400}"));
+                if (p == "/api/v1/accounts")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":[{\"accountSeq\":\"seq-1\",\"accountType\":\"BROKERAGE\",\"accountName\":\"종합매매\",\"accountNumber\":\"123456789012\"}]}"));
+                if (p == "/api/v1/holdings")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"items\":[{\"symbol\":\"005930\",\"name\":\"삼성전자\",\"marketCountry\":\"KR\",\"currency\":\"KRW\",\"quantity\":\"10\",\"averagePurchasePrice\":\"70000\",\"lastPrice\":\"72000\",\"marketValue\":{\"krw\":\"720000\"},\"profitLoss\":{\"krw\":\"20000\",\"rate\":\"2.86\"}},{\"symbol\":\"AAPL\",\"name\":\"Apple\",\"marketCountry\":\"US\",\"currency\":\"USD\",\"quantity\":\"2\",\"averagePurchasePrice\":\"200.5\",\"lastPrice\":\"210.0\",\"marketValue\":{\"usd\":\"420\"},\"profitLoss\":{\"usd\":\"19\",\"rate\":\"4.74\"}}]}}"));
+                if (p == "/api/v1/buying-power")
+                {
+                    bool isUsd = req.RequestUri.Query.IndexOf("USD", StringComparison.OrdinalIgnoreCase) >= 0;
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, isUsd
+                        ? "{\"result\":{\"currency\":\"USD\",\"cashBuyingPower\":\"512.34\"}}"
+                        : "{\"result\":{\"currency\":\"KRW\",\"cashBuyingPower\":\"950000\"}}"));
+                }
+                if (p == "/api/v1/commissions")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":[{\"marketCountry\":\"KR\",\"commissionRate\":\"0.00015\"},{\"marketCountry\":\"US\",\"commissionRate\":\"0.001\"}]}"));
+                if (p == "/api/v1/conditional-orders")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"conditionalOrders\":[{\"conditionalOrderId\":\"oco-1\",\"type\":\"OCO\",\"status\":\"WATCHING\",\"symbol\":\"005930\",\"market\":\"KR\",\"quantity\":\"10\",\"orderType\":\"LIMIT\",\"expireDate\":\"2027-01-03\",\"first\":{\"orderSide\":\"SELL\",\"status\":\"WATCHING\",\"triggerPrice\":\"78000\",\"orderPrice\":\"78000\"},\"second\":{\"orderSide\":\"SELL\",\"status\":\"WATCHING\",\"triggerPrice\":\"67000\",\"orderPrice\":\"66800\"},\"createdAt\":\"2026-12-29T09:00:00+09:00\"}]}}"));
+                return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.NotFound, "{}"));
+            });
+            using (var tossOk = new TossApiClient(new TossApiConfig { ClientId = "test-id", ClientSecret = "test-sec" }, handlerOk))
+            {
+                var accs = tossOk.GetAccountsAsync().GetAwaiter().GetResult();
+                var hlds = tossOk.GetHoldingsAsync("seq-1").GetAwaiter().GetResult();
+                var bpKr = tossOk.GetBuyingPowerAsync("seq-1", "KRW").GetAwaiter().GetResult();
+                var bpUs = tossOk.GetBuyingPowerAsync("seq-1", "USD").GetAwaiter().GetResult();
+                var comms = tossOk.GetCommissionsAsync("seq-1").GetAwaiter().GetResult();
+                var conds = tossOk.GetConditionalOrdersAsync("seq-1", "OPEN").GetAwaiter().GetResult();
+
+                AssertTrue(
+                    accs.IsSuccess && accs.Data.Count == 1 && accs.Data[0].AccountNumberMasked == "********9012" &&
+                    hlds.IsSuccess && hlds.Data.Count == 2 &&
+                    bpKr.IsSuccess && bpKr.Data.CashBuyingPower == 950000m &&
+                    bpUs.IsSuccess && bpUs.Data.CashBuyingPower == 512.34m &&
+                    comms.IsSuccess && comms.Data.Count == 2 && comms.Data[0].CommissionRatePct == 0.015m && comms.Data[1].CommissionRatePct == 0.1m &&
+                    conds.IsSuccess && conds.Data.Count == 1 && conds.Data[0].Type == "OCO" && conds.Data[0].SecondOrderPrice == 66800m,
+                    "S23.3 Muse CV-1/CV-4: Stage 0 read-only parsers (accounts/holdings/buying-power KRW&USD/commissions/OCO) + account masking");
+
+                // S23.4 [Muse CW-4] 대조 분류(Match/Diff/TossOnly/LocalOnly) + 수동 반영 시 LocalOnly 및 관심종목 보존
+                var localPf = new PortfolioData
+                {
+                    Market = MarketRegion.KR,
+                    DepositCash = 500000m,
+                    Items = new List<StockHoldingItem>
+                    {
+                        new StockHoldingItem { StockCode = "005930", StockName = "삼성전자", Quantity = 5, BuyPrice = 69000m, EntryStrategy = "눌림목" },
+                        new StockHoldingItem { StockCode = "000660", StockName = "SK하이닉스", Quantity = 3, BuyPrice = 180000m }, // 토스 없음 (LocalOnly)
+                        new StockHoldingItem { StockCode = "035420", StockName = "NAVER", Quantity = 0, BuyPrice = 0m }           // 관심종목
+                    }
+                };
+                var diffs = TossReconciliationHelper.CompareHoldings(hlds.Data, localPf.Items, MarketRegion.KR);
+                bool diffClassifyOk =
+                    diffs.Any(d => d.Symbol == "005930" && d.Status == TossDiffStatus.Diff) &&
+                    diffs.Any(d => d.Symbol == "000660" && d.Status == TossDiffStatus.LocalOnly) &&
+                    !diffs.Any(d => d.Symbol == "035420");
+
+                var applyRes = TossReconciliationHelper.ApplySyncToPortfolio(localPf, hlds.Data, bpKr.Data.CashBuyingPower, MarketRegion.KR, syncCash: true);
+                var syncedSamsung = localPf.Items.First(x => x.StockCode == "005930");
+                AssertTrue(
+                    diffClassifyOk &&
+                    applyRes.UpdatedCount == 1 && applyRes.LocalOnlyPreservedCount == 1 && applyRes.CashUpdated &&
+                    syncedSamsung.Quantity == 10 && syncedSamsung.BuyPrice == 70000m && syncedSamsung.EntryStrategy == "눌림목" &&
+                    localPf.Items.Any(x => x.StockCode == "000660" && x.Quantity == 3) &&
+                    localPf.Items.Any(x => x.StockCode == "035420" && x.Quantity == 0) &&
+                    localPf.DepositCash == 950000m,
+                    "S23.4 Muse CW-4: Diff classifies LocalOnly/Diff cleanly and manual sync preserves LocalOnly, watchlist, and EntryStrategy");
+
+                // S23.5 [Muse CW-3 / CW-5] 만료 임박(7일 이내) & 미보호 보유 점검 + DPAPI 평문 미노출 + .gitignore 차단 검증
+                var coverage = TossReconciliationHelper.CheckConditionalOrderCoverage(hlds.Data, conds.Data, new DateTime(2026, 12, 29), warnDays: 7);
+                string prevMetaS23 = GateHelper.Util.MetaFolderOverride;
+                string tmpMetaS23 = Path.Combine(Path.GetTempPath(), "sa_toss_s23_" + Guid.NewGuid().ToString("N"));
+                try
+                {
+                    Directory.CreateDirectory(tmpMetaS23);
+                    GateHelper.Util.MetaFolderOverride = tmpMetaS23;
+                    string fakeSecret = "ULTRA_SECRET_TOSS_VALUE_999";
+                    bool savedOk = TossApiClient.SaveConfig(new TossApiConfig { ClientId = "cid-1", ClientSecret = fakeSecret, OrderEnabled = true }, out _);
+                    string rawCipher = File.ReadAllText(TossApiClient.GetConfigFilePath());
+                    var loadedCfg = TossApiClient.LoadConfig();
+                    string gitignorePath = Path.Combine(Directory.GetCurrentDirectory(), ".gitignore");
+                    string giText = File.Exists(gitignorePath) ? File.ReadAllText(gitignorePath) : string.Empty;
+
+                    AssertTrue(
+                        coverage.ExpiringSoonOrders.Count == 1 &&
+                        coverage.UnprotectedHoldings.Count == 1 && coverage.UnprotectedHoldings[0].Symbol == "AAPL" &&
+                        savedOk && !rawCipher.Contains(fakeSecret) &&
+                        loadedCfg.Config.ClientSecret == fakeSecret && !loadedCfg.Config.OrderEnabled &&
+                        giText.Contains("_meta/") && giText.Contains("toss_api_config*.dat"),
+                        "S23.5 Muse CW-3/CW-5: Expiring-soon & unprotected OCO check + DPAPI hides plaintext + Stage 0 locks OrderEnabled=false + .gitignore blocks _meta/toss config");
+                }
+                finally
+                {
+                    GateHelper.Util.MetaFolderOverride = prevMetaS23;
+                    if (Directory.Exists(tmpMetaS23)) Directory.Delete(tmpMetaS23, true);
+                }
+            }
+
+            // S23.6 [Muse CU-1 / CU-3] ETF/ETN 단어 경계 검사 오판 방지 + Util_Option.SaveUserOptions 결과 반환
+            AssertTrue(
+                TradeCostHelper.IsTaxExemptKrEtfOrEtn("ACE 미국S&P500") &&
+                TradeCostHelper.IsTaxExemptKrEtfOrEtn("SOL 반도체소부장Fn") &&
+                TradeCostHelper.IsTaxExemptKrEtfOrEtn("삼성 레버리지 은 선물 ETN") &&
+                !TradeCostHelper.IsTaxExemptKrEtfOrEtn("ACETech") &&
+                !TradeCostHelper.IsTaxExemptKrEtfOrEtn("SOLAR") &&
+                !TradeCostHelper.IsTaxExemptKrEtfOrEtn("PLUSTECH") &&
+                !TradeCostHelper.IsTaxExemptKrEtfOrEtn("삼성전자"),
+                "S23.6 Muse CU-1: Word-boundary ETF/ETN check avoids false tax-exemption on general stocks");
+        }
+
         Console.WriteLine("=== Summary: " + _passed + " PASSED, " + _failed + " FAILED ===");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private sealed class FakeHttpMessageHandler : HttpMessageHandler
+    {
+        private readonly Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> _handler;
+        public FakeHttpMessageHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> handler)
+        {
+            _handler = handler;
+        }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            return _handler(request, cancellationToken);
+        }
+        public static HttpResponseMessage Json(HttpStatusCode status, string json)
+        {
+            return new HttpResponseMessage(status)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            };
+        }
     }
 }

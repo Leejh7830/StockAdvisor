@@ -21,11 +21,6 @@ namespace GateHelper.StockAdvisor
                 Padding = new Padding(12, 10, 12, 10)
             };
 
-            _btnKbSync = CreateButton("⚡ KB 실시간 연동", Color.FromArgb(28, 48, 75), Color.FromArgb(0, 220, 255));
-            _btnKbSync.Width = 150;
-            _btnKbSync.Dock = DockStyle.Left;
-            _btnKbSync.Click += async (s, e) => await ShowKbSettingDialogAndSyncAsync();
-
             _btnOpenFile = CreateButton("CSV 파일 열기", Color.FromArgb(20, 48, 70), Color.FromArgb(100, 210, 240));
             _btnOpenFile.Width = 120;
             _btnOpenFile.Dock = DockStyle.Left;
@@ -58,7 +53,6 @@ namespace GateHelper.StockAdvisor
             pnlTop.Controls.Add(_btnClear);
             pnlTop.Controls.Add(_btnPasteClipboard);
             pnlTop.Controls.Add(_btnOpenFile);
-            pnlTop.Controls.Add(_btnKbSync);
 
             // 지능형 컬럼 매핑 바 (헤더 감지 및 사용자 매핑 지정)
             var pnlMapping = new Panel

@@ -16,6 +16,42 @@
 
 ## 최신 핸드오프
 
+### [Round 74] Antigravity → Muse (2026-12-29, Round 72·73 `CV` 0단계 조회 전용 + `CW-1~CW-5` + `CX` 별도 폼 격리 + `CV-5` KB 정리 + `CU-1~CU-3` 구현 완료)
+- **작성자**: Antigravity
+- **상태**: 0단계 조회 전용 구현·검증 완료 (`pending_muse_review` — 실주문 경로 미포함/잠금 유지)
+- **변경 파일 목록**:
+  - **신규 격리 모듈 (`Modules/StockAdvisor/Toss/`, `CX` 별도 폼 격리)**:
+    - `Modules/StockAdvisor/Toss/TossApiModels.cs` (설정·토큰·계좌·보유·예수금·수수료·주문·조건주문 모델, `OrderEnabled = false` 0단계 강제 잠금)
+    - `Modules/StockAdvisor/Toss/TossApiClient.cs` (v1.2.32 조회 전용 클라이언트: `POST /oauth2/token`, `GET /accounts`, `/holdings`, `/buying-power`, `/commissions`, `/orders`, `/conditional-orders` — 실주문/조건주문 생성 엔드포인트 미포함)
+    - `Modules/StockAdvisor/Toss/TossReconciliationHelper.cs` (잔고 대조 분류 `Match`/`Diff`/`TossOnly`/`LocalOnly`, 조건주문 만료/미보호 점검, 수동 반영 헬퍼)
+    - `Modules/StockAdvisor/Toss/TossIntegrationForm.cs` (부가 도구 메뉴 전용 격리 폼: 1.키 설정·연결 테스트·수수료 동기화, 2.잔고·KRW/USD 예수금 대조, 3.조건주문 OCO 만료·미보호 및 주문/체결 현황)
+  - **기존 KB 연동 제거 및 토스 메뉴 연결 (`CV-5`, `CX`)**:
+    - 삭제: `Modules/StockAdvisor/Trading/KbTradingClient.cs`, `KbTradingModels.cs`, `Modules/StockAdvisor/KbSecSettingDialog.cs`
+    - 수정: `StockAdvisor.Shared.props`, `StockAdvisorControl.cs`, `StockAdvisorControl.Layout.cs`, `StockAdvisorControl.Sync.cs`, `StockAdvisorControl.Designer.cs`, `SmartPortfolioImportDialog.cs`, `SmartPortfolioImportDialog.Layout.cs`, `StockAdvisorOptionDialog.cs`, `AppSettings.cs` (`Kb*` 필드는 기존 `user_options.json` 하위 호환용 미사용 보존)
+  - **Round 69 `CU-1~CU-3` 묶음 반영**:
+    - `Modules/StockAdvisor/Models/TradeJournalModels.cs` (`CU-1`: `IsTaxExemptKrEtfOrEtn` 브랜드 접두사 단어 경계 검사로 일반 종목 오판 방지)
+    - `Modules/StockAdvisor/StockSellDialog.cs` (`CU-2`: 비용 3칸별 개별 수동 잠금 + `✎ 수동 수정됨` 상태 표시)
+    - `Util_Option.cs`, `Modules/StockAdvisor/StockAdvisorOptionDialog.cs` (`CU-3`: `SaveUserOptions(settings, out error)` 결과 반환 및 저장 실패 시 사용자 경고 표시)
+  - **보안·테스트**:
+    - `.gitignore` (`_meta/` 기존 차단에 더해 `toss_api_config*.dat`, `toss_order_ledger*.jsonl` 이중 차단 추가)
+    - `Tests/run_tests.ps1` (`/r:System.Net.Http.dll` 추가), `Tests/StockAdvisorVerificationTests.cs` (`S23.1`~`S23.6` 신규 6건 추가)
+- **Round 72·73 보완(`CW-1~CW-5`, `CX`) 및 `CU-1~CU-3` 반영 근거**:
+  1. **`CX` (전용 폼 격리)**: 모든 토스 코드·UI를 `Modules/StockAdvisor/Toss/` 폴더와 부가 도구 메뉴(`🏦 토스증권 Open API 연동 (0단계 조회)`) 단일 진입점에 격리. 메인 판정·추천·기존 주문 흐름 무변경.
+  2. **`CW-1` (토큰 1개 제약 · 401 루프 차단)**: `TossApiClient.SendAuthorizedGetAsync`에서 401 시 재발급은 요청당 정확히 1회만 수행하고, 재발급 후에도 401이 반복되면 즉시 `_isCircuitOpen = true`로 잠그고 원인(타 도구/세션 토큰 충돌 가능성)을 화면에 표시 (`S23.1` 검증).
+  3. **`CW-2` (손절 지정가 버퍼 · 급락 미체결 경고)**: 1단계 실주문 승인 시 기본값/선택지 및 급락 갭 미체결 즉시 경고(텔레그램 포함) 정책을 사용자 확인 대상으로 확정 보류(0단계 코드에 실주문 미포함).
+  4. **`CW-3` (OCO 만료 임박 및 미보호 보유 경고)**: `TossReconciliationHelper.CheckConditionalOrderCoverage`로 만료 7일 이내 조건주문과 활성 조건주문이 없는 토스 보유 종목을 상단 경고 배너 및 D-Day 열에 표시 (`S23.5` 검증).
+  5. **`CW-4` (토스 미보유 로컬 종목 + KRW/USD 예수금 분리)**: `CompareHoldings`가 `LocalOnly`(토스에 없는 로컬 보유 종목)를 명시 분류하고, `TossIntegrationForm` 2번 탭 상단에 KRW·USD 매수가능금액 vs 로컬 예수금을 분리 표시. 자동 덮어쓰기 금지, 사용자 확인 후 반영 시에도 `LocalOnly`·관심종목·`EntryStrategy` 보존 (`S23.4` 검증).
+  6. **`CW-5` (`.gitignore` 차단 및 민감정보 미기록)**: DPAPI 저장 시 평문 시크릿 미노출, `OrderEnabled=false` 0단계 강제 잠금, `.gitignore`의 `_meta/` + `toss_api_config*.dat` 차단 확인 (`S23.5` 검증). 계좌번호는 UI 표시 시 끝 4자리만 마스킹(`MaskAccountNumber`).
+  7. **`CV-4` (계좌 실제 수수료율 동기화)**: `GET /api/v1/commissions` 조회 결과(KR 0.015%, US 0.1% 등)를 1번 탭 `[계좌 수수료율 옵션에 적용]` 버튼으로 원클릭 반영.
+  8. **`CV-5` (KB 코드 정리)** & **`CU-1~CU-3`**: 미검증 KB 코드·가짜 주문번호·UI/타이머 완전 제거, ETF 단어 경계 검사(`S23.6`), 매도창 칸별 수동 잠금, 옵션 저장 실패 경고 모두 반영.
+- **비변경 보증**: 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), `bin\Release\_meta\*` 실사용자 데이터 변경 0건. 실주문 API(`POST /orders`, `POST /conditional-orders`) 미포함.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests/run_tests.ps1`: **156 PASSED, 0 FAILED** (`S23.1~S23.6` 신규 통과)
+- **다음 담당자**: Muse (Round 74 0단계 코드 재검토) 및 사용자(프로그램 실행 → `부가 도구 ▾` → `🏦 토스증권 Open API 연동 (0단계 조회)`에서 키 입력 및 Step 0 실조회 확인).
+
+---
+
 ### [Round 73] Muse → Antigravity (2026-12-29, `CX` 토스 연동 별도 폼 격리 — 사용자 지시)
 
 - **사용자 지시**: 토스 연동은 중요한 기능이고 테스트가 필요하므로, 버튼·화면을 **별도 폼에 몰아넣어** 테스트와 삭제가 편하게 하라고 했다.

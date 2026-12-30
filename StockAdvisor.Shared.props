@@ -24,8 +24,12 @@
     <Compile Include="Modules\StockAdvisor\Services\WatchlistAutoReconcileService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\BuyPriorityRankService.cs" />
     <Compile Include="Modules\StockAdvisor\Services\StockThemeManager.cs" />
-    <Compile Include="Modules\StockAdvisor\Trading\KbTradingModels.cs" />
-    <Compile Include="Modules\StockAdvisor\Trading\KbTradingClient.cs" />
+    <Compile Include="Modules\StockAdvisor\Toss\TossApiModels.cs" />
+    <Compile Include="Modules\StockAdvisor\Toss\TossApiClient.cs" />
+    <Compile Include="Modules\StockAdvisor\Toss\TossReconciliationHelper.cs" />
+    <Compile Include="Modules\StockAdvisor\Toss\TossIntegrationForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -62,9 +66,6 @@
     </Compile>
     <Compile Include="Modules\StockAdvisor\MarketLauncherControl.cs">
       <SubType>UserControl</SubType>
-    </Compile>
-    <Compile Include="Modules\StockAdvisor\KbSecSettingDialog.cs">
-      <SubType>Form</SubType>
     </Compile>
     <Compile Include="Modules\StockAdvisor\StockScoreHelpDialog.cs">
       <SubType>Form</SubType>

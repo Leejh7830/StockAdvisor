@@ -25,7 +25,11 @@ namespace GateHelper.StockAdvisor
         private CheckBox _chkRegisterJournal;
         private CheckBox _chkAddToDepositCash;
         private bool _isUpdatingAutoCosts = false;
-        private bool _userEditedCosts = false;
+        private bool _manualSellCommission = false;
+        private bool _manualBuyCommission = false;
+        private bool _manualSellTax = false;
+        private string _lastTaxRuleBaseNote = string.Empty;
+        private bool _lastTaxIsEtfExempt = false;
 
         public decimal SellPrice => _numSellPrice.Value;
         public int SellQuantity => (int)_numSellQty.Value;
@@ -185,7 +189,11 @@ namespace GateHelper.StockAdvisor
             };
             _numSellCommission.ValueChanged += (s, e) =>
             {
-                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                if (!_isUpdatingAutoCosts)
+                {
+                    _manualSellCommission = true;
+                    UpdateTaxRuleNoteDisplay();
+                }
                 UpdateEstimatedProfit();
             };
 
@@ -211,7 +219,11 @@ namespace GateHelper.StockAdvisor
             };
             _numBuyCommission.ValueChanged += (s, e) =>
             {
-                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                if (!_isUpdatingAutoCosts)
+                {
+                    _manualBuyCommission = true;
+                    UpdateTaxRuleNoteDisplay();
+                }
                 UpdateEstimatedProfit();
             };
 
@@ -242,12 +254,23 @@ namespace GateHelper.StockAdvisor
             };
             _numSellTax.ValueChanged += (s, e) =>
             {
-                if (!_isUpdatingAutoCosts) _userEditedCosts = true;
+                if (!_isUpdatingAutoCosts)
+                {
+                    _manualSellTax = true;
+                    UpdateTaxRuleNoteDisplay();
+                }
                 UpdateEstimatedProfit();
             };
 
             var btnAutoCalc = CreateSmallQuickButton("자동계산", new Point(352, y), 75);
-            btnAutoCalc.Click += (s, e) => { _userEditedCosts = false; RecalculateAutoCosts(force: true); UpdateEstimatedProfit(); };
+            btnAutoCalc.Click += (s, e) =>
+            {
+                _manualSellCommission = false;
+                _manualBuyCommission = false;
+                _manualSellTax = false;
+                RecalculateAutoCosts(force: true);
+                UpdateEstimatedProfit();
+            };
 
             this.Controls.Add(lblSellTax);
             this.Controls.Add(_numSellTax);
@@ -456,8 +479,6 @@ namespace GateHelper.StockAdvisor
 
         private void RecalculateAutoCosts(bool force)
         {
-            if (_userEditedCosts && !force) return;
-
             decimal sellAmount = _numSellPrice.Value * (int)_numSellQty.Value;
             decimal buyAmount = _item.BuyPrice * (int)_numSellQty.Value;
             decimal ratePct = TradeCostHelper.GetConfiguredCommissionRatePct(_market);
@@ -465,21 +486,37 @@ namespace GateHelper.StockAdvisor
             decimal buyComm = TradeCostHelper.CalculateCommission(buyAmount, _market, ratePct);
             var taxRes = TradeCostHelper.CalculateSellTax(sellAmount, _market, _item.StockName, _item.IsLongTermEtf);
 
+            _lastTaxRuleBaseNote = $"수수료 {ratePct:0.####}% | {taxRes.TaxRuleLabel}";
+            _lastTaxIsEtfExempt = taxRes.IsEtfExempt;
+
             _isUpdatingAutoCosts = true;
             try
             {
-                _numSellCommission.Value = Math.Max(0m, Math.Min(_numSellCommission.Maximum, sellComm));
-                _numBuyCommission.Value = Math.Max(0m, Math.Min(_numBuyCommission.Maximum, buyComm));
-                _numSellTax.Value = Math.Max(0m, Math.Min(_numSellTax.Maximum, taxRes.TaxAmount));
-                _lblTaxRuleNote.Text = $"수수료 {ratePct:0.####}% | {taxRes.TaxRuleLabel}";
-                _lblTaxRuleNote.ForeColor = taxRes.IsEtfExempt
-                    ? Color.FromArgb(110, 240, 175)
-                    : Color.FromArgb(145, 200, 245);
+                // [Muse CU-2] 칸별 수동 잠금: 수정하지 않은 칸은 단가/수량 변경 시 계속 자동 갱신
+                if (force || !_manualSellCommission)
+                    _numSellCommission.Value = Math.Max(0m, Math.Min(_numSellCommission.Maximum, sellComm));
+                if (force || !_manualBuyCommission)
+                    _numBuyCommission.Value = Math.Max(0m, Math.Min(_numBuyCommission.Maximum, buyComm));
+                if (force || !_manualSellTax)
+                    _numSellTax.Value = Math.Max(0m, Math.Min(_numSellTax.Maximum, taxRes.TaxAmount));
             }
             finally
             {
                 _isUpdatingAutoCosts = false;
             }
+
+            UpdateTaxRuleNoteDisplay();
+        }
+
+        private void UpdateTaxRuleNoteDisplay()
+        {
+            bool anyManual = _manualSellCommission || _manualBuyCommission || _manualSellTax;
+            _lblTaxRuleNote.Text = anyManual
+                ? $"{_lastTaxRuleBaseNote} · ✎ 수동 수정됨"
+                : _lastTaxRuleBaseNote;
+            _lblTaxRuleNote.ForeColor = anyManual
+                ? Color.FromArgb(255, 210, 120)
+                : (_lastTaxIsEtfExempt ? Color.FromArgb(110, 240, 175) : Color.FromArgb(145, 200, 245));
         }
 
         private void UpdateEstimatedProfit()

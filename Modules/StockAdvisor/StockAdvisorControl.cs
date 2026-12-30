@@ -9,7 +9,7 @@ using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Security;
 using GateHelper.StockAdvisor.Services;
-using GateHelper.StockAdvisor.Trading;
+using GateHelper.StockAdvisor.Toss;
 using Newtonsoft.Json;
 
 namespace GateHelper.StockAdvisor
@@ -118,7 +118,6 @@ namespace GateHelper.StockAdvisor
         private Panel _pnlFooter;
         private Label _lblAccountSummary;
         private Label _lblLastUpdated;
-        private Timer _kbSyncTimer;
         private Timer _telegramPollTimer;
 
         // 비동기 작업 및 UI 이벤트 플래그
@@ -176,7 +175,6 @@ namespace GateHelper.StockAdvisor
             UpdateUi();
             UpdateAlertHistoryButtonText();
 
-            SetupKbSyncTimer();
             SetupAutoSyncTimers();
             SetupTelegramPollTimer();
             _ = RefreshMarketThermometerAsync();
@@ -192,7 +190,6 @@ namespace GateHelper.StockAdvisor
             {
                 if (!this.Visible)
                 {
-                    _kbSyncTimer?.Stop();
                     // 실시간 가격 도달 감시, 레이더 자동 알림, 텔레그램 모바일 푸시, 또는 시세감지 자동 정리가 활성화되어 있으면 백그라운드 타이머 유지
                     if (_portfolio == null || (!_portfolio.EnablePriceTouchAlert && !_portfolio.EnableLeaderRadarAutoAlert && !_portfolio.EnableMobilePushAlert && !_portfolio.EnableAutoWatchlistReconcile))
                     {
@@ -201,7 +198,6 @@ namespace GateHelper.StockAdvisor
                 }
                 else
                 {
-                    SetupKbSyncTimer();
                     SetupAutoSyncTimers();
                     _ = RefreshMarketThermometerAsync();
                     if (_enableEarningsRadar)
@@ -332,7 +328,6 @@ namespace GateHelper.StockAdvisor
 
             LoadPortfolio();
             LoadAlertHistory();
-            SetupKbSyncTimer();
             SetupAutoSyncTimers();
             SetupTelegramPollTimer();
             UpdateMarketToggleStyles();
@@ -865,21 +860,39 @@ namespace GateHelper.StockAdvisor
             }
         }
 
-        private void ShowKbSettingDialog()
+        private void ShowTossIntegrationForm()
         {
-            if (_activeMarket == MarketRegion.US)
+            Func<MarketRegion, PortfolioData> loadByMarket = market =>
             {
-                MessageBox.Show("KB증권 자동 동기화는 국내 주식(KR) 전용 기능입니다.\n미국 주식(US) 계좌 보호를 위해 KR 모드에서만 이용할 수 있습니다.", "KR 국내 전용 기능", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return;
-            }
-            using (var dlg = new KbSecSettingDialog())
+                if (market == _activeMarket) return _portfolio;
+                string path = market == MarketRegion.US ? SaveFilePathUs : SaveFilePathKr;
+                try
+                {
+                    if (DpapiHelper.TryLoadEncryptedFile(path, out string json, out bool exists, out _) && exists && !string.IsNullOrWhiteSpace(json))
+                    {
+                        var loaded = Newtonsoft.Json.JsonConvert.DeserializeObject<PortfolioData>(json);
+                        if (loaded != null) return loaded;
+                    }
+                }
+                catch { }
+                return new PortfolioData { Market = market };
+            };
+
+            Action<MarketRegion, PortfolioData> saveByMarket = (market, data) =>
+            {
+                if (market == _activeMarket)
+                {
+                    _portfolio = data;
+                    SavePortfolio();
+                    UpdateUi();
+                }
+            };
+
+            using (var dlg = new TossIntegrationForm(_activeMarket, loadByMarket, saveByMarket, () => UpdateUi()))
             {
                 var parentForm = this.FindForm();
                 if (parentForm != null) dlg.ShowDialog(parentForm);
                 else dlg.ShowDialog(this);
-
-                SetupKbSyncTimer();
-            _ = RefreshMarketThermometerAsync();
             }
         }
 

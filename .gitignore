@@ -58,6 +58,10 @@ pickle_reviews.jsonl
 **/*.migrated.bak
 kb_sec_config*.dat
 **/kb_sec_config*.dat
+toss_api_config*.dat
+**/toss_api_config*.dat
+toss_order_ledger*.jsonl
+**/toss_order_ledger*.jsonl
 
 # Visual Studio 2015/2017 cache/options directory
 .vs/

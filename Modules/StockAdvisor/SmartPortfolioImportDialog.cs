@@ -11,7 +11,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
-using GateHelper.StockAdvisor.Trading;
 
 namespace GateHelper.StockAdvisor
 {
@@ -21,7 +20,6 @@ namespace GateHelper.StockAdvisor
     /// </summary>
     public partial class SmartPortfolioImportDialog : Form
     {
-        private Button _btnKbSync;
         private Button _btnOpenFile;
         private Button _btnPasteClipboard;
         private Button _btnClear;
@@ -643,81 +641,6 @@ namespace GateHelper.StockAdvisor
                 }
                 // 만약 취소/이전 버튼을 누르면 아무것도 하지 않고 현재 화면(SmartPortfolioImportDialog)에 그대로 머무름
             }
-        }
-
-        private async Task ShowKbSettingDialogAndSyncAsync()
-        {
-            using (var dlg = new KbSecSettingDialog())
-            {
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-            }
-
-            var config = KbTradingClient.LoadConfig();
-            if (!config.IsConfigured && !config.EnableSimulationWhenNoKey)
-            {
-                _lblStatus.Text = "ℹ KB증권 API 키가 등록되지 않았습니다.";
-                return;
-            }
-
-            _btnKbSync.Enabled = false;
-            _lblStatus.Text = "⏳ KB증권 Open API 실시간 잔고 조회 중...";
-
-            try
-            {
-                var client = new KbTradingClient(config.AppKey, config.AppSecret, config.IsMockTrading, config.EnableSimulationWhenNoKey);
-                var balance = await client.FetchBalanceAsync(config.AccountNumber);
-
-                if (!balance.IsSuccess)
-                {
-                    MessageBox.Show(this, $"KB증권 잔고 조회 실패:\n\n{balance.ErrorMessage}", "동기화 실패", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    _lblStatus.Text = "❌ 잔고 조회 실패: " + balance.ErrorMessage;
-                    return;
-                }
-
-                LoadKbHoldings(balance.Holdings, client.IsSimulationMode);
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show(this, $"연동 처리 중 오류 발생: {ex.Message}", "오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                _lblStatus.Text = "❌ 오류: " + ex.Message;
-            }
-            finally
-            {
-                _btnKbSync.Enabled = true;
-            }
-        }
-
-        private void LoadKbHoldings(List<KbHoldingBalanceDto> holdings, bool isSimulation)
-        {
-            if (holdings == null || holdings.Count == 0)
-            {
-                MessageBox.Show(this, "KB증권 계좌에서 조회된 보유 종목이 없습니다.", "안내", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                _lblStatus.Text = "ℹ 조회된 보유 종목이 없습니다.";
-                return;
-            }
-
-            _detectedHeaders = new[] { "종목명", "종목코드", "보유수량", "매수평균단가", "현재가", "평가금액" };
-            _rawRows.Clear();
-
-            foreach (var h in holdings)
-            {
-                _rawRows.Add(new[]
-                {
-                    h.StockName,
-                    h.StockCode,
-                    h.HoldingQuantity.ToString(),
-                    h.BuyAveragePrice.ToString("F0"),
-                    h.CurrentPrice.ToString("F0"),
-                    h.TotalEvalAmount.ToString("F0")
-                });
-            }
-
-            _lblStatus.Text = isSimulation
-                ? $"💡 [가상 연동] KB증권 가상 계좌 {holdings.Count}개 종목 로드 완료 (미리보기 확인 후 최종 반영)"
-                : $"⚡ [KB증권 실시간] {holdings.Count}개 보유 종목 실시간 조회 완료 (미리보기 확인 후 최종 반영)";
-
-            SetupMappingDropdowns();
-            RebuildPreviewList();
         }
 
         #endregion

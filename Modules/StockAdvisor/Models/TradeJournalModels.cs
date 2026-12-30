@@ -55,20 +55,43 @@ namespace GateHelper.StockAdvisor.Models
             return ratePct;
         }
 
+        private static readonly string[] KrEtfPrefixBrands = new[]
+        {
+            "KODEX", "TIGER", "KBSTAR", "HANARO", "KOSEF", "ARIRANG",
+            "KIWOOM", "TIMEFOLIO", "KOACT", "TREX", "KINDEX", "FOCUS", "SMART",
+            "ACE", "SOL", "PLUS", "RISE", "WOORI", "1Q", "HK", "BNK", "WON", "VITA"
+        };
+
         /// <summary>
-        /// 국내 상장 ETF/ETN 거래세 면제 여부 판별 (IsLongTermEtf 플래그 또는 종목명 브랜드/ETF·ETN 키워드)
+        /// [Muse CU-1] 국내 상장 ETF/ETN 거래세 면제 여부 판별 (브랜드 접두사 단어 경계 검사로 일반 종목 오판 방지)
         /// </summary>
         public static bool IsTaxExemptKrEtfOrEtn(string stockName, bool isLongTermEtf = false)
         {
             if (isLongTermEtf) return true;
             if (string.IsNullOrWhiteSpace(stockName)) return false;
 
-            string upper = stockName.ToUpperInvariant();
-            if (upper.Contains("ETN") || upper.Contains("ETF") || upper.Contains("KOACT") || upper.StartsWith("1Q "))
+            string trimmed = stockName.Trim();
+            string upper = trimmed.ToUpperInvariant();
+
+            // 1) ETF / ETN 명시 키워드 (단어 경계 또는 끝자리)
+            if (System.Text.RegularExpressions.Regex.IsMatch(upper, @"(^|[\s\(\)\[\]_\-])(ETF|ETN)($|[\s\(\)\[\]_\-])"))
             {
                 return true;
             }
-            return Services.MarketLeaderRadarService.IsEtfStock(stockName);
+
+            // 2) 국내 ETF 운용사 브랜드 접두사 + 공백/구분자 경계 (예: "ACE 미국S&P500" OK, "ACETech"/"솔브레인" 제외)
+            foreach (var brand in KrEtfPrefixBrands)
+            {
+                if (upper.Equals(brand, StringComparison.Ordinal)) return true;
+                if (upper.StartsWith(brand + " ", StringComparison.Ordinal)
+                    || upper.StartsWith(brand + "-", StringComparison.Ordinal)
+                    || upper.StartsWith(brand + "_", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

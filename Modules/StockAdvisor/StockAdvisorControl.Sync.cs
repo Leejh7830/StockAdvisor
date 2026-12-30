@@ -6,7 +6,6 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using GateHelper.StockAdvisor.Models;
 using GateHelper.StockAdvisor.Services;
-using GateHelper.StockAdvisor.Trading;
 
 namespace GateHelper.StockAdvisor
 {
@@ -506,78 +505,6 @@ namespace GateHelper.StockAdvisor
                 _isAiDiagnosing = false;
                 _btnDiagnose.Enabled = true;
             }
-        }
-
-        #endregion
-
-        #region [KB OpenAPI Background Sync]
-
-        private void SetupKbSyncTimer()
-        {
-            try
-            {
-                if (_activeMarket == MarketRegion.US)
-                {
-                    _kbSyncTimer?.Stop();
-                    return;
-                }
-                var config = KbTradingClient.LoadConfig();
-                if (config.AutoSyncIntervalMinutes > 0 && (config.IsConfigured || config.EnableSimulationWhenNoKey))
-                {
-                    if (_kbSyncTimer == null)
-                    {
-                        _kbSyncTimer = new Timer();
-                        _kbSyncTimer.Tick += async (s, e) => await SyncFromKbOpenApiBackgroundAsync();
-                    }
-                    _kbSyncTimer.Interval = config.AutoSyncIntervalMinutes * 60 * 1000;
-                    _kbSyncTimer.Start();
-                }
-                else
-                {
-                    _kbSyncTimer?.Stop();
-                }
-            }
-            catch (Exception ex)
-            {
-                LogManager.LogException(ex, LogManager.Level.Warning, "StockAdvisorControl.SetupKbSyncTimer");
-            }
-        }
-
-        private async Task SyncFromKbOpenApiBackgroundAsync()
-        {
-            if (_activeMarket == MarketRegion.US) return;
-            if (_isAiDiagnosing || _isRefreshingPrice) return;
-            try
-            {
-                var config = KbTradingClient.LoadConfig();
-                var client = new KbTradingClient(config.AppKey, config.AppSecret, config.IsMockTrading);
-                var balance = await client.FetchBalanceAsync(config.AccountNumber);
-
-                if (balance.IsSuccess && balance.Holdings != null && balance.Holdings.Count > 0)
-                {
-                    bool changed = false;
-                    foreach (var h in balance.Holdings)
-                    {
-                        var existing = _portfolio.Items.Find(x => x.StockCode.TrimStart('0').Equals(h.StockCode.TrimStart('0'), StringComparison.OrdinalIgnoreCase));
-                        if (existing != null)
-                        {
-                            if (existing.Quantity != h.HoldingQuantity || existing.BuyPrice != h.BuyAveragePrice)
-                            {
-                                existing.Quantity = h.HoldingQuantity;
-                                existing.BuyPrice = h.BuyAveragePrice;
-                                changed = true;
-                            }
-                        }
-                    }
-
-                    if (changed)
-                    {
-                        SavePortfolio();
-                        UpdateUi();
-                    }
-                }
-            }
-            catch { }
         }
 
         #endregion

@@ -52,15 +52,34 @@ namespace GateHelper
     {
         public static void SaveUserOptions(AppSettings settings)
         {
-            if (settings == null) return;
+            SaveUserOptions(settings, out _);
+        }
+
+        /// <summary>
+        /// [Muse CU-3] 설정 저장 결과를 반환해 실패 시 UI에서 사용자에게 알릴 수 있게 한다.
+        /// </summary>
+        public static bool SaveUserOptions(AppSettings settings, out string error)
+        {
+            error = string.Empty;
+            if (settings == null)
+            {
+                error = "저장할 옵션 객체가 비어 있습니다.";
+                return false;
+            }
             try
             {
                 string folder = Util.MetaFolder;
                 string file = Path.Combine(folder, "user_options.json");
                 string json = Newtonsoft.Json.JsonConvert.SerializeObject(settings, Newtonsoft.Json.Formatting.Indented);
                 File.WriteAllText(file, json);
+                return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                LogManager.LogException(ex, LogManager.Level.Warning, "Util_Option.SaveUserOptions");
+                return false;
+            }
         }
 
         public static AppSettings LoadUserOptions()
