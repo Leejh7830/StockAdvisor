@@ -218,7 +218,7 @@ namespace GateHelper.StockAdvisor
             mnuScorecard.Click += (s, e) => ShowRecommendationScorecardDialog();
             var mnuImport = new ToolStripMenuItem("증권사 계좌 잔고 가져오기 (엑셀/CSV)");
             mnuImport.Click += (s, e) => ShowImportPortfolioDialog();
-            var mnuTossApi = new ToolStripMenuItem("🏦 토스증권 Open API 연동 (0단계 조회)");
+            var mnuTossApi = new ToolStripMenuItem("🏦 토스증권 Open API 연동 (1단계 격리 테스트)");
             mnuTossApi.Click += (s, e) => ShowTossIntegrationForm();
 
             // [Round 41] 멀티 테마 선택 서브메뉴 (GateHelper Retro 기본 + 6종)

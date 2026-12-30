@@ -2730,6 +2730,165 @@ class StockAdvisorVerificationTests
                 "S23.6 Muse CU-1: Word-boundary ETF/ETN check avoids false tax-exemption on general stocks");
         }
 
+        // ============================================================
+        // [Suite 24] Muse CY / CW-2: 토스 1단계 격리 테스트 (호가정렬·손절버퍼·가드레일·Step1/2 API·갭경고·원장)
+        // ============================================================
+        {
+            // S24.1 호가단위 정렬 및 CW-2 손절 지정가 버퍼(-0.5% 하향 + 최소 1호가 보장)
+            decimal krTick70k = TossOrderGuardHelper.AlignTickPrice(70050m, MarketRegion.KR, isKrEtf: false, roundDown: true);
+            decimal krEtfTick = TossOrderGuardHelper.AlignTickPrice(15238m, MarketRegion.KR, isKrEtf: true, roundDown: true);
+            decimal usTick = TossOrderGuardHelper.AlignTickPrice(123.456m, MarketRegion.US, isKrEtf: false, roundDown: true);
+            decimal slBufKr = TossOrderGuardHelper.CalculateStopLimitOrderPrice(68000m, 0.5m, MarketRegion.KR, isKrEtf: false);
+            decimal slBufZero = TossOrderGuardHelper.CalculateStopLimitOrderPrice(68000m, 0.0m, MarketRegion.KR, isKrEtf: false);
+            AssertTrue(
+                krTick70k == 70000m &&
+                krEtfTick == 15235m &&
+                usTick == 123.45m &&
+                slBufKr == 67600m && slBufKr < 68000m &&
+                slBufZero == 68000m,
+                "S24.1 Muse CY/CW-2: Market tick alignment (KR stock/ETF, US) and -0.5% stop-loss limit buffer");
+
+            // S24.2 OCO 가격 제약 및 긴급정지·1회·일일·횟수 하드 가드레일
+            var cfgCy = new TossApiConfig();
+            AssertTrue(
+                !TossOrderGuardHelper.ValidateOcoPrices(70000m, 69000m, 69000m, 68000m, 67600m, 1m).Allowed &&
+                !TossOrderGuardHelper.ValidateOcoPrices(70000m, 72000m, 72000m, 70500m, 70000m, 1m).Allowed &&
+                TossOrderGuardHelper.ValidateOcoPrices(70000m, 72000m, 72000m, 68000m, 67600m, 1m).Allowed &&
+                !TossOrderGuardHelper.ValidateOrderGuard(false, cfgCy, MarketRegion.KR, "BUY", 1m, 50000m, 0m, 0).Allowed &&
+                !TossOrderGuardHelper.ValidateOrderGuard(true, cfgCy, MarketRegion.KR, "BUY", 2m, 60000m, 0m, 0).Allowed &&
+                !TossOrderGuardHelper.ValidateOrderGuard(true, cfgCy, MarketRegion.KR, "BUY", 1m, 50000m, 260000m, 1).Allowed &&
+                !TossOrderGuardHelper.ValidateOrderGuard(true, cfgCy, MarketRegion.KR, "BUY", 1m, 50000m, 0m, 5).Allowed &&
+                TossOrderGuardHelper.ValidateOrderGuard(true, cfgCy, MarketRegion.KR, "BUY", 1m, 50000m, 0m, 0).Allowed,
+                "S24.2 Muse CY/CV-3: OCO price rules + Kill Switch + single(100k)/daily(300k)/count(5) hard guardrails");
+
+            // S24.3 & S24.4 Step 1 (매수→상세→취소) & Step 2 (매도가능→OCO 등록→수정 새ID→삭제) + confirmHighValueOrder=false 고정 검증
+            string lastOrderReqBody = string.Empty;
+            string lastOcoReqBody = string.Empty;
+            var handlerStage1 = new FakeHttpMessageHandler((req, ct) =>
+            {
+                string p = req.RequestUri.AbsolutePath;
+                if (p == "/oauth2/token")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"access_token\":\"tok-s1\",\"token_type\":\"Bearer\",\"expires_in\":86400}"));
+                if (p == "/api/v1/orders" && req.Method == HttpMethod.Post)
+                {
+                    lastOrderReqBody = req.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"orderId\":\"ord-100\",\"clientOrderId\":\"cid-ord-1\"}}"));
+                }
+                if (p == "/api/v1/orders/ord-100" && req.Method == HttpMethod.Get)
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"orderId\":\"ord-100\",\"symbol\":\"005930\",\"side\":\"BUY\",\"orderType\":\"LIMIT\",\"timeInForce\":\"DAY\",\"status\":\"PENDING\",\"price\":\"68000\",\"quantity\":\"1\",\"currency\":\"KRW\",\"orderedAt\":\"2026-12-30T09:01:00+09:00\",\"execution\":{\"filledQuantity\":\"0\"}}}"));
+                if (p == "/api/v1/orders/ord-100/cancel" && req.Method == HttpMethod.Post)
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"orderId\":\"ord-100\"}}"));
+                if (p == "/api/v1/sellable-quantity")
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"sellableQuantity\":\"1\"}}"));
+                if (p == "/api/v1/conditional-orders" && req.Method == HttpMethod.Post)
+                {
+                    lastOcoReqBody = req.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"conditionalOrderId\":\"oco-old-1\",\"clientOrderId\":\"cid-oco-1\"}}"));
+                }
+                if (p == "/api/v1/conditional-orders/oco-old-1/modify" && req.Method == HttpMethod.Post)
+                    return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.OK, "{\"result\":{\"conditionalOrderId\":\"oco-new-2\"}}"));
+                if (p == "/api/v1/conditional-orders/oco-new-2" && req.Method == HttpMethod.Delete)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+                return Task.FromResult(FakeHttpMessageHandler.Json(HttpStatusCode.NotFound, "{}"));
+            });
+            using (var tossS1 = new TossApiClient(new TossApiConfig { ClientId = "cid", ClientSecret = "sec" }, handlerStage1))
+            {
+                var ordCreate = tossS1.CreateOrderAsync("seq-1", new TossOrderCreateRequest
+                {
+                    ClientOrderId = "cid-ord-1",
+                    Symbol = "005930",
+                    Side = "BUY",
+                    OrderType = "LIMIT",
+                    Quantity = 1m,
+                    Price = 68000m
+                }).GetAwaiter().GetResult();
+                var ordDetail = tossS1.GetOrderDetailAsync("seq-1", "ord-100").GetAwaiter().GetResult();
+                var ordCancel = tossS1.CancelOrderAsync("seq-1", "ord-100").GetAwaiter().GetResult();
+
+                AssertTrue(
+                    ordCreate.IsSuccess && ordCreate.Data.OrderId == "ord-100" &&
+                    lastOrderReqBody.Contains("\"confirmHighValueOrder\":false") &&
+                    lastOrderReqBody.Contains("\"clientOrderId\":\"cid-ord-1\"") &&
+                    ordDetail.IsSuccess && ordDetail.Data.Status == "PENDING" &&
+                    ordCancel.IsSuccess,
+                    "S24.3 Muse CY: Step 1 buy->detail->cancel round-trip with clientOrderId and confirmHighValueOrder=false");
+
+                var sellable = tossS1.GetSellableQuantityAsync("seq-1", "005930").GetAwaiter().GetResult();
+                var ocoCreate = tossS1.CreateConditionalOrderAsync("seq-1", new TossConditionalOrderCreateRequest
+                {
+                    ClientOrderId = "cid-oco-1",
+                    Symbol = "005930",
+                    Type = "OCO",
+                    Quantity = 1m,
+                    OrderType = "LIMIT",
+                    ExpireDate = "2027-03-30",
+                    First = new TossConditionLegRequest { OrderSide = "SELL", TriggerPrice = 73000m, OrderPrice = 73000m },
+                    Second = new TossConditionLegRequest { OrderSide = "SELL", TriggerPrice = 68000m, OrderPrice = 67600m }
+                }).GetAwaiter().GetResult();
+                var ocoMod = tossS1.ModifyConditionalOrderAsync("seq-1", ocoCreate.Data.ConditionalOrderId, new TossConditionalOrderModifyRequest
+                {
+                    Type = "OCO",
+                    Quantity = 1m,
+                    OrderType = "LIMIT",
+                    ExpireDate = "2027-03-30",
+                    First = new TossConditionLegRequest { OrderSide = "SELL", TriggerPrice = 74000m, OrderPrice = 74000m },
+                    Second = new TossConditionLegRequest { OrderSide = "SELL", TriggerPrice = 68000m, OrderPrice = 67600m }
+                }).GetAwaiter().GetResult();
+                var ocoDel = tossS1.DeleteConditionalOrderAsync("seq-1", ocoMod.Data.ConditionalOrderId).GetAwaiter().GetResult();
+
+                AssertTrue(
+                    sellable.IsSuccess && sellable.Data == 1m &&
+                    ocoCreate.IsSuccess && ocoCreate.Data.ConditionalOrderId == "oco-old-1" &&
+                    lastOcoReqBody.Contains("\"confirmHighValueOrder\":false") &&
+                    ocoMod.IsSuccess && ocoMod.Data.ConditionalOrderId == "oco-new-2" &&
+                    ocoDel.IsSuccess,
+                    "S24.4 Muse CY: Step 2 sellable->OCO create->modify(new ID replaced)->delete lifecycle");
+            }
+
+            // S24.5 [Muse CW-2] 급락 갭 손절 지정가 미체결 감지
+            var pendingStop = new TossOrderSummary { Symbol = "005930", Side = "SELL", Status = "PENDING", Quantity = 1m, FilledQuantity = 0m, Price = 67600m };
+            var filledStop = new TossOrderSummary { Symbol = "005930", Side = "SELL", Status = "FILLED", Quantity = 1m, FilledQuantity = 1m, Price = 67600m };
+            var gapHit = TossOrderGuardHelper.DetectUnfilledStopLossGap(pendingStop, 66500m);
+            var gapMiss = TossOrderGuardHelper.DetectUnfilledStopLossGap(pendingStop, 67800m);
+            var gapFilled = TossOrderGuardHelper.DetectUnfilledStopLossGap(filledStop, 66500m);
+            AssertTrue(gapHit.IsGapUnfilled && !gapMiss.IsGapUnfilled && !gapFilled.IsGapUnfilled,
+                "S24.5 Muse CW-2: Detects unfilled stop-loss gap when currentPrice < limit price on PENDING sell");
+
+            // S24.6 [Muse CW-5/CY] 로컬 주문 원장 일일 집계 및 민감정보 미포함 검증
+            string prevMetaS24 = GateHelper.Util.MetaFolderOverride;
+            string tmpMetaS24 = Path.Combine(Path.GetTempPath(), "sa_toss_s24_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tmpMetaS24);
+                GateHelper.Util.MetaFolderOverride = tmpMetaS24;
+                TossOrderGuardHelper.AppendLedger(new TossOrderLedgerEntry
+                {
+                    Timestamp = "2026-12-30T09:10:00+09:00",
+                    Action = "BUY_SUBMIT",
+                    ClientOrderId = "cid-1",
+                    OrderId = "ord-1",
+                    Market = "KR",
+                    Symbol = "005930",
+                    Side = "BUY",
+                    Quantity = 1m,
+                    Price = 70000m,
+                    Notional = 70000m,
+                    Status = "SUBMITTED"
+                });
+                var usageToday = TossOrderGuardHelper.GetTodayOrderUsage(MarketRegion.KR, new DateTime(2026, 12, 30));
+                string ledgerRaw = File.ReadAllText(TossOrderGuardHelper.GetLedgerFilePath());
+                AssertTrue(
+                    usageToday.TodayBuyNotional == 70000m && usageToday.TodayOrderCount == 1 &&
+                    !ledgerRaw.Contains("client_secret") && !ledgerRaw.Contains("accountSeq"),
+                    "S24.6 Muse CW-5/CY: Local order ledger aggregates daily KR buy notional/count with zero secrets");
+            }
+            finally
+            {
+                GateHelper.Util.MetaFolderOverride = prevMetaS24;
+                if (Directory.Exists(tmpMetaS24)) Directory.Delete(tmpMetaS24, true);
+            }
+        }
+
         Console.WriteLine("=== Summary: " + _passed + " PASSED, " + _failed + " FAILED ===");
         return _failed == 0 ? 0 : 1;
     }

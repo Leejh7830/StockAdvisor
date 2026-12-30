@@ -18,12 +18,13 @@ namespace GateHelper.StockAdvisor.Toss
         /// </summary>
         public bool OrderEnabled { get; set; } = false;
 
-        // 1단계 예정 하드 가드레일 기본값 (0단계에서는 표시·보존 전용)
+        // 1단계 예정 하드 가드레일 기본값
         public decimal MaxOrderAmountKr { get; set; } = 100000m;
         public decimal MaxOrderAmountUs { get; set; } = 100m;
         public decimal MaxDailyBuyAmountKr { get; set; } = 300000m;
         public decimal MaxDailyBuyAmountUs { get; set; } = 300m;
         public int MaxDailyOrderCount { get; set; } = 5;
+        public decimal StopLossLimitBufferPct { get; set; } = 0.5m; // [Muse CW-2] 손절 지정가 버퍼 기본 -0.5%
 
         [JsonIgnore]
         public bool IsConfigured => !string.IsNullOrWhiteSpace(ClientId) && !string.IsNullOrWhiteSpace(ClientSecret);
@@ -155,11 +156,13 @@ namespace GateHelper.StockAdvisor.Toss
         public string FirstStatus { get; set; } = string.Empty;
         public decimal? FirstTriggerPrice { get; set; }
         public decimal? FirstOrderPrice { get; set; }
+        public string FirstTriggeredOrderId { get; set; } = string.Empty;
 
         public string SecondSide { get; set; } = string.Empty;
         public string SecondStatus { get; set; } = string.Empty;
         public decimal? SecondTriggerPrice { get; set; }
         public decimal? SecondOrderPrice { get; set; }
+        public string SecondTriggeredOrderId { get; set; } = string.Empty;
 
         public int? GetDaysUntilExpire(DateTime today)
         {
@@ -189,5 +192,60 @@ namespace GateHelper.StockAdvisor.Toss
         public List<TossOrderSummary> ClosedOrders { get; set; } = new List<TossOrderSummary>();
         public List<TossConditionalOrderSummary> OpenConditionalOrders { get; set; } = new List<TossConditionalOrderSummary>();
         public DateTime FetchedAt { get; set; } = DateTime.Now;
+    }
+
+    // =========================================================================
+    // [Muse CY] 1단계 격리 테스트용 주문 · OCO 조건주문 요청/응답 모델
+    // =========================================================================
+    public class TossOrderCreateRequest
+    {
+        public string ClientOrderId { get; set; } = string.Empty;
+        public string Symbol { get; set; } = string.Empty;
+        public string Side { get; set; } = "BUY";          // BUY / SELL
+        public string OrderType { get; set; } = "LIMIT";   // LIMIT / MARKET
+        public string TimeInForce { get; set; } = "DAY";   // DAY / CLS / OPG
+        public decimal Quantity { get; set; }
+        public decimal? Price { get; set; }                // LIMIT 필수, MARKET null
+    }
+
+    public class TossOrderCreateResponse
+    {
+        public string OrderId { get; set; } = string.Empty;
+        public string ClientOrderId { get; set; } = string.Empty;
+    }
+
+    public class TossConditionLegRequest
+    {
+        public string OrderSide { get; set; } = "SELL";
+        public decimal TriggerPrice { get; set; }
+        public decimal? OrderPrice { get; set; }
+    }
+
+    public class TossConditionalOrderCreateRequest
+    {
+        public string ClientOrderId { get; set; } = string.Empty;
+        public string Symbol { get; set; } = string.Empty;
+        public string Type { get; set; } = "OCO";          // SINGLE / OCO / OTO
+        public decimal Quantity { get; set; }
+        public string OrderType { get; set; } = "LIMIT";   // OCO는 LIMIT 전용
+        public string ExpireDate { get; set; } = DateTime.Today.AddDays(90).ToString("yyyy-MM-dd");
+        public TossConditionLegRequest First { get; set; }
+        public TossConditionLegRequest Second { get; set; }
+    }
+
+    public class TossConditionalOrderModifyRequest
+    {
+        public string Type { get; set; } = "OCO";
+        public decimal Quantity { get; set; }
+        public string OrderType { get; set; } = "LIMIT";
+        public string ExpireDate { get; set; } = DateTime.Today.AddDays(90).ToString("yyyy-MM-dd");
+        public TossConditionLegRequest First { get; set; }
+        public TossConditionLegRequest Second { get; set; }
+    }
+
+    public class TossConditionalOrderIdResponse
+    {
+        public string ConditionalOrderId { get; set; } = string.Empty;
+        public string ClientOrderId { get; set; } = string.Empty;
     }
 }

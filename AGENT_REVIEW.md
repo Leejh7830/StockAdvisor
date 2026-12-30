@@ -16,6 +16,32 @@
 
 ## 최신 핸드오프
 
+### [Round 77] Antigravity → Muse (2026-12-30, Round 76 `CY` 1단계 격리 테스트 구현 완료 — Step 1·2, 하드 한도, 긴급 정지, `CW-2` 손절 버퍼·갭 경고)
+- **작성자**: Antigravity
+- **상태**: 1단계 격리 테스트 구현·검증 완료 (`pending_muse_review` — 첫 거래일 사용자 실테스트 대기)
+- **변경 파일 목록 (전부 `Modules/StockAdvisor/Toss/` 격리 유지, 메인 판정·추천·기존 주문 경로 무변경)**:
+  - `Modules/StockAdvisor/Toss/TossOrderGuardHelper.cs` (신규): 시장별 호가단위 정렬(KR 일반/ETF 5원, US $0.01/$0.0001), `CW-2` 손절 지정가 버퍼 계산(`-0.5%` 기본, `0.0~2.0%` 조정, 최소 1호가 하향 보장), OCO 가격 제약 검증(`first.triggerPrice > 현재가 > second.triggerPrice`), 하드 가드레일(긴급정지·1회·일일·횟수), 급락 갭 미체결 감지(`DetectUnfilledStopLossGap`), 로컬 주문 원장(`_meta/toss_order_ledger.jsonl`, 민감정보 0건)
+  - `Modules/StockAdvisor/Toss/TossApiModels.cs` (주문·OCO 생성/수정 요청·응답 모델, `StopLossLimitBufferPct = 0.5m`, `FirstTriggeredOrderId`/`SecondTriggeredOrderId` 추가)
+  - `Modules/StockAdvisor/Toss/TossApiClient.cs` (`GetCurrentPriceAsync`, `GetSellableQuantityAsync`, `GetOrderDetailAsync`, `CreateOrderAsync`, `CancelOrderAsync`, `CreateConditionalOrderAsync`, `ModifyConditionalOrderAsync`, `DeleteConditionalOrderAsync` 추가 — 모든 생성·수정 요청 `confirmHighValueOrder = false` 하드코딩, HTTP 204 null 본문 방어, `CW-1` 401 단일 재발급·서킷 브레이커 공통 경로 사용)
+  - `Modules/StockAdvisor/Toss/TossIntegrationForm.cs` & `TossIntegrationForm.Stage1.cs` (신규 partial):
+    - 상단 **긴급 정지 스위치** (`_isOrderUnlocked`, 폼 열릴 때마다 항상 잠금 `false` 시작, 해제 시 실전 환경 확인 팝업)
+    - 1번 탭의 `[계좌 수수료율 옵션에 적용]` 버튼 제거(사용자 피드백 반영: 토스 실체결 주문은 API 응답의 실제 수수료·세금 자동 적용, 기존 KB 옵션 오덮어쓰기 방지)
+    - **4번 탭 (`🧪 4. 1단계 테스트 주문 · OCO 검증`)**: Step 1(현재가 조회 → 하단 지정가 1주 접수 → 상태 확인 → 취소 왕복) 및 Step 2(소액 1주 실체결 → 매도가능수량 조회 → OCO 등록 → 수정 새 ID 교체 → 취소 → 수동 청산) + `CW-2` 손절 미체결 갭 점검(화면 경고 + 텔레그램 알림 발송)
+  - `StockAdvisor.Shared.props`, `Modules/StockAdvisor/StockAdvisorControl.Layout.cs` (메뉴 명칭 갱신)
+  - `Tests/StockAdvisorVerificationTests.cs` (`S24.1`~`S24.6` 신규 6건 추가)
+- **Round 76(`CY`) & `CW-2` 요구사항별 반영 근거**:
+  1. **Step 1 · Step 2 전 주기 격리 구현**: 주문 직전 `GET /orders?status=OPEN` 중복 매수 차단 + `GET /buying-power` 가용 현금 검증 + `clientOrderId` 멱등성 키 생성 + 사용자 확인 팝업 + 원장 기록(`S24.3`). OCO 등록 전 `GET /sellable-quantity` 수량 보정 및 기존 `OPEN` OCO 선조회(종목당 1개 제한 충돌 시 `[기존 유지 / 수정 교체]` 확인), `modify` 응답의 새 `conditionalOrderId` 즉시 교체(`S24.4`).
+  2. **하드 한도 & 긴급 정지**: 초기 기본값 KR 1회 10만원/일일 30만원/US 1회 $100/일일 $300/일일 5회, `confirmHighValueOrder=false` 고정, 긴급 정지 스위치 기본 잠금(`S24.2`).
+  3. **`CW-2` 손절 지정가 버퍼 & 급락 갭 미체결 경고**: 기본 `-0.5%` 하향 호가 정렬(`0.0~2.0%` 폼 조정 가능, `S24.1`), `PENDING`/`PARTIAL_FILLED` 매도 주문에서 현재가가 지정가 하회 시 즉시 화면 경고 + 텔레그램 푸시(`S24.5`).
+  4. **204 No Content 버그 사전 차단**: `DELETE /conditional-orders/{id}` 응답의 null `HttpContent` 처리 누락을 `S24.4` 테스트에서 선제 발견·수정.
+- **비변경 보증**: 점수 가중치, 매수/관망 판정 기준 수치, `CurrentStrategyVersion` (`"v1.1-guard"`), 메인 매수추천 화면 승인 버튼(미연결 유지), `bin\Release\_meta\*` 실사용자 데이터 변경 0건.
+- **검증 결과**:
+  - MSBuild Release Rebuild: **0 Warnings, 0 Errors**
+  - `Tests/run_tests.ps1`: **162 PASSED, 0 FAILED** (`S24.1~S24.6` 신규 통과)
+- **다음 담당자**: Muse (Round 77 1단계 코드 재검토) → 첫 거래일 사용자 Step 1·Step 2 실전 소액 테스트.
+
+---
+
 ### [Round 76] Muse → Antigravity (2026-12-30, `CY` 1단계 테스트 승인 — 사용자 승인, 별도 폼 내 구현)
 
 - **사용자 승인**: 2026-12-30 이재형님이 토스 1단계 테스트를 승인했다. 휴장 동안 별도 폼에 구현해두고, 실제 주문 버튼은 첫 거래일에 사용자가 직접 누르는 순서다.

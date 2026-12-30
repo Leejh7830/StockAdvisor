@@ -488,21 +488,279 @@ namespace GateHelper.StockAdvisor.Toss
                         FirstStatus = first?["status"]?.ToString() ?? string.Empty,
                         FirstTriggerPrice = ParseNullableDecimal(first?["triggerPrice"]),
                         FirstOrderPrice = ParseNullableDecimal(first?["orderPrice"]),
+                        FirstTriggeredOrderId = first?["triggeredOrderId"]?.ToString() ?? string.Empty,
                         SecondSide = second?["orderSide"]?.ToString() ?? string.Empty,
                         SecondStatus = second?["status"]?.ToString() ?? string.Empty,
                         SecondTriggerPrice = ParseNullableDecimal(second?["triggerPrice"]),
-                        SecondOrderPrice = ParseNullableDecimal(second?["orderPrice"])
+                        SecondOrderPrice = ParseNullableDecimal(second?["orderPrice"]),
+                        SecondTriggeredOrderId = second?["triggeredOrderId"]?.ToString() ?? string.Empty
                     });
                 }
             }
             return TossApiResult<List<TossConditionalOrderSummary>>.Ok(list, raw.StatusCode);
         }
 
+        // =========================================================================
+        // [Muse CY] 1단계 격리 테스트용 조회 · 주문 · OCO 메서드
+        // - 모든 주문/조건주문 생성·수정 시 confirmHighValueOrder = false 하드코딩
+        // - 모든 호출은 CW-1 401 단일 재발급 + 서킷 브레이커 공통 경로 사용
+        // =========================================================================
+
         /// <summary>
-        /// 인증 헤더 + X-Tossinvest-Account 포함 GET 실행.
+        /// GET /api/v1/prices?symbols={symbol} — 종목 현재가 조회 (OCO 검증 및 하단 지정가 계산용)
+        /// </summary>
+        public async Task<TossApiResult<decimal>> GetCurrentPriceAsync(string symbol, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(symbol))
+                return TossApiResult<decimal>.Fail("종목 심볼을 입력해 주세요.");
+
+            string clean = symbol.Trim().ToUpperInvariant();
+            var raw = await SendAuthorizedGetAsync($"/api/v1/prices?symbols={Uri.EscapeDataString(clean)}", accountSeq: null, ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<decimal>(raw);
+
+            var arr = ExtractResultArray(raw.Data, "prices", "items");
+            if (arr != null && arr.Count > 0)
+            {
+                var first = arr[0];
+                decimal p = ParseDecimal(first["price"] ?? first["lastPrice"] ?? first["close"]);
+                if (p > 0m) return TossApiResult<decimal>.Ok(p, raw.StatusCode);
+            }
+            var resObj = raw.Data?["result"] as JObject;
+            if (resObj != null)
+            {
+                decimal p = ParseDecimal(resObj["price"] ?? resObj["lastPrice"]);
+                if (p > 0m) return TossApiResult<decimal>.Ok(p, raw.StatusCode);
+            }
+            return TossApiResult<decimal>.Fail($"현재가 조회 결과가 비어 있습니다 ({clean}).", raw.StatusCode, "empty_price");
+        }
+
+        /// <summary>
+        /// GET /api/v1/sellable-quantity?symbol={symbol} — 매도 가능 수량 조회 (OCO 등록 직전 수량 보정용)
+        /// </summary>
+        public async Task<TossApiResult<decimal>> GetSellableQuantityAsync(string accountSeq, string symbol, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<decimal>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(symbol))
+                return TossApiResult<decimal>.Fail("종목 심볼이 비어 있습니다.");
+
+            string clean = symbol.Trim().ToUpperInvariant();
+            var raw = await SendAuthorizedGetAsync($"/api/v1/sellable-quantity?symbol={Uri.EscapeDataString(clean)}", accountSeq, ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<decimal>(raw);
+
+            var resObj = raw.Data?["result"] as JObject ?? raw.Data;
+            decimal qty = ParseDecimal(resObj?["sellableQuantity"]);
+            return TossApiResult<decimal>.Ok(qty, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// GET /api/v1/orders/{orderId} — 단건 주문 상태·체결 상세 조회
+        /// </summary>
+        public async Task<TossApiResult<TossOrderSummary>> GetOrderDetailAsync(string accountSeq, string orderId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<TossOrderSummary>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(orderId))
+                return TossApiResult<TossOrderSummary>.Fail("주문 ID(orderId)가 비어 있습니다.");
+
+            var raw = await SendAuthorizedGetAsync($"/api/v1/orders/{Uri.EscapeDataString(orderId.Trim())}", accountSeq, ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<TossOrderSummary>(raw);
+
+            var item = raw.Data?["result"] as JObject ?? raw.Data;
+            var exec = item?["execution"] as JObject;
+            var summary = new TossOrderSummary
+            {
+                OrderId = item?["orderId"]?.ToString() ?? orderId,
+                Symbol = item?["symbol"]?.ToString() ?? string.Empty,
+                Side = item?["side"]?.ToString() ?? string.Empty,
+                OrderType = item?["orderType"]?.ToString() ?? string.Empty,
+                TimeInForce = item?["timeInForce"]?.ToString() ?? string.Empty,
+                Status = item?["status"]?.ToString() ?? string.Empty,
+                Price = ParseNullableDecimal(item?["price"]),
+                Quantity = ParseDecimal(item?["quantity"]),
+                Currency = item?["currency"]?.ToString() ?? "KRW",
+                OrderedAt = item?["orderedAt"]?.ToString() ?? string.Empty,
+                FilledQuantity = ParseDecimal(exec?["filledQuantity"]),
+                AverageFilledPrice = ParseNullableDecimal(exec?["averageFilledPrice"]),
+                FilledAmount = ParseNullableDecimal(exec?["filledAmount"]),
+                Commission = ParseNullableDecimal(exec?["commission"]),
+                Tax = ParseNullableDecimal(exec?["tax"])
+            };
+            return TossApiResult<TossOrderSummary>.Ok(summary, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// POST /api/v1/orders — 신규 매수/매도 주문 생성 (clientOrderId 멱등성 키 + confirmHighValueOrder=false 고정)
+        /// </summary>
+        public async Task<TossApiResult<TossOrderCreateResponse>> CreateOrderAsync(string accountSeq, TossOrderCreateRequest request, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<TossOrderCreateResponse>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (request == null || string.IsNullOrWhiteSpace(request.Symbol) || request.Quantity <= 0m)
+                return TossApiResult<TossOrderCreateResponse>.Fail("주문 종목 또는 수량이 올바르지 않습니다.");
+
+            string clientOrderId = string.IsNullOrWhiteSpace(request.ClientOrderId)
+                ? TossOrderGuardHelper.GenerateClientOrderId("ord")
+                : request.ClientOrderId.Trim();
+
+            var bodyObj = new JObject
+            {
+                ["clientOrderId"] = clientOrderId,
+                ["symbol"] = request.Symbol.Trim().ToUpperInvariant(),
+                ["side"] = request.Side.Trim().ToUpperInvariant(),
+                ["orderType"] = request.OrderType.Trim().ToUpperInvariant(),
+                ["timeInForce"] = string.IsNullOrWhiteSpace(request.TimeInForce) ? "DAY" : request.TimeInForce.Trim().ToUpperInvariant(),
+                ["quantity"] = request.Quantity.ToString(CultureInfo.InvariantCulture),
+                ["confirmHighValueOrder"] = false // [Muse CY] 1억원 이상 고액 주문 이중 차단 고정
+            };
+
+            if (string.Equals(request.OrderType, "LIMIT", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!request.Price.HasValue || request.Price.Value <= 0m)
+                    return TossApiResult<TossOrderCreateResponse>.Fail("지정가(LIMIT) 주문은 주문 가격이 필수입니다.");
+                bodyObj["price"] = request.Price.Value.ToString(CultureInfo.InvariantCulture);
+            }
+
+            var raw = await SendAuthorizedRequestAsync(HttpMethod.Post, "/api/v1/orders", accountSeq, bodyObj.ToString(Formatting.None), ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<TossOrderCreateResponse>(raw);
+
+            var resObj = raw.Data?["result"] as JObject ?? raw.Data;
+            return TossApiResult<TossOrderCreateResponse>.Ok(new TossOrderCreateResponse
+            {
+                OrderId = resObj?["orderId"]?.ToString() ?? string.Empty,
+                ClientOrderId = resObj?["clientOrderId"]?.ToString() ?? clientOrderId
+            }, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// POST /api/v1/orders/{orderId}/cancel — 미체결 주문 취소
+        /// </summary>
+        public async Task<TossApiResult<bool>> CancelOrderAsync(string accountSeq, string orderId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<bool>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(orderId))
+                return TossApiResult<bool>.Fail("취소할 주문 ID(orderId)가 비어 있습니다.");
+
+            var raw = await SendAuthorizedRequestAsync(HttpMethod.Post, $"/api/v1/orders/{Uri.EscapeDataString(orderId.Trim())}/cancel", accountSeq, null, ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<bool>(raw);
+            return TossApiResult<bool>.Ok(true, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// POST /api/v1/conditional-orders — OCO(익절·손절 동시 감시) 조건주문 생성 (confirmHighValueOrder=false 고정)
+        /// </summary>
+        public async Task<TossApiResult<TossConditionalOrderIdResponse>> CreateConditionalOrderAsync(string accountSeq, TossConditionalOrderCreateRequest request, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<TossConditionalOrderIdResponse>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (request == null || string.IsNullOrWhiteSpace(request.Symbol) || request.First == null || request.Quantity <= 0m)
+                return TossApiResult<TossConditionalOrderIdResponse>.Fail("조건주문 요청 값이 올바르지 않습니다.");
+
+            string clientOrderId = string.IsNullOrWhiteSpace(request.ClientOrderId)
+                ? TossOrderGuardHelper.GenerateClientOrderId("oco")
+                : request.ClientOrderId.Trim();
+
+            var bodyObj = new JObject
+            {
+                ["clientOrderId"] = clientOrderId,
+                ["symbol"] = request.Symbol.Trim().ToUpperInvariant(),
+                ["type"] = request.Type.Trim().ToUpperInvariant(),
+                ["quantity"] = request.Quantity.ToString(CultureInfo.InvariantCulture),
+                ["orderType"] = request.OrderType.Trim().ToUpperInvariant(),
+                ["expireDate"] = request.ExpireDate,
+                ["first"] = BuildConditionLegJson(request.First, request.OrderType),
+                ["confirmHighValueOrder"] = false // [Muse CY] 고액 주문 이중 차단 고정
+            };
+            if (request.Second != null)
+            {
+                bodyObj["second"] = BuildConditionLegJson(request.Second, request.OrderType);
+            }
+
+            var raw = await SendAuthorizedRequestAsync(HttpMethod.Post, "/api/v1/conditional-orders", accountSeq, bodyObj.ToString(Formatting.None), ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<TossConditionalOrderIdResponse>(raw);
+
+            var resObj = raw.Data?["result"] as JObject ?? raw.Data;
+            return TossApiResult<TossConditionalOrderIdResponse>.Ok(new TossConditionalOrderIdResponse
+            {
+                ConditionalOrderId = resObj?["conditionalOrderId"]?.ToString() ?? string.Empty,
+                ClientOrderId = resObj?["clientOrderId"]?.ToString() ?? clientOrderId
+            }, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// POST /api/v1/conditional-orders/{conditionalOrderId}/modify — 조건주문 수정 (기존 취소 + 신규 생성 → 새 conditionalOrderId 반환)
+        /// </summary>
+        public async Task<TossApiResult<TossConditionalOrderIdResponse>> ModifyConditionalOrderAsync(string accountSeq, string conditionalOrderId, TossConditionalOrderModifyRequest request, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<TossConditionalOrderIdResponse>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(conditionalOrderId) || request == null || request.First == null)
+                return TossApiResult<TossConditionalOrderIdResponse>.Fail("수정할 조건주문 ID 또는 요청 값이 비어 있습니다.");
+
+            var bodyObj = new JObject
+            {
+                ["type"] = request.Type.Trim().ToUpperInvariant(),
+                ["quantity"] = request.Quantity.ToString(CultureInfo.InvariantCulture),
+                ["orderType"] = request.OrderType.Trim().ToUpperInvariant(),
+                ["expireDate"] = request.ExpireDate,
+                ["first"] = BuildConditionLegJson(request.First, request.OrderType),
+                ["confirmHighValueOrder"] = false
+            };
+            if (request.Second != null)
+            {
+                bodyObj["second"] = BuildConditionLegJson(request.Second, request.OrderType);
+            }
+
+            var raw = await SendAuthorizedRequestAsync(HttpMethod.Post, $"/api/v1/conditional-orders/{Uri.EscapeDataString(conditionalOrderId.Trim())}/modify", accountSeq, bodyObj.ToString(Formatting.None), ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<TossConditionalOrderIdResponse>(raw);
+
+            var resObj = raw.Data?["result"] as JObject ?? raw.Data;
+            return TossApiResult<TossConditionalOrderIdResponse>.Ok(new TossConditionalOrderIdResponse
+            {
+                ConditionalOrderId = resObj?["conditionalOrderId"]?.ToString() ?? string.Empty
+            }, raw.StatusCode);
+        }
+
+        /// <summary>
+        /// DELETE /api/v1/conditional-orders/{conditionalOrderId} — 조건주문 취소
+        /// </summary>
+        public async Task<TossApiResult<bool>> DeleteConditionalOrderAsync(string accountSeq, string conditionalOrderId, CancellationToken ct = default)
+        {
+            if (string.IsNullOrWhiteSpace(accountSeq))
+                return TossApiResult<bool>.Fail("계좌(accountSeq)가 선택되지 않았습니다.");
+            if (string.IsNullOrWhiteSpace(conditionalOrderId))
+                return TossApiResult<bool>.Fail("취소할 조건주문 ID가 비어 있습니다.");
+
+            var raw = await SendAuthorizedRequestAsync(HttpMethod.Delete, $"/api/v1/conditional-orders/{Uri.EscapeDataString(conditionalOrderId.Trim())}", accountSeq, null, ct).ConfigureAwait(false);
+            if (!raw.IsSuccess) return PropagateFail<bool>(raw);
+            return TossApiResult<bool>.Ok(true, raw.StatusCode);
+        }
+
+        private static JObject BuildConditionLegJson(TossConditionLegRequest leg, string groupOrderType)
+        {
+            var obj = new JObject
+            {
+                ["orderSide"] = leg.OrderSide.Trim().ToUpperInvariant(),
+                ["triggerPrice"] = leg.TriggerPrice.ToString(CultureInfo.InvariantCulture)
+            };
+            if (string.Equals(groupOrderType, "LIMIT", StringComparison.OrdinalIgnoreCase) && leg.OrderPrice.HasValue)
+            {
+                obj["orderPrice"] = leg.OrderPrice.Value.ToString(CultureInfo.InvariantCulture);
+            }
+            return obj;
+        }
+
+        private Task<TossApiResult<JObject>> SendAuthorizedGetAsync(string relativePath, string accountSeq, CancellationToken ct)
+        {
+            return SendAuthorizedRequestAsync(HttpMethod.Get, relativePath, accountSeq, null, ct);
+        }
+
+        /// <summary>
+        /// 인증 헤더 + X-Tossinvest-Account 포함 HTTP 요청(GET/POST/DELETE) 공통 실행.
         /// [Muse CW-1] 401 응답 시 토큰 재발급은 요청당 정확히 1회만 수행하고, 재발급 후에도 401이면 서킷 브레이커를 즉시 잠근다.
         /// </summary>
-        private async Task<TossApiResult<JObject>> SendAuthorizedGetAsync(string relativePath, string accountSeq, CancellationToken ct)
+        private async Task<TossApiResult<JObject>> SendAuthorizedRequestAsync(HttpMethod method, string relativePath, string accountSeq, string jsonBody, CancellationToken ct)
         {
             if (_isCircuitOpen)
             {
@@ -521,7 +779,7 @@ namespace GateHelper.StockAdvisor.Toss
 
                 try
                 {
-                    using (var req = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}{relativePath}"))
+                    using (var req = new HttpRequestMessage(method, $"{BaseUrl}{relativePath}"))
                     {
                         req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tokenRes.Data.AccessToken);
                         req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
@@ -529,11 +787,17 @@ namespace GateHelper.StockAdvisor.Toss
                         {
                             req.Headers.Add("X-Tossinvest-Account", accountSeq);
                         }
+                        if (!string.IsNullOrEmpty(jsonBody))
+                        {
+                            req.Content = new StringContent(jsonBody, System.Text.Encoding.UTF8, "application/json");
+                        }
 
                         using (var resp = await _httpClient.SendAsync(req, ct).ConfigureAwait(false))
                         {
                             int code = (int)resp.StatusCode;
-                            string body = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                            string body = resp.Content != null
+                                ? await resp.Content.ReadAsStringAsync().ConfigureAwait(false)
+                                : string.Empty;
 
                             if (resp.IsSuccessStatusCode)
                             {

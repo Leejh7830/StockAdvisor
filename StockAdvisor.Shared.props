@@ -27,7 +27,12 @@
     <Compile Include="Modules\StockAdvisor\Toss\TossApiModels.cs" />
     <Compile Include="Modules\StockAdvisor\Toss\TossApiClient.cs" />
     <Compile Include="Modules\StockAdvisor\Toss\TossReconciliationHelper.cs" />
+    <Compile Include="Modules\StockAdvisor\Toss\TossOrderGuardHelper.cs" />
     <Compile Include="Modules\StockAdvisor\Toss\TossIntegrationForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Modules\StockAdvisor\Toss\TossIntegrationForm.Stage1.cs">
+      <DependentUpon>TossIntegrationForm.cs</DependentUpon>
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Modules\StockAdvisor\StockItemDialog.cs">

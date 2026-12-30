@@ -14,20 +14,22 @@ namespace GateHelper.StockAdvisor.Toss
     ///   조건주문(OCO) 만료·미보호 점검, 주문/체결 조회를 한 폼에 격리.
     /// - 1단계 실주문 경로는 사용자 별도 승인 전까지 미포함/잠금 상태 유지.
     /// </summary>
-    public class TossIntegrationForm : Form
+    public partial class TossIntegrationForm : Form
     {
         private readonly MarketRegion _activeMarket;
         private readonly Func<MarketRegion, PortfolioData> _getLocalPortfolio;
         private readonly Action<MarketRegion, PortfolioData> _saveAndRefreshLocalPortfolio;
-        private readonly Action _onOptionsUpdated;
 
         private TossApiClient _client;
         private TossApiConfig _config;
         private TossReadOnlySnapshot _snapshot;
 
+        // [Muse CY] 긴급 정지 스위치 — 폼이 열릴 때마다 항상 잠금(false)으로 시작 (재시작 시 자동 잠금)
+        private bool _isOrderUnlocked = false;
+
         // 상단 상태 배너
         private Label _lblStageBadge;
-        private Label _lblKillSwitchBadge;
+        private Button _btnKillSwitch;
         private Label _lblConnStatus;
         private Label _lblAlertBanner;
 
@@ -40,7 +42,6 @@ namespace GateHelper.StockAdvisor.Toss
         private Button _btnTestConnect;
         private Button _btnResetCircuit;
         private Label _lblCommissionInfo;
-        private Button _btnApplyCommission;
         private Label _lblKeyLoadNotice;
 
         // 탭 2: 잔고 & 예수금 대조 (CW-4)
@@ -69,7 +70,6 @@ namespace GateHelper.StockAdvisor.Toss
             _activeMarket = activeMarket;
             _getLocalPortfolio = getLocalPortfolio;
             _saveAndRefreshLocalPortfolio = saveAndRefreshLocalPortfolio;
-            _onOptionsUpdated = onOptionsUpdated;
 
             var loaded = TossApiClient.LoadConfig();
             _config = loaded.Config;
@@ -81,9 +81,9 @@ namespace GateHelper.StockAdvisor.Toss
 
         private void InitializeUi()
         {
-            this.Text = "🏦 토스증권 Open API 연동 (0단계 조회 전용 · 격리 테스트 폼)";
-            this.Size = new Size(1040, 740);
-            this.MinimumSize = new Size(920, 640);
+            this.Text = "🏦 토스증권 Open API 연동 (1단계 격리 테스트 폼 · Step 1·2)";
+            this.Size = new Size(1060, 770);
+            this.MinimumSize = new Size(940, 670);
             this.StartPosition = FormStartPosition.CenterParent;
             this.BackColor = Color.FromArgb(18, 22, 32);
             this.ForeColor = Color.FromArgb(230, 238, 248);
@@ -93,53 +93,47 @@ namespace GateHelper.StockAdvisor.Toss
             var pnlHeader = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 74,
+                Height = 76,
                 BackColor = Color.FromArgb(24, 30, 44),
                 Padding = new Padding(14, 10, 14, 8)
             };
 
             _lblStageBadge = new Label
             {
-                Text = "🔒 0단계: 조회 전용 (실주문 미승인 · 차단)",
+                Text = "🧪 1단계: 격리 테스트 (Step 1·2 전용 · 메인 미연결)",
                 AutoSize = true,
                 Location = new Point(14, 10),
                 BackColor = Color.FromArgb(30, 64, 96),
                 ForeColor = Color.FromArgb(150, 225, 255),
-                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
-                Padding = new Padding(8, 3, 8, 3)
+                Font = new Font("Malgun Gothic", 8.8f, FontStyle.Bold),
+                Padding = new Padding(8, 4, 8, 4)
             };
 
-            _lblKillSwitchBadge = new Label
-            {
-                Text = "🛑 주문 긴급 정지: 잠금 (0단계)",
-                AutoSize = true,
-                Location = new Point(295, 10),
-                BackColor = Color.FromArgb(88, 30, 36),
-                ForeColor = Color.FromArgb(255, 185, 185),
-                Font = new Font("Malgun Gothic", 9f, FontStyle.Bold),
-                Padding = new Padding(8, 3, 8, 3)
-            };
+            _btnKillSwitch = CreateButton("🛑 주문 긴급 정지: 잠금 (클릭해 해제)", Color.FromArgb(120, 32, 38), Color.FromArgb(255, 210, 210));
+            _btnKillSwitch.Location = new Point(352, 8);
+            _btnKillSwitch.Size = new Size(255, 28);
+            _btnKillSwitch.Click += (s, e) => ToggleKillSwitch();
 
             _lblConnStatus = new Label
             {
                 Text = "⚪ 미연결",
                 AutoSize = true,
-                Location = new Point(525, 13),
+                Location = new Point(620, 13),
                 ForeColor = Color.FromArgb(185, 198, 215),
                 Font = new Font("Malgun Gothic", 9f, FontStyle.Bold)
             };
 
             _lblAlertBanner = new Label
             {
-                Text = "안내: API 키는 Windows DPAPI로 _meta/toss_api_config.dat에 암호화 저장되며, 허용 IP가 등록된 PC에서만 통신됩니다.",
-                Location = new Point(14, 42),
-                Size = new Size(990, 22),
+                Text = "안내: API 키는 Windows DPAPI로 _meta/toss_api_config.dat에 암호화 저장되며, 주문은 긴급 정지 잠금 해제 시에만 실행됩니다.",
+                Location = new Point(14, 44),
+                Size = new Size(1010, 22),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
                 ForeColor = Color.FromArgb(165, 190, 220),
                 Font = new Font("Malgun Gothic", 8.5f)
             };
 
-            pnlHeader.Controls.AddRange(new Control[] { _lblStageBadge, _lblKillSwitchBadge, _lblConnStatus, _lblAlertBanner });
+            pnlHeader.Controls.AddRange(new Control[] { _lblStageBadge, _btnKillSwitch, _lblConnStatus, _lblAlertBanner });
 
             // 2. 메인 탭 컨트롤
             var tabs = new TabControl
@@ -151,12 +145,14 @@ namespace GateHelper.StockAdvisor.Toss
             var tabSetup = new TabPage("🔑 1. 키 설정 · 연결 테스트") { BackColor = Color.FromArgb(20, 25, 36), Padding = new Padding(14) };
             var tabDiff = new TabPage("📊 2. 잔고 · 예수금 대조 (Diff)") { BackColor = Color.FromArgb(20, 25, 36), Padding = new Padding(12) };
             var tabOrders = new TabPage("🛡️ 3. 조건주문(OCO) · 주문/체결") { BackColor = Color.FromArgb(20, 25, 36), Padding = new Padding(12) };
+            var tabStage1 = new TabPage("🧪 4. 1단계 테스트 주문 · OCO 검증") { BackColor = Color.FromArgb(20, 25, 36), Padding = new Padding(12) };
 
             BuildSetupTab(tabSetup);
             BuildDiffTab(tabDiff);
             BuildOrdersTab(tabOrders);
+            BuildStage1Tab(tabStage1);
 
-            tabs.TabPages.AddRange(new[] { tabSetup, tabDiff, tabOrders });
+            tabs.TabPages.AddRange(new[] { tabSetup, tabDiff, tabOrders, tabStage1 });
 
             this.Controls.Add(tabs);
             this.Controls.Add(pnlHeader);
@@ -267,20 +263,14 @@ namespace GateHelper.StockAdvisor.Toss
 
             _lblCommissionInfo = new Label
             {
-                Text = "수수료율: 아직 조회되지 않았습니다. [연결 테스트 & 전체 조회]를 눌러 주세요.",
+                Text = "수수료율: 아직 조회되지 않았습니다. (토스 체결 주문은 API 실체결 수수료·세금이 자동 반영됩니다)",
                 Location = new Point(128, 70),
-                Size = new Size(560, 42),
+                Size = new Size(780, 42),
                 ForeColor = Color.FromArgb(215, 230, 245),
                 Font = new Font("Malgun Gothic", 8.8f)
             };
 
-            _btnApplyCommission = CreateButton("💸 계좌 수수료율 옵션에 적용", Color.FromArgb(72, 58, 128), Color.White);
-            _btnApplyCommission.Location = new Point(700, 66);
-            _btnApplyCommission.Size = new Size(230, 32);
-            _btnApplyCommission.Enabled = false;
-            _btnApplyCommission.Click += (s, e) => ApplyCommissionsToOptions();
-
-            grpAccount.Controls.AddRange(new Control[] { lblAcc, _cboAccounts, _lblCommissionInfo, _btnApplyCommission });
+            grpAccount.Controls.AddRange(new Control[] { lblAcc, _cboAccounts, _lblCommissionInfo });
 
             // 1단계 예정 안전 한도 미리보기 (읽기 전용)
             var grpGuard = new GroupBox
@@ -655,23 +645,22 @@ namespace GateHelper.StockAdvisor.Toss
         {
             if (_snapshot == null) return;
 
-            // 수수료 표시 (CV-4)
+            // 수수료 표시 (조회 전용 — 토스 실체결 수수료/세금 자동 반영)
             if (_snapshot.Commissions.Count > 0)
             {
                 var parts = _snapshot.Commissions.Select(c => $"{c.MarketCountry}: {c.CommissionRatePct:0.####}%");
-                _lblCommissionInfo.Text = "계좌 실제 수수료율 → " + string.Join("  |  ", parts);
-                _btnApplyCommission.Enabled = true;
+                _lblCommissionInfo.Text = "계좌 실제 수수료율 → " + string.Join("  |  ", parts) + "  (참고 표시 전용)";
             }
             else
             {
                 _lblCommissionInfo.Text = "계좌 수수료율 정보를 조회하지 못했습니다.";
-                _btnApplyCommission.Enabled = false;
             }
 
             UpdateLocalCashDisplayOnly();
             RenderDiffList();
             RenderConditionalOrders();
             RenderOrdersList();
+            UpdateTodayUsageDisplay();
             _btnApplySync.Enabled = true;
         }
 
@@ -846,36 +835,6 @@ namespace GateHelper.StockAdvisor.Toss
             {
                 _lvOrders.EndUpdate();
             }
-        }
-
-        private void ApplyCommissionsToOptions()
-        {
-            if (_snapshot == null || _snapshot.Commissions.Count == 0) return;
-            var opts = Util_Option.LoadUserOptions();
-            var applied = new List<string>();
-
-            var kr = _snapshot.Commissions.FirstOrDefault(c => string.Equals(c.MarketCountry, "KR", StringComparison.OrdinalIgnoreCase));
-            var us = _snapshot.Commissions.FirstOrDefault(c => string.Equals(c.MarketCountry, "US", StringComparison.OrdinalIgnoreCase));
-
-            if (kr != null)
-            {
-                opts.KrCommissionRatePct = TradeCostHelper.ClampRate(kr.CommissionRatePct);
-                applied.Add($"KR {opts.KrCommissionRatePct:0.####}%");
-            }
-            if (us != null)
-            {
-                opts.UsCommissionRatePct = TradeCostHelper.ClampRate(us.CommissionRatePct);
-                applied.Add($"US {opts.UsCommissionRatePct:0.####}%");
-            }
-
-            if (!Util_Option.SaveUserOptions(opts, out string err))
-            {
-                MessageBox.Show(this, $"수수료율 옵션 저장 실패:\n{err}", "저장 실패", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            _onOptionsUpdated?.Invoke();
-            MessageBox.Show(this, $"토스 계좌 실제 수수료율이 옵션에 반영되었습니다.\n({string.Join(", ", applied)})", "수수료율 적용 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         private void ApplyTossSyncToActiveMarket()
